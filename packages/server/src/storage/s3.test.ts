@@ -102,6 +102,36 @@ describe("S3StorageProvider", () => {
     ).toMatchObject({ name: "StorageError", code: "size_mismatch" });
   });
 
+  it("宣言した長さの後に余分なデータが遅れて届いても、本文を送り切らない", async () => {
+    let received = 0;
+    const { storage } = setup(undefined, {
+      fetch: async (request) => {
+        for await (const chunk of request.body!) {
+          received += (chunk as Uint8Array).byteLength;
+        }
+        return new Response(null);
+      },
+    });
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          // 2 バイト + 1 バイト（ここで size に達する）+ 空 + 余分な 1 バイト
+          const chunk = [bytes.slice(1), bytes.slice(2), bytes.slice(3)][pulls];
+          pulls += 1;
+          controller.enqueue(chunk ?? bytes.slice(2));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+
+    expect(await catchError(storage.put(KEY, body, options))).toMatchObject({
+      code: "size_mismatch",
+    });
+    expect(received).toBeLessThan(3);
+  });
+
   it("署名付きの DELETE を送る", async () => {
     const { storage, sent } = setup(() => new Response(null, { status: 204 }));
 
@@ -123,6 +153,24 @@ describe("S3StorageProvider", () => {
     await expect(
       setup(respond("NoSuchBucket")).storage.delete(KEY),
     ).rejects.toMatchObject({ code: "request_rejected", status: 404 });
+  });
+
+  it("404 の本文を読めなければ、削除の成功とみなさない", async () => {
+    const { storage } = setup(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error("disconnected"));
+            },
+          }),
+          { status: 404 },
+        ),
+    );
+
+    expect(await catchError(storage.delete(KEY))).toEqual(
+      new StorageError("network_error"),
+    );
   });
 
   it.each([

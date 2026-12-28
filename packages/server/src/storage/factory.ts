@@ -32,7 +32,8 @@ const notImplemented: StorageProviderFactory = ({ storage_provider }) => {
 };
 
 const text = z.string().min(1);
-const httpUrl = z.url({ protocol: /^https?$/ });
+/** 後ろにパスを連結するため、クエリーとフラグメントは空でも認めない。 */
+const httpUrl = z.url({ protocol: /^https?$/ }).regex(/^[^?#]*$/);
 const s3Schema = z.object({
   s3_endpoint: httpUrl,
   s3_bucket: text,

@@ -82,7 +82,9 @@ export class S3StorageProvider implements StorageProvider {
     const response = await this.#send(key, { method: "DELETE" });
     if (response.status === 404) {
       // 存在しないキーに 404 を返す実装がある。バケットが無い場合とは区別する
-      const text = await response.text().catch(() => "");
+      const text = await response.text().catch(() => {
+        throw new StorageError("network_error");
+      });
       if (!text.includes("NoSuchBucket")) return;
     } else {
       await response.body?.cancel();
@@ -129,6 +131,7 @@ function assertKey(key: string): void {
 /**
  * 長さが `size` と一致することを確かめながら送る本文を作る。
  * S3 は `Content-Length` を要求するため、ストリームは `FixedLengthStream` に通す。
+ * 宣言した長さを送り終えると保存が確定するので、最後のチャンクは終端を確かめてから送る。
  */
 function sizedBody(
   body: StorageBody,
@@ -138,7 +141,8 @@ function sizedBody(
     if (body.byteLength !== size) throw new StorageError("size_mismatch");
     return { body, mismatched: false };
   }
-  let sent = 0;
+  let received = 0;
+  let held: Uint8Array | undefined;
   let mismatched = false;
   const fail = () => {
     mismatched = true;
@@ -146,12 +150,15 @@ function sizedBody(
   };
   const counter = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      sent += chunk.byteLength;
-      if (sent > size) fail();
-      controller.enqueue(chunk);
+      if (chunk.byteLength === 0) return;
+      received += chunk.byteLength;
+      if (received > size) fail();
+      if (held) controller.enqueue(held);
+      held = chunk;
     },
-    flush() {
-      if (sent !== size) fail();
+    flush(controller) {
+      if (received !== size) fail();
+      if (held) controller.enqueue(held);
     },
   });
   return {

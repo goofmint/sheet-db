@@ -62,6 +62,12 @@ describe("createStorageProviderFromConfig", () => {
     [{ ...config, s3_endpoint: "s3.example.com" }, env, "s3_endpoint"],
     [{ ...config, s3_endpoint: "ftp://s3.example.com" }, env, "s3_endpoint"],
     [{ ...config, s3_public_base_url: "not-a-url" }, env, "s3_public_base_url"],
+    [{ ...config, s3_endpoint: "https://s3.example.com?" }, env, "s3_endpoint"],
+    [
+      { ...config, s3_public_base_url: "https://cdn.example.com/#a" },
+      env,
+      "s3_public_base_url",
+    ],
     [{ ...config, s3_endpoint: R2 }, env, "s3_public_base_url"],
     [
       without("s3_bucket", "s3_region"),
