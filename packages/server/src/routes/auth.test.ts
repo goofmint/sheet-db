@@ -125,9 +125,14 @@ afterEach(() => {
 
 describe("/login", () => {
   it.each([
-    ["パスワードが変わった", `UPDATE cache_rows SET data = '{}'`],
-    ["ユーザーが削除された", "DELETE FROM cache_rows"],
-  ])("照合の後に%sら、発行したセッションを取り消す", async (_, change) => {
+    [
+      "パスワードが変わった",
+      (hash: string) =>
+        `UPDATE cache_rows SET data = json_set(data, '$._password_hash', '${hash}')`,
+    ],
+    ["ユーザーが削除された", () => "DELETE FROM cache_rows"],
+  ])("照合の後に%sら、発行したセッションを取り消す", async (_, statement) => {
+    const change = statement(await hashPassword(crypto.randomUUID()));
     // 照合とセッションの発行の間に、別のリクエストの変更が済んだ状態を作る
     await testEnv.DB.exec(
       `CREATE TRIGGER change_user BEFORE INSERT ON sessions BEGIN ${change} WHERE object_id = '${ALICE}'; END`,

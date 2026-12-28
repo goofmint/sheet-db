@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import type { Context } from "hono";
 import {
   aclToColumns,
@@ -11,7 +12,7 @@ import {
   userToParseObject,
 } from "../acl/index.ts";
 import { revokeUserSessions } from "../auth/index.ts";
-import { cacheContextFromHono } from "../cache/index.ts";
+import { cacheContextFromHono, deleteCacheRow } from "../cache/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import { revokeUserEmailTokens } from "../email/tokens.ts";
@@ -22,11 +23,13 @@ import {
   invalidKeyName,
   objectNotFound,
   operationForbidden,
+  ParseError,
   passwordMissing,
   sessionMissing,
   unsupportedService,
   usernameMissing,
 } from "../errors/index.ts";
+import type { Bindings } from "../env.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { isValidObjectId } from "../parse/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
@@ -240,13 +243,33 @@ async function requireOwner(
 async function findPermittedUser(
   c: Context<ParseEnv>,
   objectId: string,
-  operation: "read" | "update" | "delete",
+  operation: "read" | "update",
   principal: Principal,
 ): Promise<UserValues> {
   const user = await getUser(cacheContextFromHono(c), objectId);
   if (!user) throw objectNotFound();
   assertCan(splitAclColumns(user).acl, operation, principal);
   return user;
+}
+
+/** シートの行を空欄にする。既に無ければ false。 */
+async function deleteUserRow(
+  env: Bindings,
+  objectId: string,
+): Promise<boolean> {
+  const writer = await getSheetWriter(env);
+  try {
+    await writer.deleteRow(USERS_SHEET, objectId);
+    return true;
+  } catch (error) {
+    if (
+      error instanceof ParseError &&
+      error.code === PARSE_ERROR_CODES.ObjectNotFound
+    ) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** 送られた ACL を ACL カラムにする。本人が自分の権限を失う指定はできない（Parse 準拠）。 */
@@ -342,15 +365,19 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
   .openapi(deleteUserRoute, async (c) => {
     const { objectId } = c.req.valid("param");
     const principal = await requireOwner(c, objectId);
-    await findPermittedUser(c, objectId, "delete", principal);
+    const ctx = cacheContextFromHono(c);
+    const { db } = ctx;
+    const user = await getUser(ctx, objectId);
+    if (user) assertCan(splitAclColumns(user).acl, "delete", principal);
 
-    const writer = await getSheetWriter(c.env);
-    const { db } = cacheContextFromHono(c);
-    // 行を消した後の失敗は、再送しても 101 になり回復できないため、先に失効させる
+    // 失敗したときに、行を残したままやり直せるよう、先に失効させる
     await revokeUserSessions(db, objectId);
-    await writer.deleteRow(USERS_SHEET, objectId);
-    // 削除の途中に作られたものも消す
+    const deleted =
+      user !== undefined && (await deleteUserRow(c.env, objectId));
+    // 途中で作られたセッションも消す。行が既に無くても行い、前回の後始末の失敗を再送で回復させる
+    if (user) await deleteCacheRow(db, USERS_SHEET, objectId);
     await revokeUserSessions(db, objectId);
     await revokeUserEmailTokens(db, objectId);
+    if (!deleted) throw objectNotFound();
     return c.json({}, 200);
   });

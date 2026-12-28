@@ -569,24 +569,25 @@ describe("パスワードの変更", () => {
     expect(await isAlive(session)).toBe(false);
   });
 
-  it.each([{ password: NEW_PASSWORD }, { email: "x@example.com" }])(
-    "%o がキャッシュに反映されなければ、古い行を使わない",
-    async (changes) => {
-      setSheetWriterDependencies({
-        createClient: () => Promise.resolve(fake.client),
-        afterWrite: () => Promise.reject(new Error("failed")),
-      });
-      vi.spyOn(console, "error").mockReturnValue();
+  it.each([
+    { password: NEW_PASSWORD },
+    { email: "x@example.com" },
+    { emailVerified: false },
+  ])("%o がキャッシュに反映されなければ、古い行を使わない", async (changes) => {
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+      afterWrite: () => Promise.reject(new Error("failed")),
+    });
+    vi.spyOn(console, "error").mockReturnValue();
 
-      expect(await put(ALICE, changes, await login(ALICE))).toMatchObject({
-        status: 200,
-      });
+    expect(await put(ALICE, changes, master)).toMatchObject({
+      status: 200,
+    });
 
-      const cached = await db.select().from(cacheRows);
-      expect(cached.map(({ objectId }) => objectId)).not.toContain(ALICE);
-      expect(cached.map(({ objectId }) => objectId)).toContain(BOB);
-    },
-  );
+    const cached = await db.select().from(cacheRows);
+    expect(cached.map(({ objectId }) => objectId)).not.toContain(ALICE);
+    expect(cached.map(({ objectId }) => objectId)).toContain(BOB);
+  });
 
   it("書き込みに失敗したら、セッションを残す", async () => {
     const old = await login(ALICE);
@@ -646,6 +647,13 @@ describe("メールアドレスの変更", () => {
     await put(ALICE, { email: "alice@example.com" }, await login(ALICE));
     expect(rowOf(3).emailVerified).toBe(true);
     expect(mail).not.toHaveBeenCalled();
+  });
+
+  it("同じアドレスを送っても、同時に変更された新しいアドレスを戻さない", async () => {
+    // キャッシュに未反映の、別のリクエストによる変更
+    fake.cells("_Users")[2]![COLUMNS.indexOf("email")] = address;
+    await put(ALICE, { email: "alice@example.com" }, await login(ALICE));
+    expect(rowOf(3)).toMatchObject({ email: address, emailVerified: true });
   });
 
   it("確認が無効なら、emailVerified を空欄にしてメールを送らない", async () => {
@@ -739,6 +747,31 @@ describe("DELETE /users/:objectId", () => {
       });
     });
     expectNothingWritten();
+  });
+
+  it("キャッシュに反映されなくても、キャッシュから行を除く", async () => {
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+      afterWrite: () => Promise.reject(new Error("failed")),
+    });
+    vi.spyOn(console, "error").mockReturnValue();
+
+    expect(await del(ALICE, master)).toEqual({ status: 200, body: {} });
+    expect(await get(`/${ALICE}`, master)).toMatchObject(NOT_FOUND);
+  });
+
+  it("後始末に失敗しても、再送で残ったセッションと行を消せる", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    // キャッシュの行の削除だけを失敗させる
+    await failDeletes("cache_rows", async () => {
+      expect(await del(ALICE, master)).toMatchObject({ status: 500 });
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const session = await login(ALICE);
+      expect(await del(ALICE, master)).toMatchObject(NOT_FOUND);
+      expect(await isAlive(session)).toBe(false);
+      expect(await get(`/${ALICE}`, master)).toMatchObject(NOT_FOUND);
+    }
   });
 
   it("本人以外は、ユーザーの有無によらず 206", async () => {

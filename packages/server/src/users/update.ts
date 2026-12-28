@@ -78,7 +78,8 @@ export async function updateUser(
         ...fields,
         ...(needsVerification && { emailVerified: false }),
         ...(username !== undefined && { username }),
-        ...(email !== undefined && { email }),
+        // 変わらないなら書かない。同時に変更された別のアドレスを、確認状況を残したまま戻さないため
+        ...(emailChanged && { email }),
         ...(passwordHash !== undefined && { _password_hash: passwordHash }),
       },
       { allowAddColumn },
@@ -99,7 +100,9 @@ export async function updateUser(
   const written = {
     ...(passwordHash !== undefined && { _password_hash: passwordHash }),
     ...(emailChanged && email !== null && { email }),
-    ...(needsVerification && { emailVerified: false }),
+    ...((needsVerification || fields.emailVerified === false) && {
+      emailVerified: false,
+    }),
   };
   // 空のまま渡すと、反映済みの行までキャッシュから除かれる
   if (Object.keys(written).length > 0) {
