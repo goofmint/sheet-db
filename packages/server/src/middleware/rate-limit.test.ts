@@ -1,15 +1,23 @@
 import { env as testEnv } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
+import { createSession } from "../auth/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
+import { sessions } from "../db/schema.ts";
 import type { Bindings } from "../env.ts";
 import { createParseApi } from "../parse-api.ts";
+import { requireSession } from "./session.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
-const SESSION = `r:${crypto.randomUUID()}`;
+const db = createDb(testEnv.DB);
 const IP = "192.0.2.1";
+
+const issue = async (ttlSeconds = 60) =>
+  (await createSession(db, { userObjectId: "user000001", ttlSeconds })).token;
+/** 形式は正しいが、発行していないトークン。 */
+const unknownToken = (char: string) => `r:${char.repeat(43)}`;
 
 const env: Bindings = {
   DB: testEnv.DB,
@@ -59,6 +67,7 @@ function setup(limiter?: RateLimit) {
 
 afterEach(async () => {
   await testEnv.DB.exec("DELETE FROM configs");
+  await db.delete(sessions);
 });
 
 describe("超過時の応答", () => {
@@ -82,26 +91,71 @@ describe("超過時の応答", () => {
 });
 
 describe("キー", () => {
-  it.each([
-    [
-      "セッショントークン",
-      { "X-Parse-Session-Token": SESSION },
-      `s:${SESSION}`,
-    ],
-    ["接続元 IP", {}, `ip:${IP}`],
-  ])("%s を使う", async (_, headers, key) => {
+  it("有効なセッションはトークンを使う", async () => {
+    const token = await issue();
     const limiter = fakeLimiter(1);
-    await setup(limiter).send(headers);
-    expect(limiter.limit.mock.calls).toEqual([[{ key }]]);
+    await setup(limiter).send({ "X-Parse-Session-Token": token });
+    expect(limiter.limit.mock.calls).toEqual([[{ key: `s:${token}` }]]);
   });
 
   it("本文の _SessionToken も使う", async () => {
+    const token = await issue();
     const limiter = fakeLimiter(1);
     await setup(limiter).send(
       { "Content-Type": "text/plain" },
-      { method: "POST", body: JSON.stringify({ _SessionToken: SESSION }) },
+      { method: "POST", body: JSON.stringify({ _SessionToken: token }) },
     );
-    expect(limiter.limit.mock.calls).toEqual([[{ key: `s:${SESSION}` }]]);
+    expect(limiter.limit.mock.calls).toEqual([[{ key: `s:${token}` }]]);
+  });
+
+  it.each([
+    ["トークンなし", () => undefined],
+    ["不正な形式", () => "invalid"],
+    ["未発行", () => unknownToken("A")],
+    ["期限切れ", () => issue(0)],
+  ])("%s なら接続元 IP を使い、ここでは拒否しない", async (_, create) => {
+    const token = await create();
+    const limiter = fakeLimiter(1);
+    const res = await setup(limiter).send(
+      token ? { "X-Parse-Session-Token": token } : {},
+    );
+    expect(res.status).toBe(200);
+    expect(limiter.limit.mock.calls).toEqual([[{ key: `ip:${IP}` }]]);
+  });
+
+  it("架空のトークンを毎回変えても /login の制限を避けられない", async () => {
+    const { send } = setup(fakeLimiter(2));
+    const attempt = async (char: string) =>
+      (
+        await send(
+          { "X-Parse-Session-Token": unknownToken(char) },
+          { method: "POST", path: "/parse/login" },
+        )
+      ).status;
+    expect(await attempt("A")).not.toBe(429);
+    expect(await attempt("B")).not.toBe(429);
+    expect(await attempt("C")).toBe(429);
+  });
+
+  it("検証済みのセッションをルートで読み直さない", async () => {
+    const token = await issue();
+    const api = createParseApi();
+    api.get("/me", async (c) => {
+      // D1 を読み直せば 209 になる
+      await db.delete(sessions);
+      return c.json({ user: (await requireSession(c))?.userObjectId });
+    });
+    const res = await createApp({ parseApi: api }).request(
+      "/parse/me",
+      {
+        headers: {
+          "X-Parse-Application-Id": APP_ID,
+          "X-Parse-Session-Token": token,
+        },
+      },
+      { ...env, RATE_LIMITER: fakeLimiter(1) },
+    );
+    expect(await res.json()).toEqual({ user: "user000001" });
   });
 
   it("接続元 IP が無ければ共通のキーを使う", async () => {
@@ -123,7 +177,9 @@ describe("キー", () => {
     expect((await send()).status).toBe(200);
     expect((await send()).status).toBe(429);
     expect((await send({ "CF-Connecting-IP": "192.0.2.2" })).status).toBe(200);
-    expect((await send({ "X-Parse-Session-Token": SESSION })).status).toBe(200);
+    expect(
+      (await send({ "X-Parse-Session-Token": await issue() })).status,
+    ).toBe(200);
   });
 });
 
@@ -147,7 +203,7 @@ describe("適用範囲", () => {
 
 describe("無効化", () => {
   it("rate_limit_enabled が false なら制限しない", async () => {
-    await setConfig(createDb(testEnv.DB), env, "rate_limit_enabled", false);
+    await setConfig(db, env, "rate_limit_enabled", false);
     const limiter = fakeLimiter(0);
     expect((await setup(limiter).send()).status).toBe(200);
     expect(limiter.limit).not.toHaveBeenCalled();

@@ -582,7 +582,9 @@ Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）�
 
 - 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
 - `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
-- 制限の単位（キー）は、`X-Parse-Session-Token` があれば `s:<セッショントークン>`、無ければ `ip:<CF-Connecting-IP>`。本文の `_SessionToken` も同じ扱いとする（§4.1）。`CF-Connecting-IP` が無い環境（ローカルなど）では、匿名リクエスト全体で 1 つのキーを共有する。
+- 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
+- セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
+- `CF-Connecting-IP` が無い環境（ローカルなど）では、IP アドレスで数えるリクエスト全体で 1 つのキーを共有する。
 - マスターキーのリクエストは対象外とする。
 - 適用範囲は、Parse 共通ミドルウェア（§4.1）を通過したすべてのリクエスト。未定義のルートも含む。App ID やキーの検証で拒否したリクエスト、CORS のプリフライト、`/health`、メールのリンク先（`/apps/:appId/*`）は数えない。
 - 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。OpenAPI では、対象の各ルートの `responses` に `429: errorResponse(155)` を書く。
@@ -591,8 +593,8 @@ Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）�
 制約:
 
 - カウンターは Cloudflare の拠点ごとに独立し、結果整合で更新される。厳密な上限ではなく、過剰な利用を抑えるための目安とする。
-- 匿名リクエストは、同じ IP アドレスを共有するクライアント（NAT やモバイル回線など）で上限も共有する。
-- セッショントークンはこの時点では未検証のため、トークンを毎回変えて送れば制限を避けられる。攻撃への対策が必要なら、Cloudflare の WAF（Rate Limiting Rules）を併用する。
+- IP アドレスで数えるリクエストは、同じ IP アドレスを共有するクライアント（NAT やモバイル回線など）で上限も共有する。
+- IP アドレスを変えながら送る分散した攻撃は防げない。対策が必要なら、Cloudflare の WAF（Rate Limiting Rules）を併用する。
 
 ## 5. キャッシュ
 
