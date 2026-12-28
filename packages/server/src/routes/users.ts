@@ -12,7 +12,7 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signUp } from "../users/signup.ts";
 import { cacheContextFromHono } from "./_context.ts";
-import { assertNoReservedKeys } from "./classes.ts";
+import { assertNoReservedKeys, parseCustomObjectId } from "./classes.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
 const SignUpSchema = z
@@ -32,7 +32,7 @@ const SignUpSchema = z
   })
   .openapi({
     description:
-      "`username`、`password` と、任意の `email`、`ACL`、その他のフィールド。`objectId`、`createdAt`、`updatedAt` は無視する",
+      "`username`、`password` と、任意の `email`、`ACL`、その他のフィールド。`createdAt` と `updatedAt` は無視する",
   });
 
 const SignedUpSchema = z.object({
@@ -49,7 +49,7 @@ const signUpRoute = createRoute({
   path: "/users",
   summary: "サインアップ",
   description:
-    "ユーザーを作成し、セッションを発行する。メールの確認が必要なユーザーには発行せず、`sessionToken` を返さない。`ACL` を指定しても、本人の read / write は常に付与する。",
+    "ユーザーを作成し、セッションを発行する。メールの確認が必要なユーザーには発行せず、`sessionToken` を返さない。`ACL` を指定しても、本人の read / write は常に付与する。`objectId` の指定にはマスターキーが必要。",
   request: {
     body: {
       required: true,
@@ -85,10 +85,15 @@ export const users = new OpenAPIHono<ParseEnv>({
     email,
     authData,
     ACL: bodyAcl,
+    objectId,
     ...fields
   } = c.req.valid("json");
 
   assertNoReservedKeys(fields);
+  const customId =
+    objectId === undefined
+      ? undefined
+      : parseCustomObjectId(objectId, c.var.parse.isMaster);
   // TODO(T6-6): Auth0 の `authData` によるサインアップとログイン
   if (authData !== undefined && authData !== null) throw unsupportedService();
   if (!username) throw usernameMissing();
@@ -108,6 +113,7 @@ export const users = new OpenAPIHono<ParseEnv>({
     password,
     email: email || undefined,
     bodyAcl,
+    objectId: customId,
     fields,
   });
   c.header("Location", `/users/${created.objectId}`);

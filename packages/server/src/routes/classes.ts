@@ -226,7 +226,7 @@ export function assertNoReservedKeys(
 }
 
 /** クライアントが指定した objectId を検証する。マスターキーが無ければ 105。 */
-function parseCustomObjectId(value: unknown, isMaster: boolean): string {
+export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
   if (!isMaster) {
     throw invalidKeyName("objectId is an invalid field name.");
   }

@@ -23,6 +23,8 @@ export interface SignUpInput {
   email?: string | undefined;
   /** リクエストの `ACL`。無ければ undefined。 */
   bodyAcl: unknown;
+  /** 使用する objectId。省略時は生成する。形式を検証済みであること。 */
+  objectId?: string | undefined;
   /** その他のフィールド。クライアントが送った `_` 始まりのキーは事前に拒否すること。 */
   fields: Readonly<Record<string, unknown>>;
 }
@@ -67,10 +69,16 @@ function toTakenError(error: unknown): unknown {
 export async function signUp(
   ctx: CacheContext,
   env: Bindings,
-  { username, password, email, bodyAcl, fields }: SignUpInput,
+  {
+    username,
+    password,
+    email,
+    bodyAcl,
+    objectId = generateObjectId(),
+    fields,
+  }: SignUpInput,
 ): Promise<SignUpResult> {
   const { db } = ctx;
-  const objectId = generateObjectId();
   const acl = resolveCreateAcl({
     bodyAcl,
     sheetName: USERS_SHEET,
