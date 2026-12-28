@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # バージョンは package.json の packageManager に従う
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      - name: マイグレーションの生成漏れを確認
+        run: |
+          pnpm --filter @sheetdb/server run db:generate
+          changes="$(git status --porcelain packages/server/drizzle)"
+          if [ -n "$changes" ]; then
+            echo "::error::スキーマの変更に対応するマイグレーションがありません。db:generate の結果をコミットしてください"
+            echo "$changes"
+            exit 1
+          fi
