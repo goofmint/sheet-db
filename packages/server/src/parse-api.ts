@@ -1,0 +1,58 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import type { Context, ExecutionContext } from "hono";
+import type { AppEnv } from "./env.ts";
+import {
+  handleError,
+  handleNotFound,
+  handleValidation,
+} from "./errors/index.ts";
+import { normalizeBodyTransport } from "./middleware/body-transport.ts";
+import { parseCors } from "./middleware/cors.ts";
+import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+
+/** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
+export const DEFAULT_PARSE_BASE_PATH = "/parse";
+
+/**
+ * Parse 互換 API のルートを登録するアプリを組み立てる。
+ * ルートのパスはベースパスを除いて書く（例: `/classes/:className`）。
+ *
+ * メールのリンク先（`/apps/:appId/*`）のようにヘッダーを送れないルートは、
+ * `parseAuth` より前に登録すれば App ID の検証を受けない。
+ */
+export function createParseApi() {
+  const api = new OpenAPIHono<ParseEnv>({ defaultHook: handleValidation });
+  api.onError(handleError);
+  api.notFound(handleNotFound);
+  api.use(parseAuth);
+  return api;
+}
+
+/** Workers 以外（テストなど）では実行コンテキストが無く、参照すると例外になる。 */
+function executionContextOf(c: Context<AppEnv>): ExecutionContext | undefined {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Parse 互換 API をベースパスにマウントする。
+ * `_method` による上書きはルートの選択より前に反映する必要があるため、
+ * リクエストを組み立て直してから `api` に渡す。
+ */
+export function mountParseApi(
+  app: OpenAPIHono<AppEnv>,
+  api: OpenAPIHono<ParseEnv>,
+  basePath: string,
+): void {
+  const path = `${basePath}/*`;
+  app.use(path, parseCors);
+  app.all(path, async (c) => {
+    const url = new URL(c.req.url);
+    url.pathname = url.pathname.slice(basePath.length) || "/";
+    const request = await normalizeBodyTransport(c.req.raw, url);
+    return api.fetch(request, c.env, executionContextOf(c));
+  });
+}

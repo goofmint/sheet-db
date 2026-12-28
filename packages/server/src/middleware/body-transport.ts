@@ -1,0 +1,125 @@
+import { z } from "zod";
+import { BODY_CONTENT_TYPE_HEADER, PARSE_HEADERS } from "./parse-headers.ts";
+
+/** ヘッダーへ移す本文の項目。 */
+const FIELD_HEADERS = {
+  _ApplicationId: PARSE_HEADERS.applicationId,
+  _RestAPIKey: PARSE_HEADERS.restApiKey,
+  _SessionToken: PARSE_HEADERS.sessionToken,
+  _MasterKey: PARSE_HEADERS.masterKey,
+  _RevocableSession: PARSE_HEADERS.revocableSession,
+  _InstallationId: PARSE_HEADERS.installationId,
+  _ClientVersion: PARSE_HEADERS.clientVersion,
+  _ContentType: BODY_CONTENT_TYPE_HEADER,
+} as const;
+type HeaderField = keyof typeof FIELD_HEADERS;
+
+const TRANSPORT_FIELDS: ReadonlySet<string> = new Set([
+  ...Object.keys(FIELD_HEADERS),
+  "_method",
+  // SDK が付けるが、サーバーでは使わないもの
+  "_JavaScriptKey",
+  "_context",
+  "_noBody",
+]);
+
+// 改行や非 ASCII 文字を含む値はヘッダーに設定できない
+const headerValue = z
+  .string()
+  .regex(/^[\x20-\x7e]*$/, "Contains invalid characters")
+  .optional();
+
+const transportSchema = z.object({
+  _ApplicationId: headerValue,
+  _RestAPIKey: headerValue,
+  _SessionToken: headerValue,
+  _MasterKey: headerValue,
+  _RevocableSession: headerValue,
+  _InstallationId: headerValue,
+  _ClientVersion: headerValue,
+  _ContentType: headerValue,
+  _method: z.enum(["GET", "POST", "PUT", "DELETE"]).optional(),
+} satisfies Record<HeaderField | "_method", z.ZodType>);
+
+const JSON_WHITESPACE = new Set([0x20, 0x09, 0x0a, 0x0d]);
+const OPEN_BRACE = 0x7b;
+
+/** 本文が JSON オブジェクトなら返す。それ以外（通常のテキストなど）は undefined。 */
+function parseJsonObject(
+  body: ArrayBuffer,
+): Record<string, unknown> | undefined {
+  // 大きなテキストファイルを無駄にデコードしないよう、先に先頭の文字を見る
+  const first = new Uint8Array(body).find((byte) => !JSON_WHITESPACE.has(byte));
+  if (first !== OPEN_BRACE) return undefined;
+  try {
+    return JSON.parse(new TextDecoder().decode(body)) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return undefined;
+  }
+}
+
+function mayCarryTransport(request: Request): boolean {
+  if (request.method !== "POST") return false;
+  const mediaType = request.headers.get("content-type")?.split(";")[0];
+  return ["text/plain", "application/json"].includes(
+    mediaType?.trim().toLowerCase() ?? "",
+  );
+}
+
+/**
+ * Parse SDK が本文に `_ApplicationId` や `_method` を含めて POST する形式を、
+ * ヘッダーと本来のメソッドを使う通常のリクエストに直す（設計 §4.1）。
+ * 該当しないリクエストの本文は変更しない。`url` は転送先の URL。
+ */
+export async function normalizeBodyTransport(
+  request: Request,
+  url: URL,
+): Promise<Request> {
+  if (!mayCarryTransport(request)) return new Request(url, request);
+
+  const { headers: originalHeaders } = request;
+  const raw = await request.arrayBuffer();
+  const entries = Object.entries(parseJsonObject(raw) ?? {});
+  const transport = entries.filter(([key]) => TRANSPORT_FIELDS.has(key));
+  if (transport.length === 0) {
+    return new Request(url, {
+      method: request.method,
+      headers: originalHeaders,
+      body: raw,
+    });
+  }
+
+  const { _method: method = "POST", ...fields } = transportSchema.parse(
+    Object.fromEntries(transport),
+  );
+  const headers = new Headers(originalHeaders);
+  headers.delete("content-length");
+  for (const [field, name] of Object.entries(FIELD_HEADERS)) {
+    const value = fields[field as HeaderField];
+    if (value && !headers.has(name)) headers.set(name, value);
+  }
+
+  const data = entries.filter(([key]) => !TRANSPORT_FIELDS.has(key));
+  if (method === "GET" || method === "DELETE") {
+    headers.delete("content-type");
+    const target = new URL(url);
+    for (const [key, value] of data) {
+      if (url.searchParams.has(key)) continue;
+      target.searchParams.set(
+        key,
+        typeof value === "string" ? value : JSON.stringify(value),
+      );
+    }
+    return new Request(target, { method, headers });
+  }
+
+  headers.set("content-type", "application/json");
+  return new Request(url, {
+    method,
+    headers,
+    body: JSON.stringify(Object.fromEntries(data)),
+  });
+}
