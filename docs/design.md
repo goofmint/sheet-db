@@ -278,6 +278,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
+`objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
