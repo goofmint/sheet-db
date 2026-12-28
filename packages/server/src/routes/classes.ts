@@ -173,6 +173,7 @@ const findObjectsRoute = createRoute({
     },
     400: errorResponse(102, 103, 111, 209),
     403: errorResponse(119),
+    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -192,6 +193,7 @@ const getObjectRoute = createRoute({
     400: errorResponse(103, 111, 209),
     403: errorResponse(119),
     404: errorResponse(101),
+    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -234,6 +236,7 @@ const createObjectRoute = createRoute({
     400: errorResponse(103, 105, 111, 119, 141, 142, 209),
     403: errorResponse(119),
     415: errorResponse(142),
+    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -272,6 +275,7 @@ const updateObjectRoute = createRoute({
     403: errorResponse(119),
     404: errorResponse(101),
     415: errorResponse(142),
+    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -291,6 +295,7 @@ const deleteObjectRoute = createRoute({
     400: errorResponse(103, 209),
     403: errorResponse(119),
     404: errorResponse(101),
+    429: errorResponse(155),
     500: errorResponse(1),
   },
 });

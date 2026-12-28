@@ -585,7 +585,7 @@ Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）�
 - 制限の単位（キー）は、`X-Parse-Session-Token` があれば `s:<セッショントークン>`、無ければ `ip:<CF-Connecting-IP>`。本文の `_SessionToken` も同じ扱いとする（§4.1）。`CF-Connecting-IP` が無い環境（ローカルなど）では、匿名リクエスト全体で 1 つのキーを共有する。
 - マスターキーのリクエストは対象外とする。
 - 適用範囲は、Parse 共通ミドルウェア（§4.1）を通過したすべてのリクエスト。未定義のルートも含む。App ID やキーの検証で拒否したリクエスト、CORS のプリフライト、`/health`、メールのリンク先（`/apps/:appId/*`）は数えない。
-- 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。
+- 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。OpenAPI では、対象の各ルートの `responses` に `429: errorResponse(155)` を書く。
 - 設定 `rate_limit_enabled`（既定 true）を false にすると、デプロイせずに無効化できる。バインディングが無い環境（テストなど）でも何もしない。
 
 制約:

@@ -37,6 +37,7 @@ const accepted = {
 const commonErrors = {
   403: errorResponse(119),
   415: errorResponse(142),
+  429: errorResponse(155),
   500: errorResponse(1),
 };
 
