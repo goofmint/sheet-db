@@ -40,6 +40,7 @@ import {
   DEFAULT_ROLE_ACL,
   GROUPS_SHEET,
   normalizeRoleFields,
+  rewriteRoleOrder,
   rewriteRoleWhere,
   roleToParseObject,
 } from "../roles/index.ts";
@@ -333,10 +334,15 @@ roles.openapi(listRolesRoute, async (c) => {
   if (!(await ensureSheetCache(ctx, GROUPS_SHEET))) {
     return c.json({ results: [], ...(params.count && { count: 0 }) }, 200);
   }
-  const { results, count } = await executeQuery(ctx.db, GROUPS_SHEET, params, {
-    aclSql: undefined,
-    compiled: withReadFilter(compiled, principal),
-  });
+  const { results, count } = await executeQuery(
+    ctx.db,
+    GROUPS_SHEET,
+    { ...params, order: rewriteRoleOrder(params.order) },
+    {
+      aclSql: undefined,
+      compiled: withReadFilter(compiled, principal),
+    },
+  );
   const { keys, excludeKeys } = params;
   return c.json(
     {

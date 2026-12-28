@@ -236,6 +236,8 @@ describe("POST /roles", () => {
     ["予約キーがある", { name: "x", _public_update: true }, 105],
     ["ACL が不正", { name: "x", ACL: { bad: { read: true } } }, 142],
     ["users が配列でない", { name: "x", users: ALICE }, 111],
+    ["roles が null", { name: "x", roles: null }, 111],
+    ["groups が null", { name: "x", groups: null }, 111],
     ["users の objectId が不正", { name: "x", users: ["short"] }, 142],
     ["users に他のクラスの Pointer", { name: "x", users: [role(STAFF)] }, 142],
     ["roles のグループ名が不正", { name: "x", roles: ["a:b"] }, 142],
@@ -339,6 +341,22 @@ describe("GET /roles", () => {
     const page = await list({ order: "-name", limit: 1, skip: 1, count: 1 });
     expect(page.names).toEqual(["editors"]);
     expect(page.body.count).toBe(2);
+  });
+
+  it("order の roles は groups と同じ順に並べる", async () => {
+    await call("PUT", `/${STAFF}`, {
+      body: { roles: ["another"] },
+      headers: master,
+    });
+    await syncCache();
+
+    for (const name of ["roles", "groups"]) {
+      expect((await list({ order: name })).names).toEqual(["staff", "editors"]);
+      expect((await list({ order: `-${name}` })).names).toEqual([
+        "editors",
+        "staff",
+      ]);
+    }
   });
 
   it.each<[string, unknown, string[]]>([

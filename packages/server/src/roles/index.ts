@@ -24,7 +24,11 @@ import {
   validationError,
 } from "../errors/index.ts";
 import { objectIdSchema } from "../parse/index.ts";
-import { objectSchema } from "../query/index.ts";
+import {
+  objectSchema,
+  type OrderKey,
+  parseField as parseQueryField,
+} from "../query/index.ts";
 
 /** グループの保存先のシート。Parse のクラス名は `_Role`。 */
 export const GROUPS_SHEET = "_Groups";
@@ -164,7 +168,7 @@ export async function normalizeRoleFields(
       (ids) => ids,
     );
   }
-  const children = roles ?? groups;
+  const children = roles === undefined ? groups : roles;
   if (children !== undefined) {
     const field = roles === undefined ? "groups" : "roles";
     values.groups = await normalizeMembers(
@@ -291,4 +295,13 @@ export async function rewriteRoleWhere(
       return (pointer.success && names.get(pointer.data.objectId)) || value;
     },
   });
+}
+
+/** `/roles` の `order` にある `roles` を、保存先のカラム名 `groups` に直す。 */
+export function rewriteRoleOrder(order: readonly OrderKey[]): OrderKey[] {
+  return order.map((key) =>
+    key.field.name === "roles"
+      ? { ...key, field: parseQueryField("groups") }
+      : key,
+  );
 }
