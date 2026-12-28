@@ -463,17 +463,26 @@ class SqlCompiler {
   }
 }
 
-type ValueOperand = Extract<Operand, { value: unknown }>;
+interface ValueByKind {
+  boolean: boolean;
+  number: number;
+  string: string;
+  date: string;
+}
 
-function valuesOf<K extends ValueOperand["kind"]>(
+function valuesOf<K extends keyof ValueByKind>(
   operands: readonly Operand[],
   kind: K,
-): Extract<ValueOperand, { kind: K }>["value"][] {
-  return operands.flatMap((operand) =>
-    operand.kind === kind
-      ? [(operand as Extract<ValueOperand, { kind: K }>).value]
-      : [],
-  );
+): ValueByKind[K][] {
+  return operands
+    .filter(
+      (
+        operand,
+      ): operand is Extract<Operand, { kind: K }> & {
+        value: ValueByKind[K];
+      } => operand.kind === kind,
+    )
+    .map(({ value }) => value);
 }
 
 const join = (parts: SQL[], separator: string) =>
