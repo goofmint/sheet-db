@@ -6,3 +6,8 @@ catalog:
   "@types/node": ^24.0.0
   "@vitest/coverage-v8": ^4.1.0
   vitest: ^4.1.0
+
+# 実行バイナリは optionalDependencies で入るため、postinstall は実行しない
+allowBuilds:
+  esbuild: false
+  workerd: false
