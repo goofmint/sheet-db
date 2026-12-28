@@ -7,7 +7,12 @@ import {
 import type { Db } from "../db/index.ts";
 import { cacheRows } from "../db/schema.ts";
 import type { OrderKey, QueryParams } from "./params.ts";
-import { type CompiledWhere, jsonPath, REAL_COLUMNS } from "./where.ts";
+import {
+  type CompiledWhere,
+  jsonPath,
+  REAL_COLUMNS,
+  sortByDistance,
+} from "./where.ts";
 
 export interface ExecuteQueryOptions {
   /**
@@ -45,7 +50,7 @@ export function compileOrder(order: readonly OrderKey[]): SQL[] {
 }
 
 /**
- * キャッシュの行を検索する（設計 §4.3）。
+ * キャッシュの行を検索する（設計 §4.3）。`$nearSphere` があれば `order` を使わず距離順に並べる。
  * 鮮度は確かめないため、先に `ensureSheetCache()` を呼ぶ。
  */
 export async function executeQuery(
@@ -59,16 +64,20 @@ export async function executeQuery(
   }: Pick<QueryParams, "order" | "limit" | "skip" | "count">,
   { aclSql, compiled }: ExecuteQueryOptions,
 ): Promise<QueryResult> {
-  const { postFilter } = compiled;
+  const { postFilter, distanceSort } = compiled;
   const candidates = {
     where: and(aclSql && sql`(${aclSql})`, compiled.sql),
-    orderBy: compileOrder(order),
+    // 距離順は SQL で並べられないため、絞り込んだ後に並べ替える
+    orderBy: distanceSort ? [] : compileOrder(order),
   };
 
   if (postFilter) {
     // SQL の結果は候補にすぎないため、件数もページングも絞り込んだ後に求める
     const rows = await queryCacheRows(db, sheetName, candidates);
-    const matched = rows.filter(postFilter);
+    const filtered = rows.filter(postFilter);
+    const matched = distanceSort
+      ? sortByDistance(filtered, distanceSort)
+      : filtered;
     const results = matched.slice(skip, skip + limit);
     return withCount ? { results, count: matched.length } : { results };
   }

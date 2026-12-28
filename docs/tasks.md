@@ -78,7 +78,7 @@
 - [x] T5-3 `order` / `limit`（既定 100、上限 `query_limit_max`）/ `skip` / `keys` / `excludeKeys` / `count` を実装する
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
 - [x] T5-5 `$within.$box` を、`cache_rows.data` 内の GeoPoint の緯度・経度に対する SQL 範囲条件で実装する（専用の列は追加しない。設計 §4.3、§5.1）
-- [ ] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
+- [x] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
 - [x] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
 - [ ] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
 

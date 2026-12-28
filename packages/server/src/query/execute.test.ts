@@ -50,9 +50,13 @@ beforeAll(async () => {
   }
 });
 
-async function run(raw: Record<string, unknown> = {}, aclSql?: SQL) {
+async function run(
+  raw: Record<string, unknown> = {},
+  aclSql?: SQL,
+  sheetName = "Todo",
+) {
   const params = parseQueryParams(raw, { limitMax: 4 });
-  const { results, ...rest } = await executeQuery(db, "Todo", params, {
+  const { results, ...rest } = await executeQuery(db, sheetName, params, {
     aclSql,
     compiled: compileWhere(params.where),
   });
@@ -115,6 +119,61 @@ describe("$regex（postFilter）", () => {
     expect(await run({ where, limit: 0, count: 1 })).toEqual({
       ids: "",
       count: 3,
+    });
+  });
+});
+
+describe("$nearSphere", () => {
+  const geo = (latitude: number, longitude: number) => ({
+    __type: "GeoPoint",
+    latitude,
+    longitude,
+  });
+
+  beforeAll(async () => {
+    const longitudes = { p: 3, q: -179, r: 1, s: 179, t: 2, u: 1 };
+    for (const [index, [objectId, longitude]] of Object.entries(
+      longitudes,
+    ).entries()) {
+      await db.insert(cacheRows).values({
+        sheetName: "Place",
+        objectId,
+        rowNumber: index + 3,
+        data: { at: geo(0, longitude) },
+        publicRead: objectId !== "t",
+        createdAt: created(0),
+        updatedAt: created(0),
+      });
+    }
+  });
+
+  it.each<[string, Record<string, unknown>, string, number]>([
+    ["近い順（同じ距離は行番号順）", {}, "rutp", 6],
+    ["order は無視する", { order: "-objectId" }, "rutp", 6],
+    ["並べ替えた後に skip / limit を適用する", { skip: 2, limit: 3 }, "tpq", 6],
+  ])("%s", async (_, raw, expected, count) => {
+    const where = { at: { $nearSphere: geo(0, 0) } };
+    expect(await run({ where, count: 1, ...raw }, undefined, "Place")).toEqual({
+      ids: expected,
+      count,
+    });
+  });
+
+  it("距離の上限と ACL を適用し、日付変更線をまたいで並べる", async () => {
+    const acl = sql`${cacheRows.publicRead} = 1`;
+    const near = (point: unknown, degrees: number) => ({
+      where: {
+        at: { $nearSphere: point, $maxDistance: (degrees * Math.PI) / 180 },
+      },
+      count: 1,
+    });
+    expect(await run(near(geo(0, 0), 2.5), acl, "Place")).toEqual({
+      ids: "ru",
+      count: 2,
+    });
+    expect(await run(near(geo(0, 179.5), 2), acl, "Place")).toEqual({
+      ids: "sq",
+      count: 2,
     });
   });
 });
