@@ -4,7 +4,7 @@ import { createSession, hashPassword } from "../auth/index.ts";
 import type { CacheContext } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
-import { sendVerificationEmail } from "../email/verification.ts";
+import { sendVerificationEmail } from "../email/templates.ts";
 import type { Bindings } from "../env.ts";
 import {
   emailTaken,
