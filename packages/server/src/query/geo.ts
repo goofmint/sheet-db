@@ -60,7 +60,11 @@ const toDegrees = (radians: number) => (radians * 180) / Math.PI;
 export function angularDistance(a: ParseGeoPoint, b: ParseGeoPoint): number {
   // 日付変更線の両側でも丸め誤差に差が出ないよう、経度の差は 180 度以下に直す
   const difference = Math.abs(b.longitude - a.longitude);
-  const longitude = Math.min(difference, 360 - difference);
+  // 極では経度が違っても同じ地点になる
+  const longitude =
+    Math.abs(a.latitude) === 90 || Math.abs(b.latitude) === 90
+      ? 0
+      : Math.min(difference, 360 - difference);
   const h =
     Math.sin(toRadians(b.latitude - a.latitude) / 2) ** 2 +
     Math.cos(toRadians(a.latitude)) *
@@ -176,6 +180,9 @@ export const isWithinBounds = (
   latitude <= north &&
   longitudes.some(([west, east]) => longitude >= west && longitude <= east);
 
+/** 辺の上とみなす、辺からの距離（度）。約 0.1 mm。小数の座標の丸め誤差を吸収する。 */
+const EDGE_TOLERANCE = 1e-9;
+
 /** 経度を x、緯度を y とする平面上で、交差数により内外を判定する。辺と頂点は内側とする。 */
 function isInsidePolygon(
   { latitude: y, longitude: x }: ParseGeoPoint,
@@ -190,7 +197,7 @@ function isInsidePolygon(
     previous = current;
     const cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
     if (
-      cross === 0 &&
+      Math.abs(cross) <= EDGE_TOLERANCE * Math.hypot(x2 - x1, y2 - y1) &&
       x >= Math.min(x1, x2) &&
       x <= Math.max(x1, x2) &&
       y >= Math.min(y1, y2) &&

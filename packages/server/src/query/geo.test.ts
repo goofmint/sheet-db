@@ -20,6 +20,7 @@ describe("angularDistance", () => {
     ["赤道上の 90 度", geo(0, 0), geo(0, 90), Math.PI / 2],
     ["日付変更線をまたぐ 2 度", geo(0, 179), geo(0, -179), Math.PI / 90],
     ["経度 180 と -180 は同じ", geo(0, 180), geo(0, -180), 0],
+    ["経度の違う同じ極", geo(90, 0), geo(90, 180), 0],
     ["極と極", geo(90, 0), geo(-90, 120), Math.PI],
     ["対蹠点", geo(35.3, 139.7), geo(-35.3, -40.3), Math.PI],
   ])("%s", (_, a, b, expected) => {
@@ -38,6 +39,12 @@ describe("angularDistance", () => {
 });
 
 describe("circleArea", () => {
+  it("半径 0 の円は、経度の違う同じ極を含む", () => {
+    expect(isInside(geo(90, 180), circleArea(geo(90, 0), 0))).toBe(true);
+    expect(isInside(geo(-90, 180), circleArea(geo(-90, 0), 0))).toBe(true);
+    expect(isInside(geo(89.999, 0), circleArea(geo(90, 0), 0))).toBe(false);
+  });
+
   it("どの円でも、円の中の点は bounds に入る", () => {
     const points = [];
     for (let latitude = -90; latitude <= 90; latitude += 7.5) {
@@ -88,6 +95,16 @@ describe("$polygon", () => {
     [5, 5],
     [0, 10],
   ];
+
+  it("小数の座標でも辺の上の点を含む", () => {
+    const vertices = [
+      [0.1, 0.1],
+      [0.3, 0.2],
+      [0.1, 0.3],
+    ];
+    expect(inside(vertices, 0.15, 0.2)).toBe(true);
+    expect(inside(vertices, 0.149999, 0.2)).toBe(false);
+  });
 
   it.each([
     ["内側", 3, 5, true],
