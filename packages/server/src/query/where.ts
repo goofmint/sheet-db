@@ -3,7 +3,11 @@ import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { cacheRows } from "../db/schema.ts";
 import { invalidQuery } from "../errors/index.ts";
-import { encodeCell } from "../sheets/values.ts";
+import {
+  encodeCell,
+  geoPointSchema,
+  type ParseGeoPoint,
+} from "../sheets/values.ts";
 import { toRegExp } from "./regex.ts";
 
 /**
@@ -72,6 +76,8 @@ type RealField = keyof typeof REAL_COLUMNS;
 type Field =
   | { name: string; column: RealField }
   | { name: string; column?: undefined; path: string[] };
+/** `data` の中の値を指すフィールド。 */
+type DataField = Extract<Field, { path: string[] }>;
 
 /** 条件に書ける値。日時は UTC に正規化した ISO 文字列で持つ。 */
 type Operand =
@@ -82,6 +88,13 @@ type Operand =
   | { kind: "date"; value: string }
   | { kind: "pointer"; className: string; objectId: string };
 type OrderedOperand = Extract<Operand, { kind: "number" | "string" | "date" }>;
+
+/** 位置情報の条件が表す範囲。境界を含む。 */
+interface GeoArea {
+  kind: "box";
+  southwest: ParseGeoPoint;
+  northeast: ParseGeoPoint;
+}
 
 type Condition =
   | { kind: "and" | "or"; children: Condition[] }
@@ -94,6 +107,7 @@ type Condition =
       operator: Comparison;
       operand: OrderedOperand;
     }
+  | { kind: "geo"; field: DataField; area: GeoArea }
   | { kind: "regex"; field: Field; regex: RegExp };
 
 export function compileWhere(
@@ -255,6 +269,8 @@ class WhereParser {
         const condition: Condition = { kind: "exists", field };
         return [exists.data ? condition : not(condition)];
       }
+      case "$within":
+        return [parseWithin(field, value)];
       default:
         throw unsupported(operator);
     }
@@ -319,6 +335,22 @@ function parseOperands(
     throw invalidQuery(`${operator} must be an array: ${field.name}`);
   }
   return list.data.map((value) => parseOperand(field, value, operator));
+}
+
+/** `{ $box: [南西, 北東] }` を検証する。 */
+function parseWithin(field: Field, input: unknown): Condition {
+  const { $box: box, ...rest } = objectSchema.safeParse(input).data ?? {};
+  rejectOperators([box, rest]);
+  const corners = z.tuple([geoPointSchema, geoPointSchema]).safeParse(box);
+  if (
+    !corners.success ||
+    Object.keys(rest).length > 0 ||
+    field.column !== undefined
+  ) {
+    throw invalidValue(field, "$within");
+  }
+  const [southwest, northeast] = corners.data;
+  return { kind: "geo", field, area: { kind: "box", southwest, northeast } };
 }
 
 /**
@@ -403,6 +435,8 @@ class SqlCompiler {
         return this.#in(condition.field, condition.operands);
       case "compare":
         return this.#compare(condition);
+      case "geo":
+        return this.#geo(condition);
       case "regex":
         if (!positive) return FALSE;
         return condition.field.column === undefined
@@ -477,6 +511,19 @@ class SqlCompiler {
     return this.#someElement(field.path, tests[operand.kind]);
   }
 
+  #geo({ field, area }: Extract<Condition, { kind: "geo" }>): SQL {
+    const { southwest, northeast } = area;
+    const between = (key: "latitude" | "longitude") =>
+      sql`${elementProperty(key)} BETWEEN ${this.#bind(southwest[key])} AND ${this.#bind(northeast[key])}`;
+    return this.#someElement(
+      field.path,
+      typedObject(
+        "GeoPoint",
+        sql`${between("latitude")} AND ${between("longitude")}`,
+      ),
+    );
+  }
+
   /**
    * フィールドの値のどれかが `test` を満たすか。配列なら各要素、それ以外は値そのものを `e` とする。
    * 値が無ければ JSON の null とみなす。
@@ -533,7 +580,7 @@ const elementProperty = (name: string) =>
   sql`json_extract(e.value, ${jsonPath([name])})`;
 
 /** JSON でない値に json_extract を使うとエラーになるため、CASE で評価の順序を保証する。 */
-const typedObject = (type: "Date" | "Pointer", test: SQL) =>
+const typedObject = (type: "Date" | "Pointer" | "GeoPoint", test: SQL) =>
   sql`CASE WHEN e.type = 'object' THEN ${elementProperty("__type")} = ${sql.raw(`'${type}'`)} AND ${test} ELSE 0 END`;
 
 // --- JavaScript での評価（SQL と同じ結果になるようにする） ---
@@ -556,6 +603,11 @@ function matches(condition: Condition, row: QueryRow): boolean {
       return elementsAt(row, condition.field).some((element) =>
         isOrdered(element, condition.operator, condition.operand),
       );
+    case "geo":
+      return elementsAt(row, condition.field).some((element) => {
+        const point = geoPointSchema.safeParse(element);
+        return point.success && isInside(point.data, condition.area);
+      });
     case "regex":
       return elementsAt(row, condition.field).some(
         (element) =>
@@ -625,6 +677,18 @@ function isOrdered(
     case "$gte":
       return order >= 0;
   }
+}
+
+function isInside(
+  { latitude, longitude }: ParseGeoPoint,
+  { southwest, northeast }: GeoArea,
+): boolean {
+  return (
+    latitude >= southwest.latitude &&
+    latitude <= northeast.latitude &&
+    longitude >= southwest.longitude &&
+    longitude <= northeast.longitude
+  );
 }
 
 function typedValue(
