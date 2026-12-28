@@ -61,7 +61,7 @@ sheet-db/
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
-│  │  │  ├ files/          S3 互換 / Google Drive ストレージ
+│  │  │  ├ storage/        S3 互換 / Google Drive ストレージ
 │  │  │  ├ schema/         2 行目メタデータの解析・検証・既定値適用
 │  │  │  ├ auth/           パスワード、セッション、Auth0
 │  │  │  ├ email/          メール送信（パスワードリセット、メール確認）
@@ -742,14 +742,25 @@ CREATE TABLE email_tokens (
 
 ## 7. ファイル
 
-ストレージは `StorageProvider` インターフェース（`put` / `get` / `delete` / `publicUrl`）で抽象化し、設定 `storage_provider` で切り替える。
+ストレージは `StorageProvider` インターフェース（`packages/server/src/storage/`）で抽象化し、設定 `storage_provider` で切り替える。
+
+| 操作 | 内容 |
+|---|---|
+| `put(key, body, { contentType, size })` | 本文（ストリームまたはバイト列）を保存し、配信 URL を `{ url }` で返す。`size` は本文の正確なバイト数 |
+| `delete(key)` | 削除する。既に存在しない場合も成功として扱う |
+| `publicUrl(key)` | 通信せずに配信 URL を組み立てる |
+
+- `key` はハッシュ名（`_Files` の `name` / `storageKey`）。配信はストレージ直結のみなので、本文を読み出す操作は持たない。
+- 失敗は `StorageError`（`code` で分類）で表す。設定の不足は `not_configured`。鍵・署名・ファイル名・保存先の生の応答はエラーに含めない。
+
+保存先:
 
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
 共通の流れ:
 
-- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
