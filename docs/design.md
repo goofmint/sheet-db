@@ -56,6 +56,7 @@ sheet-db/
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
 │  │  │  ├ db/             D1 スキーマ（Drizzle）と接続
+│  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
 │  │  │  ├ files/          S3 互換 / Google Drive ストレージ
@@ -372,6 +373,14 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
 - 読み取りは TTL で、書き込みは 1 操作 1〜2 リクエストに抑える。
 - 429 / 5xx は指数バックオフで最大 3 回再試行し、それでも失敗すれば 1（内部エラー）を返す。
+
+### 5.5 Google アクセストークン
+
+- リフレッシュトークンから取得し、期限の 60 秒前まで Worker の isolate 内メモリで再利用する。D1 には保存しない。
+- リクエスト間で共有するのは取得済みのトークンだけとする。Workers では他のリクエストの I/O を待てないため、並行取得の集約は 1 リクエスト内に限る。
+- `google_refresh_token` か Google クライアント情報が変わったら、キャッシュを破棄する。
+- トークンエンドポイントの 429 / 5xx / 通信エラーは §5.4 と同じ方針で再試行する。`invalid_grant` は再試行せず、再認可が必要なエラー（`refresh_token_revoked`）として区別する。
+- エラーに含めてよいのは Google の `error` コードだけとし、トークン・クライアントシークレット・応答本文は含めない。
 
 ## 6. 認証
 
