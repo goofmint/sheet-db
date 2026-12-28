@@ -21,7 +21,6 @@ export {
   ensureDefaultSheets,
   type EnsureDefaultSheetsOptions,
   isDefaultSheet,
-  skipUnnamedData,
 } from "./default-sheets.ts";
 export { SheetsApiError, type SheetsApiErrorReason } from "./errors.ts";
 export {

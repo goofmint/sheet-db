@@ -244,6 +244,26 @@ describe("createRow", () => {
     expect(posts()[5]?.[6]).toBe(true);
   });
 
+  it("新しいフィールドと無い予約カラムを、1 回の書き込みで追加する", async () => {
+    const { client, posts } = setup();
+    const writer = await getSheetWriter(env);
+    const values = { views: 3, _public_read: true };
+
+    await expect(writer.createRow("Posts", values, DENY)).rejects.toMatchObject(
+      { code: 119 },
+    );
+    expect(client.updateValues).not.toHaveBeenCalled();
+    client.getSheetValues.mockClear();
+
+    const write = await writer.createRow("Posts", values, ALLOW);
+
+    expect(write.columns).toEqual([...COLUMNS, "views", "_public_read"]);
+    expect(posts()[5]?.slice(6)).toEqual([3, true]);
+    // 行の読み込みと使用範囲の読み込み、見出しの書き込みと行の書き込み
+    expect(client.getSheetValues).toHaveBeenCalledTimes(2);
+    expect(client.updateValues).toHaveBeenCalledTimes(2);
+  });
+
   it("見出しだけのシートでは 3 行目に書く", async () => {
     setup(sheet([[...RESERVED_COLUMNS]]));
     const writer = await getSheetWriter(env);
@@ -437,10 +457,12 @@ describe("updateRow", () => {
   it("見出しの無い列のデータを、新しいカラムで上書きしない", async () => {
     const target = posts();
     target.cells[2]?.push("memo");
-    const { posts: cells } = setup(target);
+    const { client, posts: cells } = setup(target);
     const writer = await getSheetWriter(env);
 
     const updated = await writer.updateRow("Posts", ID1, { views: 1 }, ALLOW);
+    // 行の読み込みと、追加位置を決める読み込み
+    expect(client.getSheetValues).toHaveBeenCalledTimes(2);
     await writer.createRow("Posts", { views: 2 }, ALLOW);
 
     expect(updated.columns).toEqual([...COLUMNS, "", "views"]);
