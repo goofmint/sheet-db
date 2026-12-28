@@ -311,6 +311,22 @@ describe("POST /users（authData.auth0）", () => {
     expect(await rows()).toEqual([]);
   });
 
+  it.each([true, false])(
+    "マスターキー付きの emailVerified: %s も無視し、セッションを発行する",
+    async (emailVerified) => {
+      await setConfig(db, env, "verify_user_emails", true);
+
+      const { status, body } = await post(
+        { authData: await authDataOf(), emailVerified },
+        { "X-Parse-Master-Key": MASTER_KEY },
+      );
+
+      expect(status).toBe(201);
+      expect(body.sessionToken).toMatch(/^r:/);
+      expect(await createdUser()).not.toHaveProperty("emailVerified");
+    },
+  );
+
   it("objectId はマスターキー付きの作成でだけ指定できる", async () => {
     const objectId = "customId01";
     expect((await signIn({}, { objectId })).body.code).toBe(105);

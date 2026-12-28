@@ -131,7 +131,8 @@ export async function signInWithAuth0(
       objectId,
       fields: {
         ...fields,
-        ...(email !== undefined && { emailVerified: true }),
+        // マスターキー付きの入力ではなく、トークンだけで決める。null は空欄になる
+        emailVerified: email === undefined ? null : true,
         // ID トークンは保存しない
         authData: { auth0: { id: sub } },
       },
