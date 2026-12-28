@@ -10,7 +10,7 @@ import { createDb } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { invalidClassName } from "../errors/index.ts";
 import { SheetsApiError } from "../sheets/index.ts";
-import { includePointers } from "./include.ts";
+import { includePointers, MAX_INCLUDE_SHEETS } from "./include.ts";
 
 const db = createDb(testEnv.DB);
 const TIME = "2026-12-28T00:00:00.000Z";
@@ -252,6 +252,43 @@ describe("展開しない値", () => {
     const object = { a: pointer("Nowhere", "x") };
 
     expect(await include({ ...object }, ["a"])).toEqual(object);
+  });
+});
+
+describe("シートの種類の上限", () => {
+  it("段をまたいで数え、超えたシートは読まずに Pointer のまま残す", async () => {
+    const names = Array.from(
+      { length: MAX_INCLUDE_SHEETS - 1 },
+      (_, i) => `Sheet${String(i)}`,
+    );
+    for (const name of names) await seed(name, { x: { name } });
+    const refs = names.map((name) => pointer(name, "x"));
+
+    // Author と合わせて上限に達するため、2 段目の Company は読まない
+    const result = await include(
+      {
+        items: [
+          pointer("Author", "ann"),
+          ...refs,
+          pointer("Uncached", "x"),
+          pointer("Author", "ben"),
+        ],
+      },
+      ["items.company", "items.friend"],
+    );
+
+    expect(result.items).toMatchObject([
+      {
+        name: "Ann",
+        company: pointer("Company", "acme"),
+        // 読み込み済みのシートは、上限に達した後も使える
+        friend: { __type: "Object", name: "Ben" },
+      },
+      ...names.map((name) => ({ __type: "Object", name })),
+      pointer("Uncached", "x"),
+      { name: "Ben" },
+    ]);
+    expect(getSheetsClient).not.toHaveBeenCalled();
   });
 });
 

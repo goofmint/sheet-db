@@ -19,6 +19,11 @@ import { invalidQuery, ParseError } from "../errors/index.ts";
 
 /** `include` の 1 つのパスでたどれる Pointer の段数の上限。 */
 export const MAX_INCLUDE_DEPTH = 3;
+/**
+ * 1 回の呼び出しで読むシートの種類の上限。存在しないシートはキャッシュされず、
+ * 参照されるたびに Sheets API を呼ぶため、行の内容によって呼び出しが増え続けるのを防ぐ。
+ */
+export const MAX_INCLUDE_SHEETS = 10;
 /** 1 文で検索する objectId の数。D1 のバインド変数の上限（100 個）に収める。 */
 const MAX_IDS_PER_QUERY = 90;
 
@@ -123,10 +128,14 @@ async function loadObjects(
   return objects;
 }
 
-/** 参照先をクラスごとにまとめて読み、Pointer から参照先を引く関数を返す。 */
+/**
+ * 参照先をクラスごとにまとめて読み、Pointer から参照先を引く関数を返す。
+ * 読むシートを `sheets` に加え、上限を超えるシートは読まない。
+ */
 async function loadPointers(
   ctx: IncludeContext,
   pointers: readonly Pointer[],
+  sheets: Set<string>,
 ): Promise<(pointer: Pointer) => ParseObject | undefined> {
   const idsByClass = new Map<string, Set<string>>();
   for (const { className, objectId } of pointers) {
@@ -137,10 +146,14 @@ async function loadPointers(
     await Promise.all(
       [...idsByClass].map(async ([className, ids]) => {
         const sheetName = sheetNameOrUndefined(ctx, className);
-        const objects =
-          sheetName === undefined
-            ? undefined
-            : await loadObjects(ctx, sheetName, [...ids]);
+        if (
+          sheetName === undefined ||
+          (!sheets.has(sheetName) && sheets.size >= MAX_INCLUDE_SHEETS)
+        ) {
+          return [className, undefined] as const;
+        }
+        sheets.add(sheetName);
+        const objects = await loadObjects(ctx, sheetName, [...ids]);
         return [className, objects] as const;
       }),
     ),
@@ -170,7 +183,8 @@ function sheetNameOrUndefined(
  * `include` で指定された Pointer を、参照先のオブジェクトに置き換える（設計 §4.3）。
  * `objects` は `toParseObject()` などで変換した後のもので、直接書き換える。
  *
- * 参照先が無いか読み取れなければ Pointer のまま残す。パスが不正なら 102。
+ * 参照先が無いか読み取れないとき、読むシートが上限を超えるときは Pointer のまま残す。
+ * パスが不正なら 102。
  */
 export async function includePointers(
   objects: ParseObject[],
@@ -178,6 +192,7 @@ export async function includePointers(
   ctx: IncludeContext,
 ): Promise<void> {
   const tree = parseInclude(include);
+  const sheets = new Set<string>();
   let fields = objects.flatMap((object) => pointerFields(object, tree));
 
   // 1 段ごとにまとめて読む。段数はパスの深さで決まるため、循環する参照でも終わる
@@ -185,6 +200,7 @@ export async function includePointers(
     const find = await loadPointers(
       ctx,
       fields.flatMap(({ object, name }) => pointersIn(object[name])),
+      sheets,
     );
     const next: PointerField[] = [];
     for (const { object, name, children } of fields) {
