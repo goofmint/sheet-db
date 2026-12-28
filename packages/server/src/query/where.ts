@@ -128,7 +128,7 @@ export function compileWhere(
 
 // --- 検証 ---
 
-const objectSchema = z.custom<Record<string, unknown>>(
+export const objectSchema = z.custom<Record<string, unknown>>(
   // z.record は `__proto__` というキーを黙って捨て、条件が消えてしまうため使わない
   (value) =>
     typeof value === "object" && value !== null && !Array.isArray(value),
@@ -309,7 +309,11 @@ export function parseField(name: string): Field {
   return { name, path: path.data };
 }
 
-function parseOperand(field: Field, input: unknown, operator = "="): Operand {
+export function parseOperand(
+  field: Field,
+  input: unknown,
+  operator = "=",
+): Operand {
   rejectOperators(input);
   const parsed = operandSchema.safeParse(input);
   if (!parsed.success) throw invalidValue(field, operator);
@@ -621,7 +625,7 @@ function matches(condition: Condition, row: QueryRow): boolean {
   }
 }
 
-function valueAt(row: QueryRow, field: Field): unknown {
+export function valueAt(row: QueryRow, field: Field): unknown {
   if (field.column !== undefined) return row[field.column];
   let value: unknown = row.data;
   for (const segment of field.path) {
