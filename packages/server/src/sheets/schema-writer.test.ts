@@ -172,6 +172,7 @@ describe("createSheet", () => {
     });
     const header = await createSheet(client, "Posts", { title: {} }, allow);
     expect(header.columns).toEqual(["objectId", "score"]);
+    expect(client.getSheetValues).not.toHaveBeenCalled();
     expect(client.updateValues).not.toHaveBeenCalled();
   });
 

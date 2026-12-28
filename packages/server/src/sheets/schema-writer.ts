@@ -132,14 +132,12 @@ export async function createSheet(
       throw error;
     }
     await assertSheetExists(client, sheetName, error);
+    const header = await readHeader(client, sheetName);
+    if (header.columns.some((column) => column !== "")) return header;
     // 計算結果が空文字の数式も、上書きしないよう空とはみなさない
     const grid = await client.getSheetValues(sheetName, { formulas: true });
     if (grid.some((row) => row.some((cell) => cell !== ""))) {
-      const header = await readHeader(client, sheetName);
-      if (header.columns.every((column) => column === "")) {
-        throw validationError("The sheet has data but no column names.");
-      }
-      return header;
+      throw validationError("The sheet has data but no column names.");
     }
     await client.ensureGridSize(sheetName, {
       minRows: 2,
