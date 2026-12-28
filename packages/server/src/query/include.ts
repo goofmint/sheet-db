@@ -24,6 +24,11 @@ export const MAX_INCLUDE_DEPTH = 3;
  * 参照されるたびに Sheets API を呼ぶため、行の内容によって呼び出しが増え続けるのを防ぐ。
  */
 export const MAX_INCLUDE_SHEETS = 10;
+/**
+ * 1 回の呼び出しで展開する Pointer の数の上限。同じ参照先も展開するたびに複製するため、
+ * Pointer の配列を重ねると、少ない行からでも応答が際限なく大きくなるのを防ぐ。
+ */
+export const MAX_INCLUDE_OBJECTS = 5000;
 /** 1 文で検索する objectId の数。D1 のバインド変数の上限（100 個）に収める。 */
 const MAX_IDS_PER_QUERY = 90;
 
@@ -183,7 +188,7 @@ function sheetNameOrUndefined(
  * `include` で指定された Pointer を、参照先のオブジェクトに置き換える（設計 §4.3）。
  * `objects` は `toParseObject()` などで変換した後のもので、直接書き換える。
  *
- * 参照先が無いか読み取れないとき、読むシートが上限を超えるときは Pointer のまま残す。
+ * 参照先が無いか読み取れないとき、シートか展開の数が上限を超えるときは Pointer のまま残す。
  * パスが不正なら 102。
  */
 export async function includePointers(
@@ -193,10 +198,11 @@ export async function includePointers(
 ): Promise<void> {
   const tree = parseInclude(include);
   const sheets = new Set<string>();
+  let remaining = MAX_INCLUDE_OBJECTS;
   let fields = objects.flatMap((object) => pointerFields(object, tree));
 
   // 1 段ごとにまとめて読む。段数はパスの深さで決まるため、循環する参照でも終わる
-  while (fields.length > 0) {
+  while (fields.length > 0 && remaining > 0) {
     const find = await loadPointers(
       ctx,
       fields.flatMap(({ object, name }) => pointersIn(object[name])),
@@ -207,7 +213,8 @@ export async function includePointers(
       const expand = (value: unknown): unknown => {
         const pointer = asPointer(value);
         const target = pointer && find(pointer);
-        if (!target) return value;
+        if (!target || remaining === 0) return value;
+        remaining -= 1;
         // 同じ参照先でも、さらに展開するフィールドはパスごとに違うため複製する
         const expanded = {
           ...target,

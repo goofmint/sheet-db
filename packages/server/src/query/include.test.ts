@@ -10,7 +10,11 @@ import { createDb } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { invalidClassName } from "../errors/index.ts";
 import { SheetsApiError } from "../sheets/index.ts";
-import { includePointers, MAX_INCLUDE_SHEETS } from "./include.ts";
+import {
+  includePointers,
+  MAX_INCLUDE_OBJECTS,
+  MAX_INCLUDE_SHEETS,
+} from "./include.ts";
 
 const db = createDb(testEnv.DB);
 const TIME = "2026-12-28T00:00:00.000Z";
@@ -289,6 +293,26 @@ describe("シートの種類の上限", () => {
       { name: "Ben" },
     ]);
     expect(getSheetsClient).not.toHaveBeenCalled();
+  });
+});
+
+describe("展開の数の上限", () => {
+  it("浅い段から順に数え、超えた分は Pointer のまま残す", async () => {
+    const self = pointer("Loop", "x");
+    const size = 100;
+    await seed("Loop", { x: { items: Array(size).fill(self) } });
+
+    const result = await include({ root: self }, ["root.items.items"]);
+
+    const { items } = result.root as { items: { items: unknown[] }[] };
+    expect(items).toHaveLength(size);
+    expect(items.every((item) => "ACL" in item)).toBe(true);
+    const leaves = items.flatMap((item) => item.items);
+    const expanded = MAX_INCLUDE_OBJECTS - 1 - size;
+    expect(leaves[expanded - 1]).toMatchObject({ __type: "Object" });
+    expect(leaves.slice(expanded)).toEqual(
+      Array(size * size - expanded).fill(self),
+    );
   });
 });
 
