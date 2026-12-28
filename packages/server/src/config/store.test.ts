@@ -66,6 +66,18 @@ describe("getConfig", () => {
     expect(await getConfig(db, {}, "google_refresh_token")).toBeUndefined();
   });
 
+  it("既定の ACL は共有の定数ではなくコピーを返す", async () => {
+    const { db } = fakeDb();
+
+    for (const acl of [
+      await getConfig(db, {}, "default_acl"),
+      (await getAllConfig(db, {})).default_acl,
+    ]) {
+      expect(acl).toEqual(CONFIG_DEFAULTS.default_acl);
+      expect(acl).not.toBe(CONFIG_DEFAULTS.default_acl);
+    }
+  });
+
   it("保存された値を型に変換し、既定値より優先する", async () => {
     const { db } = fakeDb({
       cache_ttl_seconds: "60",

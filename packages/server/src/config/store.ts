@@ -18,6 +18,9 @@ import { getSecret } from "./secrets.ts";
 /** 暗号化対象のキーを扱うときだけ参照する。 */
 export type ConfigEnv = Pick<SecretBindings, "CONFIG_ENCRYPTION_KEY">;
 
+/** 呼び出し側の変更が共有の定数に及ばないよう、毎回コピーを返す。 */
+const defaultConfig = (): ResolvedConfig => structuredClone(CONFIG_DEFAULTS);
+
 async function readValue<K extends ConfigKey>(
   env: ConfigEnv,
   key: K,
@@ -41,8 +44,7 @@ export async function getConfig<K extends ConfigKey>(
     .where(eq(configs.key, key));
   if (row) return readValue(env, key, row.value);
 
-  const defaults: ResolvedConfig = CONFIG_DEFAULTS;
-  return defaults[key];
+  return defaultConfig()[key];
 }
 
 /**
@@ -62,7 +64,7 @@ export async function getAllConfig(
     ),
   );
   return {
-    ...CONFIG_DEFAULTS,
+    ...defaultConfig(),
     ...(Object.fromEntries(entries.flat()) as Partial<ResolvedConfig>),
   };
 }

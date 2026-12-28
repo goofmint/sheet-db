@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { ConfigError } from "./errors.ts";
 
 // 保存形式は設計 §8.3 を参照: v1:<IV の Base64>:<暗号文 + 認証タグの Base64>
@@ -10,24 +11,27 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
 }
 
-/** Base64 として不正なら undefined を返す。 */
-function fromBase64(value: string): Uint8Array | undefined {
-  try {
-    return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
-  } catch {
-    return undefined;
-  }
-}
+const base64Bytes = z
+  .base64()
+  .transform((value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+const bytesOf = (length: number) =>
+  base64Bytes.refine((bytes) => bytes.length === length);
+
+const keySchema = bytesOf(KEY_BYTES);
+const payloadSchema = z
+  .string()
+  .transform((value) => value.split(":"))
+  .pipe(z.tuple([z.literal(VERSION), bytesOf(IV_BYTES), base64Bytes]));
 
 async function importKey(
   keyB64: string,
   usage: "encrypt" | "decrypt",
 ): Promise<CryptoKey> {
-  const raw = fromBase64(keyB64);
-  if (raw?.length !== KEY_BYTES) {
+  const raw = keySchema.safeParse(keyB64);
+  if (!raw.success) {
     throw new ConfigError("暗号鍵は Base64 で表した 32 バイトの値が必要です");
   }
-  return crypto.subtle.importKey("raw", raw, ALGORITHM, false, [usage]);
+  return crypto.subtle.importKey("raw", raw.data, ALGORITHM, false, [usage]);
 }
 
 /** 平文を AES-256-GCM で暗号化し、`v1:<IV>:<暗号文>` 形式で返す。 */
@@ -53,17 +57,11 @@ export async function decryptValue(
   keyB64: string,
 ): Promise<string> {
   const key = await importKey(keyB64, "decrypt");
-  const [version, ivB64 = "", ciphertextB64 = "", ...rest] = payload.split(":");
-  const iv = fromBase64(ivB64);
-  const ciphertext = fromBase64(ciphertextB64);
-  if (
-    version !== VERSION ||
-    rest.length > 0 ||
-    iv?.length !== IV_BYTES ||
-    !ciphertext
-  ) {
+  const parsed = payloadSchema.safeParse(payload);
+  if (!parsed.success) {
     throw new ConfigError("暗号化された値の形式が不正です");
   }
+  const [, iv, ciphertext] = parsed.data;
 
   let plaintext: ArrayBuffer;
   try {
