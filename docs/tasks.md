@@ -88,7 +88,7 @@
 - [x] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
 - [ ] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
 - [x] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
-- [ ] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
+- [x] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
 - [ ] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
 - [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
 - [ ] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く

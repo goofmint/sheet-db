@@ -438,6 +438,20 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
 - `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
+ユーザーの一覧と、`/users/:objectId` は次のように処理する。ここに無い点は `/classes` の対応する操作と同じで、`_Users` の ACL を適用する。
+
+- 一覧 `GET /users`: §4.3 のクエリを受け付け、`{ results }`（`count` を指定すれば `count` も）を返す。`where` と `order` に `email` か `authData` を使うと、マスターキー以外では 102 とする（返さない値を、一致の有無や並び順から推測できないようにするため）。`_Users` シートが無ければ空の一覧を返す。`include` は Pointer の展開を実装するまで無視する。
+- 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。
+- 更新と削除は、本人のセッションかマスターキーを必要とする。それ以外は、ACL で許可されていても 206 とする（Parse 準拠）。行を探す前に判定し、ユーザーの有無を明かさない。本人でも、ACL の `update` / `delete` が無ければ 101 とする。
+- 更新 `PUT /users/:objectId`: `{ updatedAt }` と、原子操作を適用したフィールドの値を返す。`password`、`username`、`email` を変えたときの処理は §6.1 と §6.3 を参照。
+  - `username` が空文字列か `null` なら 200、`password` が空文字列か `null` なら 201。どちらも原子操作は使えない（111）。
+  - `email` の形式が不正なら 125。空文字列、`null`、`Delete` 操作なら削除する。
+  - `username` の重複は 202、`email` の重複は 203。書き込み時の `unique` の判定（§5.3 の 142）を変換するため、`_Users` の 2 行目から `unique` を外すと検出しない。
+  - `authData` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
+  - `emailVerified` はマスターキー付きの場合だけ変更でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
+  - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
+- 削除 `DELETE /users/:objectId`: 行を空欄にし、ユーザーの全セッションとメールトークンを失効させる。`_Groups` の `users` に残る objectId は取り除かない。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -513,6 +527,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | 105 | 不正なキー名 |
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
+| 125 | メールアドレスの形式が不正 |
 | 141 | 設定によりシート作成が禁止されている |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
@@ -704,6 +719,11 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
 - ログイン時の再ハッシュは行わない。
 
+パスワードの変更（`PUT /users/:objectId`）:
+
+- 再ハッシュして `_password_hash` だけに保存し、平文は保存も応答もしない。
+- 書き込みに成功した後、そのユーザーのセッションを、変更に使ったものを除いて失効させる。マスターキーで変えた場合は全セッションを失効させる。発行済みのパスワードリセット用トークンも失効させる。
+
 セッションの扱い:
 
 - トークンは `r:` に、32 バイトの乱数をパディングなしの base64url（43 文字）で表した値を続けたもの（`^r:[A-Za-z0-9_-]{43}$`）。形式が違うトークンは D1 を参照せずに無効とする。
@@ -740,6 +760,10 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
+- `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
+  - 前と同じ値なら何もしない。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。
+  - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで `emailVerified` を同時に指定すればその値を使い、TRUE なら送らない。
+  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
 
 ```sql
