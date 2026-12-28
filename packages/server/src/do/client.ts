@@ -2,7 +2,7 @@ import { ConfigError, getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { ParseError } from "../errors/index.ts";
-import type { RowWrite, WriteOptions } from "./rows.ts";
+import type { CreateOptions, RowWrite, WriteOptions } from "./rows.ts";
 import type { WriteOutcome } from "./sheet-writer.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -12,11 +12,12 @@ export interface SheetWriterClient {
   /**
    * オブジェクトを作成する。メタデータの検証、既定値、`objectId`、日時の付与を含む。
    * `values` には ACL カラムを含められる。クライアントが送った予約キーは事前に除くこと。
+   * シートが無ければ `allowCreateSheet` に従って作成し、許可されていなければ 141。
    */
   createRow(
     sheetName: string,
     values: Values,
-    options: WriteOptions,
+    options: CreateOptions,
   ): Promise<RowWrite>;
   /** `changes` の値には原子操作（`{"__op": ...}`）も指定できる。行が無ければ 101。 */
   updateRow(
