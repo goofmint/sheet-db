@@ -302,6 +302,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
 
+適用の細則:
+
+- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない。空の `{}` は、マスターキー以外に権限の無い行になる。
+- `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
+- 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
+- `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
+
 ## 4. Parse 互換 API
 
 ### 4.1 共通
@@ -365,6 +373,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
 - `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
 
+単体取得 `GET /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
+- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
+- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+- グループ所属の解決（T4-3）を接続するまでは、`_groups_read` による許可は効かず 101 になる。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -374,7 +390,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
 - 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
 - `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
-- `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
+- 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$containedBy`: 対応しない。
+  - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
+  - `$eq`: 対応しない。値を直接指定する。
 - ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
@@ -387,7 +407,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
-- **エラー**: 不正な形式と未対応の演算子は 102 とする。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+- **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
 
 ### 4.4 原子操作
 
@@ -739,7 +759,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 ## 10. 今後の拡張候補
 
-- `Relation` 型、全文検索（`$text`）
+- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
 - Cloud Functions 相当（Workers 上のフック）
 - LiveQuery 相当（Durable Objects + WebSocket）
 - `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）
