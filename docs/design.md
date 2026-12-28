@@ -464,6 +464,35 @@ CREATE TABLE configs (
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
 
+#### 値の保存形式
+
+`configs.value` はキーごとの型に応じて次の文字列で保存する。
+
+| 型 | 保存形式 |
+|---|---|
+| 文字列 | そのまま（空文字は不正な値として扱う） |
+| 整数 | 0 以上の十進表記（例: `1800`） |
+| 真偽値 | `true` / `false` |
+| `default_acl` | Parse 形式 ACL の JSON |
+
+- 既定値は行が無い場合だけ適用する。既定値の無いキーは未設定（`undefined`）になる。
+- 保存されている値が不正な場合は既定値で代用せず、エラーにする。
+- 必須の Secret は、それを使う機能が読み出す時点で検査する。空文字は未設定として扱う。
+
+#### 秘匿値の暗号化
+
+`google_refresh_token` は AES-256-GCM で暗号化し、次の形式で保存する。
+
+```
+v1:<IV の Base64>:<暗号文の Base64>
+```
+
+- 鍵は `CONFIG_ENCRYPTION_KEY`。32 バイトの乱数を Base64 で表したもの（`openssl rand -base64 32` で生成できる）。
+- IV は 12 バイトの乱数で、暗号化のたびに生成する。
+- 暗号文の末尾には 128 ビットの認証タグが付く（WebCrypto の出力のまま）。平文は UTF-8、追加認証データは使わない。
+- 先頭の `v1` は形式のバージョン。未知のバージョンや認証の失敗はエラーにし、平文として扱わない。
+- エラーに含めてよいのは設定キー名と Secret 名だけとし、値・暗号文・鍵は含めない。
+
 ## 9. テスト方針
 
 - ユニット: ACL 変換・評価、2 行目メタデータの検証と既定値適用、値のエンコード、where → SQL 変換、位置情報クエリ、パスワードハッシュ、ファイル名のハッシュ化、メールトークン。
