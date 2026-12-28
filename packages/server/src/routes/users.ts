@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { cacheContextFromHono } from "../cache/index.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import {
   errorResponse,
@@ -11,7 +12,6 @@ import {
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signUp } from "../users/signup.ts";
-import { cacheContextFromHono } from "./_context.ts";
 import { assertNoReservedKeys, parseCustomObjectId } from "./classes.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
