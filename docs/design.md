@@ -450,7 +450,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `authData` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
   - `emailVerified` はマスターキー付きの場合だけ変更でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
   - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
-- 削除 `DELETE /users/:objectId`: 行を空欄にし、ユーザーの全セッションとメールトークンを失効させる。`_Groups` の `users` に残る objectId は取り除かない。
+- 削除 `DELETE /users/:objectId`: ユーザーの全セッションとメールトークンを失効させ、行を空欄にする。セッションは行の削除の前後で 2 回失効させる。削除後の失効だけでは、失敗したときに再送しても 101 になって回復できず、削除前の失効だけでは、途中で作られたセッションが残るため。`_Groups` の `users` に残る objectId は取り除かない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -717,6 +717,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - シートの直接編集で値が重複していれば、行番号の小さい行を使う。
 - ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
 - 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- セッションの発行後に行を読み直し、照合の間にパスワードの変更かユーザーの削除が済んでいれば、発行したセッションを取り消して 101 とする。変更時の失効処理より後に発行されたセッションが残らないようにするため。
 - ログイン時の再ハッシュは行わない。
 
 パスワードの変更（`PUT /users/:objectId`）:
@@ -761,9 +762,9 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
 - `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
-  - 前と同じ値なら何もしない。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。
+  - 前と同じ値なら何もしない。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
   - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで `emailVerified` を同時に指定すればその値を使い、TRUE なら送らない。
-  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
+  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。トークンは宛先を持たないため、送信の間に `email` がまた変わっていれば、確認用のトークンをすべて失効させる（必要なら再送する）。変更に使ったセッションは有効なままとする。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
 
 ```sql

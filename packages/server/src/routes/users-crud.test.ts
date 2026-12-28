@@ -4,6 +4,7 @@ import {
 } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { ACL_COLUMNS, RESERVED_COLUMNS } from "@sheetdb/shared";
+import { eq } from "drizzle-orm";
 import {
   afterEach,
   beforeAll,
@@ -204,6 +205,18 @@ async function login(userObjectId: string) {
 }
 const isAlive = async (headers: Awaited<ReturnType<typeof login>>) =>
   (await getSession(db, headers["X-Parse-Session-Token"])) !== undefined;
+
+/** `run` の間、D1 の `table` からの削除を失敗させる。 */
+async function failDeletes(table: string, run: () => Promise<void>) {
+  await testEnv.DB.exec(
+    `CREATE TRIGGER fail_delete BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'failed'); END`,
+  );
+  try {
+    await run();
+  } finally {
+    await testEnv.DB.exec("DROP TRIGGER fail_delete");
+  }
+}
 
 /** シートの指定行（1 始まり）を、カラム名をキーにして返す。 */
 function rowOf(rowNumber: number): Record<string, CellValue> {
@@ -681,6 +694,30 @@ describe("メールアドレスの変更", () => {
     expect(mail).not.toHaveBeenCalled();
   });
 
+  it("送信中にアドレスがまた変わったら、発行したトークンを失効させる", async () => {
+    const mail = await enableVerification();
+    mail.mockImplementation(async () => {
+      await db
+        .update(cacheRows)
+        .set({ data: { username: "alice", email: "other@example.com" } })
+        .where(eq(cacheRows.objectId, ALICE));
+    });
+    await put(ALICE, { email: address }, await login(ALICE));
+    expect(mail).toHaveBeenCalledOnce();
+    expect(await db.select().from(emailTokens)).toEqual([]);
+  });
+
+  it("トークンを失効できなければ、何も書かない", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    await createEmailToken(db, { userObjectId: ALICE, kind: "verify" });
+    await failDeletes("email_tokens", async () => {
+      expect(
+        await put(ALICE, { email: address }, await login(ALICE)),
+      ).toMatchObject({ status: 500, body: { code: 1 } });
+    });
+    expectNothingWritten();
+  });
+
   it("送信に失敗しても、更新は成功とする", async () => {
     const mail = await enableVerification();
     const log = vi.spyOn(console, "error").mockReturnValue();
@@ -711,6 +748,18 @@ describe("DELETE /users/:objectId", () => {
     expect(await del(ALICE, master)).toMatchObject(NOT_FOUND);
   });
 
+  it("セッションを失効できなければ、行を削除しない", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    const session = await login(ALICE);
+    await failDeletes("sessions", async () => {
+      expect(await del(ALICE, session)).toMatchObject({
+        status: 500,
+        body: { code: 1 },
+      });
+    });
+    expectNothingWritten();
+  });
+
   it("本人以外は、ユーザーの有無によらず 206", async () => {
     for (const headers of [{}, await login(BOB)]) {
       for (const objectId of [ALICE, "missing001"]) {
@@ -737,6 +786,9 @@ it("OpenAPI に各ルートを載せる", () => {
     info: { title: "test", version: "0" },
   });
   expect(paths?.["/users"]).toHaveProperty("get");
+  expect(JSON.stringify(paths?.["/users/{objectId}"]?.put)).toContain(
+    '"enum":["Delete"]',
+  );
   for (const method of ["get", "put", "delete"]) {
     expect(paths?.["/users/{objectId}"]).toHaveProperty(method);
   }

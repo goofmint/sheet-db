@@ -182,7 +182,15 @@ const UpdateUserSchema = z
       )
       .optional()
       .openapi({
-        type: ["string", "null"],
+        anyOf: [
+          { type: "string" },
+          { type: "null" },
+          {
+            type: "object",
+            properties: { __op: { type: "string", enum: ["Delete"] } },
+            required: ["__op"],
+          },
+        ],
         description:
           "メールアドレス。空文字列、`null`、`Delete` 操作なら削除する",
         example: "alice@example.com",
@@ -438,8 +446,11 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
     await findPermittedUser(c, objectId, "delete", principal);
 
     const writer = await getSheetWriter(c.env);
-    await writer.deleteRow(USERS_SHEET, objectId);
     const { db } = cacheContextFromHono(c);
+    // 行を消した後の失敗は、再送しても 101 になり回復できないため、先に失効させる
+    await revokeUserSessions(db, objectId);
+    await writer.deleteRow(USERS_SHEET, objectId);
+    // 削除の途中に作られたものも消す
     await revokeUserSessions(db, objectId);
     await revokeUserEmailTokens(db, objectId);
     return c.json({}, 200);

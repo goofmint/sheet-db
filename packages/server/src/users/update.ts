@@ -13,7 +13,7 @@ import {
   ParseError,
   usernameTaken,
 } from "../errors/index.ts";
-import { USERS_SHEET, type UserValues } from "./index.ts";
+import { getUser, USERS_SHEET, type UserValues } from "./index.ts";
 
 export interface UserChanges {
   /** 空でないこと。 */
@@ -47,6 +47,25 @@ function toTakenError(error: unknown): unknown {
   return error;
 }
 
+/** 変更後のアドレスに確認メールを送る。 */
+async function sendVerification(
+  ctx: CacheContext,
+  env: Bindings,
+  userObjectId: string,
+  email: string,
+): Promise<void> {
+  try {
+    await sendVerificationEmail(ctx.db, env, { userObjectId, email });
+  } finally {
+    // 送信の間にアドレスがまた変わっていれば、今のトークンで新しいアドレスを
+    // 確認済みにできてしまう。トークンは宛先を持たないため、まとめて失効させる
+    const latest = await getUser(ctx, userObjectId);
+    if (latest?.email !== email) {
+      await revokeUserEmailTokens(ctx.db, userObjectId, "verify");
+    }
+  }
+}
+
 /**
  * ユーザーを更新し、書き込み後の行を返す（設計 §6.1、§6.3）。ACL は評価しない。
  *
@@ -76,6 +95,11 @@ export async function updateUser(
     email !== null &&
     verifyEmails &&
     fields.emailVerified !== true;
+
+  // 変更前のアドレスに届いたリンクで、新しいアドレスを確認済みにしたり、パスワードを
+  // 変えたりできないようにする。書き込みの後では、失敗したときに再送しても失効しない
+  if (emailChanged) await revokeUserEmailTokens(db, objectId);
+
   const { values } = await writer
     .updateRow(
       USERS_SHEET,
@@ -98,23 +122,16 @@ export async function updateUser(
       throw toTakenError(error);
     });
 
-  // 変更の途中に古いパスワードで作られたセッションも消すため、書き込みの後に失効させる
-  if (password !== undefined) {
-    await revokeUserSessions(db, objectId, keepSessionToken);
-  }
-  // 変更前のアドレスに届いたリンクで、新しいアドレスを確認済みにしたり、
-  // 変更後のパスワードを上書きしたりできないようにする
-  if (emailChanged) await revokeUserEmailTokens(db, objectId);
-  else if (password !== undefined) {
-    await revokeUserEmailTokens(db, objectId, "reset");
-  }
   if (needsVerification) {
     // 行は更新済みなので、送信に失敗しても更新は成功とする
     ctx.waitUntil(
-      sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
-        logInternalError,
-      ),
+      sendVerification(ctx, env, objectId, email).catch(logInternalError),
     );
+  }
+  // 変更の途中に古いパスワードで作られたセッションも消すため、書き込みの後に失効させる
+  if (password !== undefined) {
+    await revokeUserSessions(db, objectId, keepSessionToken);
+    await revokeUserEmailTokens(db, objectId, "reset");
   }
   return values;
 }
