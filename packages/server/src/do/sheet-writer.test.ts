@@ -133,6 +133,21 @@ describe("createRow", () => {
     expect(client.updateValues).toHaveBeenCalledTimes(1);
   });
 
+  it("指定された objectId を使い、使用済みなら 142", async () => {
+    const { posts } = setup();
+    const writer = await getSheetWriter(env);
+    const options = { ...DENY, objectId: "aaaaaaaaa3" };
+
+    const { objectId } = await writer.createRow("Posts", {}, options);
+
+    expect(objectId).toBe("aaaaaaaaa3");
+    expect(posts()[5]?.[0]).toBe("aaaaaaaaa3");
+    await expect(writer.createRow("Posts", {}, options)).rejects.toMatchObject({
+      code: 142,
+      message: "objectId must be unique.",
+    });
+  });
+
   it("同じシートへの同時の作成を直列化し、連続した行に書く", async () => {
     const { client, posts } = setup();
     const log: string[] = [];
@@ -467,6 +482,29 @@ describe("updateRow", () => {
     await expect(
       writer.updateRow("Posts", "zzzzzzzzzz", {}, DENY),
     ).rejects.toMatchObject({ code: 101 });
+  });
+});
+
+describe("updateRow の expected", () => {
+  it("値が一致する行だけを更新し、違えば書かずに 101", async () => {
+    const { client } = setup();
+    const writer = await getSheetWriter(env);
+    const update = (email: string) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: 5 },
+        {
+          ...DENY,
+          expected: { email },
+        },
+      );
+
+    await expect(update("other@example.com")).rejects.toMatchObject({
+      code: 101,
+    });
+    expect(client.batchUpdateValues).not.toHaveBeenCalled();
+    expect((await update("a@example.com")).values.score).toBe(5);
   });
 });
 

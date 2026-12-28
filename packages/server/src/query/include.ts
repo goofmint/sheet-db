@@ -62,6 +62,11 @@ const pointerSchema = z.object({
 });
 type Pointer = z.output<typeof pointerSchema>;
 
+/** `include` のパスを検証する。不正なら 102。検索の前に確かめるときに使う。 */
+export function assertInclude(include: readonly string[]): void {
+  parseInclude(include);
+}
+
 /** 値が Pointer か、Pointer を含む配列であるフィールド。 */
 interface PointerField {
   object: ParseObject;

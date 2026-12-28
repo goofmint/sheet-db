@@ -9,9 +9,9 @@ export const DEFAULT_SHEETS = {
   _Users: {
     username: { type: "string", required: true, unique: true },
     email: { type: "string", unique: true },
-    emailVerified: { type: "boolean", default: false },
+    emailVerified: { type: "boolean" },
     _password_hash: { type: "string" },
-    authData: { type: "object" },
+    authData: { type: "object", unique: true },
   },
   _Groups: {
     name: { type: "string", required: true, unique: true },

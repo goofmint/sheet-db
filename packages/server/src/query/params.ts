@@ -16,7 +16,7 @@ export interface QueryParams {
   /** JSON を解釈しただけの値。`compileWhere()` で検証する。省略時は `{}`。 */
   where: unknown;
   order: OrderKey[];
-  /** 上限を適用した後の件数。 */
+  /** 上限を適用した後の件数。0 なら行を返さない。 */
   limit: number;
   skip: number;
   /** 件数を返すか。 */
@@ -93,9 +93,6 @@ export function parseQueryParams(
     throw invalidQuery(`Invalid value for query parameter: ${name}`);
   }
   const { where = {}, order, limit, include = [], ...rest } = parsed.data;
-  if (limit === 0 && !rest.count) {
-    throw invalidQuery("limit=0 requires count=1.");
-  }
   return {
     ...rest,
     where,

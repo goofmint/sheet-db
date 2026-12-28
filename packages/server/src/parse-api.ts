@@ -12,6 +12,9 @@ import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { classes } from "./routes/classes.ts";
+import { emailPages } from "./routes/email-pages.ts";
+import { email } from "./routes/email.ts";
+import { users } from "./routes/users.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
@@ -44,8 +47,11 @@ export function createParseApi() {
       description: "マスターキー。ACL をバイパスする。",
     },
   );
+  api.route("/", emailPages);
   api.use(parseAuth);
   api.route("/", auth);
+  api.route("/", email);
+  api.route("/", users);
   api.route("/", classes);
   return api;
 }

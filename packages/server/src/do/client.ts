@@ -2,7 +2,7 @@ import { ConfigError, getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { ParseError } from "../errors/index.ts";
-import type { CreateOptions, RowWrite, WriteOptions } from "./rows.ts";
+import type { CreateOptions, RowWrite, UpdateOptions } from "./rows.ts";
 import type { WriteOutcome } from "./sheet-writer.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -24,7 +24,7 @@ export interface SheetWriterClient {
     sheetName: string,
     objectId: string,
     changes: Values,
-    options: WriteOptions,
+    options: UpdateOptions,
   ): Promise<RowWrite>;
   /** 行を空欄にする。行が無ければ 101。 */
   deleteRow(sheetName: string, objectId: string): Promise<RowWrite>;
