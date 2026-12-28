@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
+  aclReadFilterSql,
   aclToColumns,
   assertCan,
   fromCacheRow,
@@ -31,12 +32,10 @@ import type { ParseEnv } from "../middleware/parse.ts";
 import { isValidObjectId } from "../parse/index.ts";
 import {
   compileWhere,
-  type CompiledWhere,
   executeQuery,
   parseQueryParams,
 } from "../query/index.ts";
 import {
-  canReadRole,
   DEFAULT_ROLE_ACL,
   GROUPS_SHEET,
   normalizeRoleFields,
@@ -269,23 +268,8 @@ async function requireRole(
   return { ctx, principal, row };
 }
 
-/**
- * 読み取れる行だけに絞る条件を加える。件数とページングにも反映されるよう `postFilter` に置く。
- */
-// TODO(T4-4): `aclReadFilterSql()` のマージ後、`executeQuery()` の `aclSql` に置き換える
-function withReadFilter(
-  compiled: CompiledWhere,
-  principal: Principal,
-): CompiledWhere {
-  if (principal.isMaster) return compiled;
-  const { postFilter } = compiled;
-  return {
-    ...compiled,
-    // `executeQuery()` は `cache_rows` の全列を渡す
-    postFilter: (row) =>
-      canReadRole(row as CacheRow, principal) && (postFilter?.(row) ?? true),
-  };
-}
+/** 同じ名前のグループを作ると他人のグループの権限を得られるため、メタデータに頼らず拒否する。 */
+const UNIQUE_COLUMNS = ["name"];
 
 /** `/roles` 配下のルート（設計 §4.2）。 */
 export const roles = new OpenAPIHono<ParseEnv>({
@@ -303,6 +287,8 @@ roles.openapi(createRoleRoute, async (c) => {
   if (!principal.isMaster && (bodyAcl === undefined || bodyAcl === null)) {
     throw validationError("ACL is required.");
   }
+  // シートのメタデータから `required` が外されていても、名前の無いグループを作らない
+  if (fields.name === undefined) throw validationError("name is required.");
   const acl = resolveCreateAcl({
     bodyAcl,
     sheetName: GROUPS_SHEET,
@@ -318,7 +304,11 @@ roles.openapi(createRoleRoute, async (c) => {
   const created = await writer.createRow(
     GROUPS_SHEET,
     mergeAclColumns(values, acl),
-    { allowAddColumn, ...(customId !== undefined && { objectId: customId }) },
+    {
+      allowAddColumn,
+      uniqueColumns: UNIQUE_COLUMNS,
+      ...(customId !== undefined && { objectId: customId }),
+    },
   );
   c.header("Location", `/roles/${created.objectId}`);
   return c.json(
@@ -348,8 +338,8 @@ roles.openapi(listRolesRoute, async (c) => {
     GROUPS_SHEET,
     { ...params, order: rewriteRoleOrder(params.order) },
     {
-      aclSql: undefined,
-      compiled: withReadFilter(compiled, principal),
+      aclSql: aclReadFilterSql(principal),
+      compiled,
     },
   );
   const { keys, excludeKeys } = params;
@@ -392,6 +382,7 @@ roles.openapi(updateRoleRoute, async (c) => {
   ]);
   const updated = await writer.updateRow(GROUPS_SHEET, objectId, changes, {
     allowAddColumn,
+    uniqueColumns: UNIQUE_COLUMNS,
   });
   // SDK の Relation を配列で上書きしないよう、操作の結果は返さない
   return c.json(

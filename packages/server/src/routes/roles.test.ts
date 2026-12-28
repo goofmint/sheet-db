@@ -243,6 +243,32 @@ describe("POST /roles", () => {
     expect(results.map(({ status }) => status).sort()).toEqual([201, 400]);
   });
 
+  it("シートのメタデータに制約が無くても、名前の欠落と重複は 142", async () => {
+    fake.cells("_Groups")[1]?.fill("");
+    const body = { name: "editors", users: [BOB], ACL };
+
+    for (const [method, path, input] of [
+      ["POST", "", body],
+      ["POST", "", { ACL }],
+      ["PUT", `/${STAFF}`, { name: "editors" }],
+    ] as const) {
+      expect(
+        await call(method, path, { body: input, headers: master }),
+      ).toMatchObject({ status: 400, body: { code: 142 } });
+    }
+    expect(await call("POST", "", { body })).toMatchObject({
+      body: { code: 142 },
+    });
+    expectNoWrites();
+    // 自身の名前は重複とみなさない
+    expect(
+      await call("PUT", `/${STAFF}`, {
+        body: { name: "staff" },
+        headers: master,
+      }),
+    ).toMatchObject({ status: 200 });
+  });
+
   it.each([
     ["name が無い", {}, 142],
     ["name に使えない文字がある", { name: "role:x" }, 142],

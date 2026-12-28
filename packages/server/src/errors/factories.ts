@@ -21,6 +21,10 @@ export const invalidKeyName = factory(PARSE_ERROR_CODES.InvalidKeyName);
 export const incorrectType = factory(PARSE_ERROR_CODES.IncorrectType);
 /** 119: 権限なし、未対応の操作。 */
 export const operationForbidden = factory(PARSE_ERROR_CODES.OperationForbidden);
+/** 125 */
+export const invalidEmailAddress = factory(
+  PARSE_ERROR_CODES.InvalidEmailAddress,
+);
 /** 141 */
 export const sheetCreationDisabled = factory(
   PARSE_ERROR_CODES.SheetCreationDisabled,

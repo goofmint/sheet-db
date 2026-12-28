@@ -40,7 +40,7 @@ export const GROUPS_SHEET = "_Groups";
 export const DEFAULT_ROLE_ACL: ParseAcl = { "*": { read: true } };
 
 /** `_Groups` の行を読み取れるか。 */
-export function canReadRole(row: CacheRow, principal: Principal): boolean {
+function canReadRole(row: CacheRow, principal: Principal): boolean {
   return canRead(splitAclColumns(fromCacheRow(row)).acl, principal);
 }
 
