@@ -20,8 +20,11 @@ import {
 const MAX_SUBQUERY_DEPTH = 2;
 /** 1 つのクエリで実行するサブクエリの数の上限。D1 と Sheets API の呼び出し回数を抑える。 */
 const MAX_SUBQUERIES = 10;
-/** 調べる条件の木の節の上限。`compileWhere()` の条件数の上限（50）より多くは要らない。 */
-const MAX_NODES = 200;
+/**
+ * 1 つの SQL になる `where` について調べる節の上限。深い入れ子でスタックを使い切らないために置く。
+ * `compileWhere()` の条件数の上限（50）より大きくし、そこで通る `where` を拒否しない。
+ */
+const MAX_NODES = 100;
 
 const LOGICAL_OPERATORS: ReadonlySet<string> = new Set(["$or", "$and", "$nor"]);
 
@@ -99,9 +102,15 @@ export function assertPublicUserWhere(where: unknown): void {
   }
 }
 
+/** 1 つの SQL になる `where` の範囲。 */
+interface Scope {
+  /** この `where` を囲むサブクエリの数。 */
+  depth: number;
+  nodes: number;
+}
+
 class SubqueryRewriter {
   readonly #ctx: SubqueryContext;
-  #nodes = 0;
   #subqueries = 0;
 
   constructor(ctx: SubqueryContext) {
@@ -109,9 +118,13 @@ class SubqueryRewriter {
   }
 
   /** `depth` は、この `where` を囲むサブクエリの数。 */
-  async rewrite(input: unknown, depth: number): Promise<unknown> {
-    this.#nodes += 1;
-    if (this.#nodes > MAX_NODES) {
+  rewrite(where: unknown, depth: number): Promise<unknown> {
+    return this.#where(where, { depth, nodes: 0 });
+  }
+
+  async #where(input: unknown, scope: Scope): Promise<unknown> {
+    scope.nodes += 1;
+    if (scope.nodes > MAX_NODES) {
       throw invalidQuery("where has too many conditions.");
     }
     const where = objectSchema.safeParse(input);
@@ -122,8 +135,8 @@ class SubqueryRewriter {
       entries.push([
         key,
         key.startsWith("$")
-          ? await this.#logical(key, value, depth)
-          : await this.#field(key, value, depth),
+          ? await this.#logical(key, value, scope)
+          : await this.#field(key, value, scope.depth),
       ]);
     }
     // 代入と違い、`__proto__` というキーの条件も失われない
@@ -133,11 +146,11 @@ class SubqueryRewriter {
   async #logical(
     operator: string,
     input: unknown,
-    depth: number,
+    scope: Scope,
   ): Promise<unknown> {
     if (!LOGICAL_OPERATORS.has(operator) || !Array.isArray(input)) return input;
     const children: unknown[] = [];
-    for (const child of input) children.push(await this.rewrite(child, depth));
+    for (const child of input) children.push(await this.#where(child, scope));
     return children;
   }
 

@@ -312,6 +312,21 @@ describe("上限", () => {
     await expect(find(or(11))).rejects.toThrow("too many subqueries");
   });
 
+  it("条件の数はサブクエリごとに数える", async () => {
+    const query = inPost({ $or: Array(40).fill({ title: "red" }) });
+    const where = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `f${String(i)}`,
+        { $notInQuery: inPost({ $or: Array(24).fill({ title: "red" }) }) },
+      ]),
+    );
+    expect(await find(where)).toBe("c1 c2 c3 c4 c5");
+    // compileWhere() の上限（50）は、サブクエリにもそのまま働く
+    await expect(find({ post: { $inQuery: query } })).rejects.toThrow(
+      "too many conditions",
+    );
+  });
+
   it("論理演算子の入れ子が深すぎれば 102", async () => {
     let where: unknown = {};
     for (let i = 0; i < 300; i += 1) where = { $or: [where] };
