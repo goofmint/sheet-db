@@ -44,7 +44,7 @@
 
 - [x] T2-1 `cache_sheets` / `cache_rows` へのシート全体の取り込み（置き換え）を実装する。ACL カラムは専用列、その他は `data` JSON に格納する（設計 §5.1）
 - [x] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
-- [ ] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
+- [x] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
 - [x] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
 - [ ] T2-5 `cache_ttl_seconds` の設定反映と、マスターキーによる手動キャッシュ無効化エンドポイントを実装する
 
@@ -54,9 +54,9 @@
 - [x] T3-2 Parse 形式のエラーレスポンスとエラーコード表を実装する（設計 §4.5）
 - [x] T3-3 `objectId` 生成（10 文字英数字）と `createdAt` / `updatedAt` の付与を実装する
 - [x] T3-4 スプレッドシート単位の Durable Object（書き込み直列化）を実装する。`row_count + 1` への明示的な行書き込み、`unique` 判定、原子操作の読み書きをこの中で行う（設計 §5.3）
-- [ ] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
+- [x] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
 - [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
-- [ ] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
+- [x] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
 - [ ] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
@@ -65,7 +65,7 @@
 
 - [x] T4-1 Parse `ACL` オブジェクトと ACL カラムの相互変換を実装する（`write` → update + delete、片方のみの場合の拡張キー返却、`role:` プレフィックス。設計 §3.1）
 - [x] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
-- [ ] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
+- [x] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
 - [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
 - [x] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
 - [x] T4-6 マスターキーの検証（タイミング安全な比較）と ACL バイパスを実装する（設計 §6.4）

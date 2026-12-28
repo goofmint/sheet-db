@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { PARSE_ERROR_CODES, type ParseErrorBody } from "@sheetdb/shared";
+import { applyWriteToCache } from "../cache/index.ts";
 import { ConfigError } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
@@ -8,6 +9,7 @@ import { getGoogleTokenProviderFromEnv } from "../google/index.ts";
 import { createSheetsClient, type SheetsClient } from "../sheets/index.ts";
 import {
   clearRow,
+  type CreateOptions,
   insertRow,
   type RowWrite,
   updateRow,
@@ -23,7 +25,7 @@ export interface SheetWriterDependencies {
   createClient: (env: Bindings, spreadsheetId: string) => Promise<SheetsClient>;
   /**
    * シートへの書き込みが成功した後、同じシートの次の書き込みより前に呼ぶ。
-   * 行単位のキャッシュ更新（T2-3）をここに実装する。
+   * 既定では、書いた行をキャッシュに反映する。
    */
   afterWrite: (env: Bindings, write: RowWrite) => Promise<void>;
 }
@@ -34,7 +36,9 @@ const defaults: SheetWriterDependencies = {
       spreadsheetId,
       tokenProvider: await getGoogleTokenProviderFromEnv(createDb(env.DB), env),
     }),
-  async afterWrite() {},
+  async afterWrite(env, write) {
+    await applyWriteToCache(createDb(env.DB), write);
+  },
 };
 let dependencies = defaults;
 
@@ -59,7 +63,7 @@ export class SheetWriter extends DurableObject<Bindings> {
   createRow(
     sheetName: string,
     values: Record<string, unknown>,
-    options: WriteOptions,
+    options: CreateOptions,
   ): Promise<WriteOutcome> {
     return this.#write(sheetName, (client) =>
       insertRow(client, sheetName, values, options),
