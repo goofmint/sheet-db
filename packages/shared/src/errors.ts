@@ -13,6 +13,8 @@ export const PARSE_ERROR_CODES = {
   /** Parse では Cloud Code の失敗（ScriptFailed）。SheetDB では設定によるシート作成の禁止を表す。 */
   SheetCreationDisabled: 141,
   ValidationError: 142,
+  /** レート制限の超過（設計 §4.6）。 */
+  RequestLimitExceeded: 155,
   UsernameMissing: 200,
   PasswordMissing: 201,
   UsernameTaken: 202,
@@ -38,6 +40,7 @@ export const PARSE_ERROR_MESSAGES = {
   125: "Email address format is invalid.",
   141: "Sheet creation via API is disabled.",
   142: "Validation failed.",
+  155: "Too many requests",
   200: "Username is required.",
   201: "Password is required.",
   202: "Account already exists for this username.",

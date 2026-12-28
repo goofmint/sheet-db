@@ -19,6 +19,7 @@ describe("PARSE_ERROR_CODES", () => {
       InvalidEmailAddress: 125,
       SheetCreationDisabled: 141,
       ValidationError: 142,
+      RequestLimitExceeded: 155,
       UsernameMissing: 200,
       PasswordMissing: 201,
       UsernameTaken: 202,

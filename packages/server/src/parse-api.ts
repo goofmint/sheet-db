@@ -10,6 +10,7 @@ import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { rateLimit } from "./middleware/rate-limit.ts";
 import { auth } from "./routes/auth.ts";
 import { classes } from "./routes/classes.ts";
 import { emailPages } from "./routes/email-pages.ts";
@@ -29,7 +30,7 @@ export const MASTER_KEY_SECURITY = "masterKey";
  * Parse 互換 API のルートを登録するアプリを組み立てる。
  * ルートのパスはベースパスを除いて書く（例: `/classes/:className`）。
  *
- * 返り値に追加したルートは、すべて `parseAuth` による App ID の検証を受ける。
+ * 返り値に追加したルートは、すべて `parseAuth` による App ID の検証とレート制限を受ける。
  * メールのリンク先（`/apps/:appId/*`）のようにヘッダーを送れないルートは、
  * この関数の中で `api.use(parseAuth)` より前に登録すること。
  */
@@ -49,6 +50,7 @@ export function createParseApi() {
   );
   api.route("/", emailPages);
   api.use(parseAuth);
+  api.use(rateLimit);
   api.route("/", auth);
   api.route("/", email);
   api.route("/", users);

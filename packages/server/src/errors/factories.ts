@@ -31,6 +31,10 @@ export const sheetCreationDisabled = factory(
 );
 /** 142 */
 export const validationError = factory(PARSE_ERROR_CODES.ValidationError);
+/** 155: レート制限の超過。 */
+export const requestLimitExceeded = factory(
+  PARSE_ERROR_CODES.RequestLimitExceeded,
+);
 /** 200 */
 export const usernameMissing = factory(PARSE_ERROR_CODES.UsernameMissing);
 /** 201 */
