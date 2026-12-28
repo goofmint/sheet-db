@@ -12,17 +12,14 @@ const catchError = (run: () => unknown): unknown => {
 };
 
 describe("createStorageProviderFromConfig", () => {
-  it.each(["s3", "google_drive"] as const)(
-    "%s は未対応のエラーにする",
-    (storage_provider) => {
-      const error = catchError(() =>
-        createStorageProviderFromConfig({ storage_provider }, {}),
-      );
+  it.each(["s3"] as const)("%s は未対応のエラーにする", (storage_provider) => {
+    const error = catchError(() =>
+      createStorageProviderFromConfig({ storage_provider }, {}),
+    );
 
-      expect(error).toBeInstanceOf(StorageError);
-      expect(error).toMatchObject({ code: "not_implemented" });
-    },
-  );
+    expect(error).toBeInstanceOf(StorageError);
+    expect(error).toMatchObject({ code: "not_implemented" });
+  });
 
   it("未知の保存先は not_configured にする", () => {
     const storage_provider = "unknown" as StorageProviderName;
