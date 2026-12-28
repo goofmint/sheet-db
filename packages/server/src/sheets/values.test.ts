@@ -289,7 +289,8 @@ describe("decodeRow", () => {
   });
 
   it("入れ子が深すぎるセルも該当カラムだけのエラーにする", () => {
-    const nest = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
+    const nest = (depth: number, leaf = "") =>
+      "[".repeat(depth) + leaf + "]".repeat(depth);
     const { values, errors } = decodeRow(
       ["ok", nest(101), nest(100_000)],
       ["title", "allowed", "deep"],
@@ -297,7 +298,15 @@ describe("decodeRow", () => {
     );
     expect(Object.keys(values)).toEqual(["title", "allowed"]);
     expect(errors.map((error) => error.column)).toEqual(["deep"]);
-    expect(() => decodeCell(nest(102), "array")).toThrow(ValueCodecError);
+    // 最深部の値は段数に数えない
+    for (const leaf of ["", "0", "null", '"x"']) {
+      expect(JSON.stringify(decodeCell(nest(101, leaf), "array"))).toBe(
+        nest(101, leaf),
+      );
+      expect(() => decodeCell(nest(102, leaf), "array")).toThrow(
+        ValueCodecError,
+      );
+    }
     expect(decodeCell(nest(102))).toBe(nest(102));
   });
 

@@ -232,9 +232,6 @@ interface Classified {
 
 /** 値の型を判定する。`__type` 付きの値は、入れ子も含めて検証し保存形式に整える。 */
 function classify(value: unknown, depth = 0): Classified {
-  if (depth > MAX_DEPTH) {
-    throw new ValueCodecError("value is nested too deeply");
-  }
   if (typeof value === "string") return { type: "string", value };
   if (typeof value === "boolean") return { type: "boolean", value };
   if (typeof value === "number") {
@@ -242,6 +239,9 @@ function classify(value: unknown, depth = 0): Classified {
       throw new ValueCodecError("number must be finite");
     }
     return { type: "number", value };
+  }
+  if (depth > MAX_DEPTH) {
+    throw new ValueCodecError("value is nested too deeply");
   }
   if (Array.isArray(value)) {
     return {
