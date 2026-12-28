@@ -468,6 +468,9 @@ Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、
 
 - ユニット: ACL 変換・評価、2 行目メタデータの検証と既定値適用、値のエンコード、where → SQL 変換、位置情報クエリ、パスワードハッシュ、ファイル名のハッシュ化、メールトークン。
 - 統合: `@cloudflare/vitest-pool-workers` で D1 / R2 / Durable Object を含めて実行。Sheets API はテスト用スプレッドシートに対して実行する（CI では秘匿情報をシークレットで注入）。
+  - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
+  - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
+  - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
 
 ## 10. 今後の拡張候補
