@@ -1,4 +1,5 @@
 import { createMiddleware } from "hono/factory";
+import type { Session } from "../auth/index.ts";
 import { getConfig, getSecret } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { AppEnv } from "../env.ts";
@@ -23,7 +24,11 @@ export interface ParseContext {
 
 /** Parse 互換 API のルートに渡す Hono の環境型。 */
 export interface ParseEnv extends AppEnv {
-  Variables: { parse: ParseContext };
+  Variables: {
+    parse: ParseContext;
+    /** 検証済みのセッション。`resolveSession` / `requireSession` が設定する。 */
+    session?: Session;
+  };
 }
 
 const unauthorized = () => operationForbidden("unauthorized", 403);

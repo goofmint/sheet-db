@@ -5,6 +5,14 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
 }
 
+/** バイト列を base64url（パディングなし）にする。 */
+export function toBase64Url(bytes: Uint8Array): string {
+  return toBase64(bytes)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
 /** 標準 Base64 をバイト列にするスキーマ。 */
 export const base64Bytes = z
   .base64()

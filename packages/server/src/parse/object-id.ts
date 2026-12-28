@@ -13,7 +13,8 @@ const REJECTION_THRESHOLD = 256 - (256 % ALPHABET.length);
 /** `length` バイトの乱数を返す関数。 */
 export type RandomBytes = (length: number) => Uint8Array;
 
-const cryptoRandomBytes: RandomBytes = (length) =>
+/** 暗号論的に安全な既定の乱数源。 */
+export const cryptoRandomBytes: RandomBytes = (length) =>
   crypto.getRandomValues(new Uint8Array(length));
 
 /**

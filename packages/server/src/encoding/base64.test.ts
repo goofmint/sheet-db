@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { base64Bytes, base64BytesOf, toBase64 } from "./base64.ts";
+import { base64Bytes, base64BytesOf, toBase64, toBase64Url } from "./base64.ts";
 
 describe("base64", () => {
   it("パディング付きの標準 Base64 に変換し、元に戻せる", () => {
@@ -11,6 +11,11 @@ describe("base64", () => {
 
   it.each(["APv_AQ==", "APv/AQ", "あ"])("%j を拒否する", (value) => {
     expect(base64Bytes.safeParse(value).success).toBe(false);
+  });
+
+  it("パディングなしの base64url に変換する", () => {
+    expect(toBase64Url(Uint8Array.of(0, 251, 255, 1))).toBe("APv_AQ");
+    expect(toBase64Url(Uint8Array.of(251, 239, 190))).toBe("----");
   });
 
   it("デコード後の長さを検証する", () => {

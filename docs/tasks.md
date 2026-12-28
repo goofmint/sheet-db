@@ -85,7 +85,7 @@
 ## フェーズ 6: 認証・ユーザー・グループ
 
 - [x] T6-1 パスワードハッシュ（PBKDF2-SHA256、反復 100,000 以上、ランダムソルト、`pbkdf2-sha256$…` 形式）を実装する（設計 §6.1）
-- [ ] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
+- [x] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
 - [ ] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
 - [ ] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
 - [ ] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
