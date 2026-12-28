@@ -2,6 +2,7 @@ import type { ColumnMetadata } from "@sheetdb/shared";
 import {
   fromValidationIssues,
   objectNotFound,
+  sheetCreationDisabled,
   validationError,
 } from "../errors/index.ts";
 import {
@@ -17,6 +18,7 @@ import {
 import {
   addColumns,
   cellRef,
+  createSheet,
   inferColumnsFromValues,
   quoteSheetName,
   rangeRef,
@@ -45,6 +47,13 @@ export interface WriteOptions {
   allowAddColumn: boolean;
 }
 
+export interface CreateOptions extends WriteOptions {
+  /** 設定 `allow_create_sheet_via_api` の値。省略時は false で、シートが無ければ 141。 */
+  allowCreateSheet?: boolean;
+  /** 使用する objectId。省略時は生成する。形式は検証しない。使用済みなら 142。 */
+  objectId?: string;
+}
+
 /** シートに反映済みの 1 行分の変更。 */
 export interface RowWrite {
   operation: "create" | "update" | "delete";
@@ -68,16 +77,26 @@ export interface RowWrite {
  * `SheetWriter` の直列化の中だけで呼ぶ。
  */
 
-/** 最終行の次の行にオブジェクトを書く。`objectId` と日時はここで決める。 */
+/**
+ * 最終行の次の行にオブジェクトを書く。シートが無ければ作る。
+ * 日時と、指定が無い場合の `objectId` はここで決める。
+ */
 export async function insertRow(
   client: SheetsClient,
   sheetName: string,
   input: Readonly<Record<string, unknown>>,
-  options: WriteOptions,
+  options: CreateOptions,
 ): Promise<RowWrite> {
-  const snapshot = await readSheet(client, sheetName);
+  let snapshot = await readSheetIfExists(client, sheetName);
+  // 見出しを書く前に失敗した作成の続きも、作成として扱う
+  if (!snapshot || (options.allowCreateSheet && isBlank(snapshot))) {
+    snapshot = await createMissingSheet(client, sheetName, input, options);
+  }
   const ids = new Set(snapshot.rows.map((row) => row.objectId));
-  let objectId = generateObjectId();
+  if (options.objectId !== undefined && ids.has(options.objectId)) {
+    throw validationError("objectId must be unique.");
+  }
+  let objectId = options.objectId ?? generateObjectId();
   while (ids.has(objectId)) objectId = generateObjectId();
 
   const { createdAt, updatedAt, ...fields } = withCreateTimestamps(input);
@@ -178,6 +197,51 @@ export async function clearRow(
     columns: snapshot.columns,
     rowCount: snapshot.rowCount,
   };
+}
+
+/** シートが無ければ undefined。通常の書き込みでは、存在の確認にリクエストを使わない。 */
+async function readSheetIfExists(
+  client: SheetsClient,
+  sheetName: string,
+): Promise<SheetSnapshot | undefined> {
+  try {
+    return await readSheet(client, sheetName);
+  } catch (error) {
+    // 存在しないシートの読み込みは、範囲の誤りとして拒否される
+    if (
+      !(error instanceof SheetsApiError) ||
+      error.reason !== "invalid_request"
+    ) {
+      throw error;
+    }
+    const { sheets } = await client.getSpreadsheetMeta();
+    const name = sheetName.toLowerCase();
+    if (sheets.some(({ title }) => title.toLowerCase() === name)) throw error;
+    return undefined;
+  }
+}
+
+/** 見出しもデータも無いシートか。`rowCount` は見出しの 2 行を含む。 */
+function isBlank({ columns, rowCount }: SheetSnapshot): boolean {
+  return rowCount <= 2 && columns.every((column) => column === "");
+}
+
+/** `input` のフィールドをカラムに持つシートを作る。書けない値なら、作らずにエラーにする。 */
+async function createMissingSheet(
+  client: SheetsClient,
+  sheetName: string,
+  input: Readonly<Record<string, unknown>>,
+  { allowCreateSheet = false }: CreateOptions,
+): Promise<SheetSnapshot> {
+  if (!allowCreateSheet) throw sheetCreationDisabled();
+  const values = resolveOperations(withCreateTimestamps(input), []);
+  const newFields = inferColumnsFromValues(values, []);
+  const metadata = { ...RESERVED_COLUMN_METADATA, ...newFields };
+  encodeRow(values, Object.keys(metadata), metadata);
+
+  await createSheet(client, sheetName, newFields, { allowCreate: true });
+  // 同時に手作業で作られたシートなら内容が異なりうるため、読み直す
+  return readSheet(client, sheetName);
 }
 
 function findRow(snapshot: SheetSnapshot, objectId: string): SheetRow {

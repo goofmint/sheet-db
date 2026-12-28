@@ -23,3 +23,9 @@ new_sqlite_classes = ["SheetWriter"]
 # 事前に Cloudflare Email Service の Email Sending へ登録（検証）しておく必要がある
 [[send_email]]
 name = "EMAIL"
+
+# 任意: キャッシュの先回り更新と、期限切れのセッション・メールトークンの削除（設計 §5.2）。
+# 使うには次の 2 行のコメントを外してデプロイする。使われていないシートも更新し続けるため、
+# Sheets API の読み取りが増える。やめるときは行を消さず `crons = []` にしてデプロイする
+# [triggers]
+# crons = ["*/5 * * * *"]
