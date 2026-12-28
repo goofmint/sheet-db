@@ -5,14 +5,30 @@ import {
   handleNotFound,
   handleValidation,
 } from "./errors/index.ts";
+import {
+  createParseApi,
+  DEFAULT_PARSE_BASE_PATH,
+  mountParseApi,
+} from "./parse-api.ts";
 import { health } from "./routes/health.ts";
 
+export interface AppOptions {
+  /** Parse 互換 API のベースパス。`/` で始め、末尾には付けない。 */
+  parseBasePath?: string;
+  /** マウントする Parse 互換 API。テストで差し替える。 */
+  parseApi?: ReturnType<typeof createParseApi>;
+}
+
 /** ルートを登録した Hono アプリを組み立てる。 */
-export function createApp() {
+export function createApp({
+  parseBasePath = DEFAULT_PARSE_BASE_PATH,
+  parseApi = createParseApi(),
+}: AppOptions = {}) {
   // defaultHook はマウントしたルートにも引き継がれる
   const app = new OpenAPIHono<AppEnv>({ defaultHook: handleValidation });
   app.onError(handleError);
   app.notFound(handleNotFound);
   app.route("/", health);
+  mountParseApi(app, parseApi, parseBasePath);
   return app;
 }
