@@ -66,6 +66,13 @@ async function findUserInSheet(
   return row && { ...fromSheetRow(row), objectId: row.objectId };
 }
 
+/** 既存のユーザーとの重複で作成できなかったか。 */
+const isDuplicate = (error: unknown) =>
+  error instanceof ParseError &&
+  (error.code === PARSE_ERROR_CODES.UsernameTaken ||
+    error.code === PARSE_ERROR_CODES.EmailTaken ||
+    error.message === "authData must be unique.");
+
 /**
  * `authData.auth0` を検証し、`sub` が一致するユーザーでログインする。
  * 無ければ作成する（設計 §6.2）。どちらの場合もセッションを発行する。
@@ -126,13 +133,7 @@ export async function signInWithAuth0(
     });
     return { created: true, user: { ...created, username: sub } };
   } catch (error) {
-    if (
-      !(error instanceof ParseError) ||
-      (error.code !== PARSE_ERROR_CODES.UsernameTaken &&
-        error.code !== PARSE_ERROR_CODES.EmailTaken)
-    ) {
-      throw error;
-    }
+    if (!isDuplicate(error)) throw error;
     // 同時のリクエストが先に作成したか、キャッシュが古ければ、そのユーザーでログインする
     const user =
       (await findUserByAuth0Id(ctx, sub)) ?? (await findUserInSheet(ctx, sub));

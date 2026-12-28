@@ -17,7 +17,6 @@ const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 /** スキームやパスを含まないホスト名。 */
 const domainSchema = z.hostname();
 
-const jwksSchema = z.object({ keys: z.array(z.unknown()) });
 /** 署名の検証に使える RSA の公開鍵。 */
 const signingKeySchema = z.object({
   kty: z.literal("RSA"),
@@ -28,6 +27,14 @@ const signingKeySchema = z.object({
   alg: z.literal("RS256").optional(),
 });
 type SigningKey = z.output<typeof signingKeySchema>;
+const jwksSchema = z.object({
+  // 他の種類の鍵が混ざっていても、使える鍵だけを取り出す
+  keys: z
+    .array(z.unknown())
+    .transform((keys) =>
+      keys.flatMap((key) => signingKeySchema.safeParse(key).data ?? []),
+    ),
+});
 
 const headerSchema = z.object({ alg: z.literal("RS256"), kid: z.string() });
 const claimsSchema = z.object({
@@ -54,7 +61,13 @@ export interface Auth0Identity {
 
 /** 取得済みの公開鍵の置き場所。I/O や Promise は持たせない。 */
 export interface JwksCache {
-  entry?: { domain: string; keys: SigningKey[]; fetchedAt: number };
+  entry?: {
+    domain: string;
+    keys: SigningKey[];
+    fetchedAt: number;
+    /** 失敗も含めて、最後に取得を試みた時刻。 */
+    attemptedAt: number;
+  };
 }
 
 export interface VerifyAuth0Options {
@@ -99,27 +112,24 @@ async function findKey(
     cache = sharedCache,
   }: VerifyAuth0Options,
 ): Promise<SigningKey | undefined> {
-  const { entry } = cache;
-  if (entry?.domain === domain) {
-    const age = now() - entry.fetchedAt;
+  const entry = cache.entry?.domain === domain ? cache.entry : undefined;
+  if (entry && now() - entry.fetchedAt < JWKS_TTL_MS) {
     const key = entry.keys.find((candidate) => candidate.kid === kid);
-    if (age < (key ? JWKS_TTL_MS : JWKS_REFETCH_INTERVAL_MS)) return key;
+    if (key || now() - entry.attemptedAt < JWKS_REFETCH_INTERVAL_MS) return key;
   }
 
-  let body: unknown;
   try {
-    body = await fetchJwks(`https://${domain}/.well-known/jwks.json`);
+    const { keys } = jwksSchema.parse(
+      await fetchJwks(`https://${domain}/.well-known/jwks.json`),
+    );
+    const fetchedAt = now();
+    cache.entry = { domain, keys, fetchedAt, attemptedAt: fetchedAt };
+    return keys.find((candidate) => candidate.kid === kid);
   } catch {
+    // 失敗が続く間も、未知の `kid` のたびに取得しない
+    if (entry) entry.attemptedAt = now();
     throw new Auth0JwksError();
   }
-  const jwks = jwksSchema.safeParse(body);
-  if (!jwks.success) throw new Auth0JwksError();
-  // 他の種類の鍵が混ざっていても、使える鍵だけを取り出す
-  const keys = jwks.data.keys.flatMap(
-    (key) => signingKeySchema.safeParse(key).data ?? [],
-  );
-  cache.entry = { domain, keys, fetchedAt: now() };
-  return keys.find((candidate) => candidate.kid === kid);
 }
 
 async function verifySignature(

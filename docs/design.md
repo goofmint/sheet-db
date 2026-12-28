@@ -204,12 +204,12 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `email`          | `{"type":"string","unique":true}`                 |
 | `emailVerified`  | `{"type":"boolean"}`                              |
 | `_password_hash` | `{"type":"string"}`                               |
-| `authData`       | `{"type":"object"}`                               |
+| `authData`       | `{"type":"object","unique":true}`                 |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
 - `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
 - `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
-- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。同じ `sub` のユーザーが重複しないよう、一意とする。以前の版で作ったシートの 2 行目に `"unique":true` が無ければ、手作業で加える（既存のメタデータは自動では変更しない。§2.1）。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
@@ -716,7 +716,7 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
 - `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
 - 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
-- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得から 30 秒以内なら取得しない。リダイレクトには従わない。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得（失敗を含む）から 30 秒未満なら取得しない。取得中の Promise はリクエスト間で共有できないため、同時に届いたリクエストはそれぞれ取得することがある。リダイレクトには従わない。
 - JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
 
 ログインと作成（`packages/server/src/users/auth0.ts`）:
@@ -726,7 +726,7 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
 - `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
 - `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
-- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` の重複で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
 - `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
 - `authData` を書き込めるのは、ID トークンを検証するこの経路だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
 

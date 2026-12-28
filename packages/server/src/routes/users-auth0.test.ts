@@ -217,6 +217,26 @@ describe("POST /users（authData.auth0）", () => {
     expect(await rows()).toHaveLength(1);
   });
 
+  it("username を変えたユーザーがキャッシュに無くても、重複して作成しない", async () => {
+    const { body: created } = await signIn();
+    const header = fake.cells("_Users")[0]!;
+    fake.cells("_Users")[2]![header.indexOf("username")] = "alice";
+    await db.delete(cacheRows);
+
+    expect(
+      await signInWithAuth0(
+        { db, env, getSheetsClient: () => fake.client, waitUntil: vi.fn() },
+        env,
+        await authDataOf(),
+        { bodyAcl: undefined, fields: {} },
+      ),
+    ).toMatchObject({
+      created: false,
+      user: { objectId: created.objectId, username: "alice" },
+    });
+    expect(await rows()).toHaveLength(1);
+  });
+
   it("同じ email の別のユーザーとは紐付けず、203 にする", async () => {
     await post({ username: "alice", password: crypto.randomUUID(), email });
     const context = {

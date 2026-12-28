@@ -179,6 +179,23 @@ describe("verifyAuth0IdToken", () => {
     expect(fetchJwks).toHaveBeenCalledTimes(3);
   });
 
+  it("未知の kid による再取得に失敗しても、間隔を空け、既存の鍵は使い続ける", async () => {
+    const { verify, fetchJwks, state } = setup();
+    await verify(await signer.sign(claims));
+    const token = await rotated.sign(claims);
+
+    state.now += 30_000;
+    fetchJwks.mockRejectedValueOnce(new Error("network"));
+    await expect(verify(token)).rejects.toMatchObject({
+      name: "Auth0JwksError",
+    });
+    await expect(verify(token)).rejects.toMatchObject(INVALID);
+    expect(await verify(await signer.sign(claims))).toMatchObject({
+      sub: "auth0|user",
+    });
+    expect(fetchJwks).toHaveBeenCalledTimes(2);
+  });
+
   it("ドメインが変われば、以前の鍵を使わない", async () => {
     const { verify, fetchJwks } = setup();
     await verify(await signer.sign(claims));
