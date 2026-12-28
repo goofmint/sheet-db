@@ -27,7 +27,7 @@
 - [x] T0-7 D1 と Drizzle を導入し、`configs` / `sessions` / `email_tokens` / `cache_sheets` / `cache_rows` のマイグレーションを作成する（設計 §5.1 / §6.1 / §6.3 / §8.3）
 - [x] T0-8 `@cloudflare/vitest-pool-workers` で D1 を含むテストが走る構成を作る。CI（GitHub Actions）で lint / typecheck / test を実行する
 - [x] T0-9 `packages/shared` に ACL カラム名、予約カラム、Parse エラーコード、設定キーの定数と型を定義する（設計 §2.1 / §4.5 / §8.3）
-- [ ] T0-10 Secrets と設定の読み出し層を作る（Workers Secret + D1 `configs`、AES-GCM による暗号化値の復号。設計 §8.3）
+- [x] T0-10 Secrets と設定の読み出し層を作る（Workers Secret + D1 `configs`、AES-GCM による暗号化値の復号。設計 §8.3）
 
 ## フェーズ 1: Google Sheets 連携
 
