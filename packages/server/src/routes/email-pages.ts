@@ -2,7 +2,12 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { html } from "hono/html";
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
-import { getCacheRow, invalidateCacheRow } from "../cache/index.ts";
+import {
+  cacheContextFromHono,
+  ensureSheetCache,
+  getCacheRow,
+  invalidateCacheRow,
+} from "../cache/index.ts";
 import { getSecret } from "../config/index.ts";
 import { createDb, type Db } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
@@ -191,7 +196,8 @@ async function ensurePasswordCached(
   passwordHash: string,
 ): Promise<void> {
   const row = await getCacheRow(db, USERS_SHEET, objectId);
-  if (row && row.data._password_hash !== passwordHash) {
+  // 行が無くても、進行中の再取得が古い行を保存しうる
+  if (row?.data._password_hash !== passwordHash) {
     await invalidateCacheRow(db, USERS_SHEET, objectId);
   }
 }
@@ -247,6 +253,9 @@ emailPages
       return c.html(resetFormPage(token, message), 400);
     }
     const passwordHash = await hashPassword(password);
+    // 未取得のシートの初回の取得は、書き込みと競合しても古い内容を期限切れとして保存する。
+    // 取得済みにしておき、競合した取得が取り消されるようにする
+    await ensureSheetCache(cacheContextFromHono(c), USERS_SHEET);
     // 失敗しても同じリンクでやり直せるよう、トークンを消費する前に失効させる
     await revokeUserSessions(db, valid.userObjectId);
 
