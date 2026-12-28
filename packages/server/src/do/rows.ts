@@ -45,6 +45,11 @@ export interface WriteOptions {
   allowAddColumn: boolean;
 }
 
+export interface CreateOptions extends WriteOptions {
+  /** 使用する objectId。省略時は生成する。形式は検証しない。使用済みなら 142。 */
+  objectId?: string;
+}
+
 /** シートに反映済みの 1 行分の変更。 */
 export interface RowWrite {
   operation: "create" | "update" | "delete";
@@ -68,16 +73,22 @@ export interface RowWrite {
  * `SheetWriter` の直列化の中だけで呼ぶ。
  */
 
-/** 最終行の次の行にオブジェクトを書く。`objectId` と日時はここで決める。 */
+/**
+ * 最終行の次の行にオブジェクトを書く。
+ * 日時と、指定が無い場合の `objectId` はここで決める。
+ */
 export async function insertRow(
   client: SheetsClient,
   sheetName: string,
   input: Readonly<Record<string, unknown>>,
-  options: WriteOptions,
+  options: CreateOptions,
 ): Promise<RowWrite> {
   const snapshot = await readSheet(client, sheetName);
   const ids = new Set(snapshot.rows.map((row) => row.objectId));
-  let objectId = generateObjectId();
+  if (options.objectId !== undefined && ids.has(options.objectId)) {
+    throw validationError("objectId must be unique.");
+  }
+  let objectId = options.objectId ?? generateObjectId();
   while (ids.has(objectId)) objectId = generateObjectId();
 
   const { createdAt, updatedAt, ...fields } = withCreateTimestamps(input);

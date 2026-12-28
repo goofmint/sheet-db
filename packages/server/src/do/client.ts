@@ -2,7 +2,7 @@ import { ConfigError, getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { ParseError } from "../errors/index.ts";
-import type { RowWrite, WriteOptions } from "./rows.ts";
+import type { CreateOptions, RowWrite, WriteOptions } from "./rows.ts";
 import type { WriteOutcome } from "./sheet-writer.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -16,7 +16,7 @@ export interface SheetWriterClient {
   createRow(
     sheetName: string,
     values: Values,
-    options: WriteOptions,
+    options: CreateOptions,
   ): Promise<RowWrite>;
   /** `changes` の値には原子操作（`{"__op": ...}`）も指定できる。行が無ければ 101。 */
   updateRow(

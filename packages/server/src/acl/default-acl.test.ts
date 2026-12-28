@@ -40,12 +40,25 @@ describe("resolveCreateAcl", () => {
     const acl = { [OWNER]: { read: true } };
 
     expect(resolve(acl)).toEqual(acl);
-    expect(resolve(acl, "_Users", "user000002")).toEqual(acl);
   });
 
   it("空の ACL は権限なしとして扱い、既定 ACL で補わない", () => {
     expect(resolve({})).toEqual({});
-    expect(resolve({}, "_Users", OWNER)).toEqual({});
+  });
+
+  it.each([
+    ["空", {}, {}],
+    [
+      "他の主体",
+      { "role:admin": { read: true } },
+      { "role:admin": { read: true } },
+    ],
+    ["本人の権限を外す指定", { [OWNER]: { read: false, write: false } }, {}],
+  ])("_Users では、送られた ACL が%sでも本人の権限を加える", (_, acl, rest) => {
+    expect(resolve(acl, "_Users", OWNER)).toEqual({
+      ...rest,
+      [OWNER]: { read: true, write: true },
+    });
   });
 
   it.each([
@@ -83,6 +96,7 @@ describe("resolveCreateAcl", () => {
 
   it("_Users で本人の objectId が無ければ例外にする", () => {
     expect(() => resolve(undefined, "_Users")).toThrow("ownerObjectId");
+    expect(() => resolve({}, "_Users")).toThrow("ownerObjectId");
   });
 
   it("結果を合成してから検証すると、予約カラムの既定値 false に置き換わらない", () => {

@@ -10,7 +10,7 @@ export interface CreateAclOptions {
   sheetName: string;
   /** `loadDefaultAcl()` で読み出した既定 ACL。 */
   defaultAcl: ParseAcl;
-  /** 新規ユーザーの objectId。`_Users` で `ACL` が無い場合は必須。 */
+  /** 新規ユーザーの objectId。`_Users` では必須。 */
   ownerObjectId?: string;
 }
 
@@ -41,16 +41,18 @@ export function resolveCreateAcl({
   defaultAcl,
   ownerObjectId,
 }: CreateAclOptions): AclColumns {
-  if (bodyAcl !== undefined && bodyAcl !== null) {
-    return aclToColumns(normalizeAcl(bodyAcl));
-  }
-  if (sheetName !== "_Users") return aclToColumns(defaultAcl);
+  const acl =
+    bodyAcl === undefined || bodyAcl === null
+      ? undefined
+      : normalizeAcl(bodyAcl);
+  if (sheetName !== "_Users") return aclToColumns(acl ?? defaultAcl);
 
   if (ownerObjectId === undefined) {
     throw new Error("ownerObjectId is required to create a _Users row");
   }
   return aclToColumns({
-    "*": { read: true },
+    ...(acl ?? { "*": { read: true } }),
+    // ACL を送っても、本人が自分のユーザーを操作できなくならないようにする（Parse 準拠）
     [ownerObjectId]: { read: true, write: true },
   });
 }
