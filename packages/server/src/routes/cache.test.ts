@@ -195,6 +195,14 @@ describe("POST /_sheetdb/cache/invalidate", () => {
     expect(await cachedNames()).toHaveLength(3);
   });
 
+  it("JSON の Content-Type で本文が空なら 142 とし、何も破棄しない", async () => {
+    expect(await invalidate()).toMatchObject({
+      status: 400,
+      body: { code: 142 },
+    });
+    expect(await cachedNames()).toHaveLength(3);
+  });
+
   it("JSON 以外の本文は、全シートの指定とみなさず 415", async () => {
     for (const type of ["application/x-www-form-urlencoded", undefined]) {
       expect(

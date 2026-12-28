@@ -30,7 +30,7 @@ const invalidateRoute = createRoute({
   path: "/_sheetdb/cache/invalidate",
   summary: "キャッシュの無効化",
   description:
-    "シートのキャッシュを破棄し、次の読み取りでシートから取得させる。本文を省略すると全シートが対象になる。",
+    "シートのキャッシュを破棄し、次の読み取りでシートから取得させる。本文を省略すると全シートが対象になる。省略するときは Content-Type も付けない。",
   security: [{ [MASTER_KEY_SECURITY]: [] }],
   request: {
     body: {

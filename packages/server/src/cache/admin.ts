@@ -102,8 +102,12 @@ export async function warmSheetCaches(
   sheetNames: readonly string[],
 ): Promise<void> {
   for (const sheetName of sheetNames) {
+    // 期限切れのキャッシュがあれば再取得が登録されるだけなので、その完了も待つ
+    const pending: Promise<unknown>[] = [];
+    const waitUntil = (promise: Promise<unknown>) => void pending.push(promise);
     try {
-      await ensureSheetCache(ctx, sheetName);
+      await ensureSheetCache({ ...ctx, waitUntil }, sheetName);
+      await Promise.all(pending);
     } catch (error) {
       logRefreshFailure(error);
     }

@@ -443,7 +443,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の将来のパスと衝突しないよう `/_sheetdb/` 以下に置く。
 
 - `POST /_sheetdb/cache/invalidate`: キャッシュを破棄し、`{"invalidated": ["<シート名>", ...]}` を返す。シートを手作業で編集し、TTL を待たずに反映したいときに使う。
-  - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。
+  - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。`Content-Type: application/json` を付けて本文を空にした場合も、不正な JSON として 142（HTTP 400）になる。
   - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
   - 行を削除し、`cache_sheets` は「未取得」（`fetched_at` が 0、§5.3）に戻す。期限切れにするのとは異なり、次の読み取りは古い内容を返さずにシートからの取得を待つ。
   - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。

@@ -3,7 +3,7 @@ import { beforeEach, expect, it } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { createDb } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
-import { invalidateSheetCache } from "./admin.ts";
+import { invalidateSheetCache, warmSheetCaches } from "./admin.ts";
 import { getCachedSheet, ingestSheet } from "./ingest.ts";
 import { getSheetRowsFromCache } from "./read.ts";
 import { deleteCacheRow } from "./row.ts";
@@ -87,4 +87,41 @@ it("破棄しても、行の更新より前に始まった取得を期限内と�
   expect(await getCachedSheet(db, "Todo")).toMatchObject({
     expiresAt: START + 10,
   });
+});
+
+it("期限切れのキャッシュが残るシートも、再取得を終えてから次へ進む", async () => {
+  const { client } = fakeClient({
+    A: sheet([["objectId"], [], [ID]]),
+    B: sheet([["objectId"], [], [ID]]),
+  });
+  for (const name of ["A", "B"]) {
+    await ingestSheet(client, db, name, { ttlSeconds: 0, now: () => at(0) });
+  }
+  let running = 0;
+  let peak = 0;
+  const getSheetValues = async (name: string) => {
+    peak = Math.max(peak, ++running);
+    const values = await client.getSheetValues(name);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    running--;
+    return values;
+  };
+
+  await warmSheetCaches(
+    {
+      db,
+      env: {},
+      getSheetsClient: () => ({ ...client, getSheetValues }),
+      waitUntil: () => expect.unreachable(),
+      now: () => at(10),
+    },
+    ["A", "B"],
+  );
+
+  expect(peak).toBe(1);
+  for (const name of ["A", "B"]) {
+    expect(await getCachedSheet(db, name)).toMatchObject({
+      expiresAt: START + 10 + TTL,
+    });
+  }
 });
