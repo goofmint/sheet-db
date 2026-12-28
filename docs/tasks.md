@@ -67,7 +67,7 @@
 - [x] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
 - [ ] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
 - [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
-- [ ] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
+- [x] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
 - [x] T4-6 マスターキーの検証（タイミング安全な比較）と ACL バイパスを実装する（設計 §6.4）
 - [x] T4-7 レスポンスから `_` 始まりカラムと `_password_hash` を除外し、`ACL` オブジェクトとして返す処理を実装する
 

@@ -301,6 +301,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
 
+適用の細則:
+
+- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない。空の `{}` は、マスターキー以外に権限の無い行になる。
+- `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
+- 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
+- `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
+
 ## 4. Parse 互換 API
 
 ### 4.1 共通
