@@ -13,6 +13,7 @@ import {
   replaceSheetCache,
   snapshotToCacheRows,
 } from "./ingest.ts";
+import { upsertCacheRow } from "./row.ts";
 
 const db = createDb(env.DB);
 const NOW = new Date("2026-12-28T00:00:00.500Z");
@@ -139,6 +140,7 @@ describe("replaceSheetCache", () => {
       fetchedAt: NOW_SECONDS,
       expiresAt: NOW_SECONDS + 1800,
       refreshStartedAt: null,
+      lastWriteAt: null,
     });
   });
 
@@ -187,6 +189,7 @@ describe("replaceSheetCache", () => {
       fetchedAt: NOW_SECONDS + 10,
       expiresAt: NOW_SECONDS + 70,
       refreshStartedAt: null,
+      lastWriteAt: null,
     });
     expect(await storedRows("Memo")).toHaveLength(1);
     expect((await getCachedSheet(db, "Memo"))?.refreshStartedAt).toBe(1);
@@ -295,6 +298,86 @@ describe("ingestSheet", () => {
       ingestSheet(client, db, "Todo", { ttlSeconds: 1800 }),
     ).rejects.toThrow("down");
     expect(await storedRows()).toHaveLength(1);
+  });
+});
+
+describe("行単位の更新との競合", () => {
+  const written = (offsetSeconds: number) =>
+    db.update(cacheSheets).set({
+      lastWriteAt: NOW_SECONDS + offsetSeconds,
+      refreshStartedAt: NOW_SECONDS,
+    });
+  const replaceWith = (rows: SheetRow[]) =>
+    replaceSheetCache(db, snapshot(rows), { ...options, ifNoWriteSince: NOW });
+
+  it.each([0, 1])(
+    "読み込みの開始から %i 秒後の更新があれば、何も変えない",
+    async (offset) => {
+      await replaceSheetCache(db, snapshot([row(1), row(2)]), options);
+      await written(offset);
+      const before = await getCachedSheet(db, "Todo");
+
+      expect(await replaceWith([row(1, { title: "古い" })])).toEqual({
+        replaced: false,
+      });
+
+      expect((await storedRows()).map((r) => r.data.title)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(await getCachedSheet(db, "Todo")).toEqual(before);
+    },
+  );
+
+  it("開始より前の更新だけなら置き換え、更新の時刻は残す", async () => {
+    await replaceSheetCache(db, snapshot([row(1), row(2)]), options);
+    await written(-1);
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: true });
+
+    expect(await storedRows()).toHaveLength(1);
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      refreshStartedAt: null,
+      lastWriteAt: NOW_SECONDS - 1,
+    });
+  });
+
+  it("他のシートの更新は影響しない", async () => {
+    await replaceSheetCache(db, snapshot([], { sheetName: "Memo" }), options);
+    await written(1);
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: true });
+  });
+
+  it("ifNotIngested は、取得済みのシートを変えない", async () => {
+    const replace = (n: number) =>
+      replaceSheetCache(db, snapshot([row(n)]), {
+        ...options,
+        ifNotIngested: true,
+      });
+
+    expect(await replace(1)).toEqual({ replaced: true });
+    expect(await replace(2)).toEqual({ replaced: false });
+    expect((await storedRows()).map((r) => r.objectId)).toEqual([id(1)]);
+  });
+
+  it("未取得のシートの書き込み時刻だけがあれば、ifNotIngested でも保存する", async () => {
+    await upsertCacheRow(db, "Todo", row(1), { now: NOW });
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: false });
+    expect(
+      await replaceSheetCache(db, snapshot([row(1)]), {
+        ...options,
+        ifNotIngested: true,
+      }),
+    ).toEqual({ replaced: true });
+    expect(await storedRows()).toHaveLength(1);
+  });
+
+  it("競合以外の失敗はエラーにする", async () => {
+    await expect(replaceWith([row(1), row(1)])).rejects.toThrow(
+      CacheStoreError,
+    );
   });
 });
 
