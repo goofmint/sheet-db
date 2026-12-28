@@ -197,7 +197,7 @@ describe("userToParseObject", () => {
     });
   });
 
-  it("本人以外は keys で指定しても email、authData、 _password_hash を得られない", () => {
+  it("本人以外は keys で指定しても email、authData、_password_hash を得られない", () => {
     expect(
       userToParseObject(values, {
         forOwner: false,
