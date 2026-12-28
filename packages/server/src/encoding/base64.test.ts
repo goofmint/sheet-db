@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { base64Bytes, base64BytesOf, toBase64, toBase64Url } from "./base64.ts";
+import {
+  base64Bytes,
+  base64BytesOf,
+  base64UrlBytes,
+  toBase64,
+  toBase64Url,
+} from "./base64.ts";
 
 describe("base64", () => {
   it("パディング付きの標準 Base64 に変換し、元に戻せる", () => {
@@ -16,6 +22,15 @@ describe("base64", () => {
   it("パディングなしの base64url に変換する", () => {
     expect(toBase64Url(Uint8Array.of(0, 251, 255, 1))).toBe("APv_AQ");
     expect(toBase64Url(Uint8Array.of(251, 239, 190))).toBe("----");
+  });
+
+  it("base64url をバイト列に戻し、形式が違えば拒否する", () => {
+    const bytes = Uint8Array.of(0, 251, 255, 1);
+
+    expect(base64UrlBytes.parse("APv_AQ")).toEqual(bytes);
+    for (const value of ["APv/AQ", "APv_A", "あ"]) {
+      expect(base64UrlBytes.safeParse(value).success).toBe(false);
+    }
   });
 
   it("デコード後の長さを検証する", () => {
