@@ -278,6 +278,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 配列カラムは重複を除き、文字コード順に並べて保存する。
 - 欠けている、または型の合わない ACL カラムは権限なしとして扱う。`_users_*` に objectId の形式でない値（`*` や `role:x` など）があっても、`ACL` には含めない。
 - `_groups_*` に入力で使えない文字を含むグループ名があっても、評価では有効なので `ACL` に含めて返す。その `ACL` をそのまま送り返すと 142 になる。
+- レスポンスでは ACL カラムを `ACL` に置き換える。権限が 1 つも無い行は `ACL: {}` を返す。シートに `ACL` という名前のカラムがあっても、その値は返さない。
 
 ### 3.2 評価順序
 
@@ -355,6 +356,15 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 `objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
+オブジェクトを返すエンドポイントは、`packages/server/src/acl/response.ts` の共通関数で行の値をレスポンスに変換する。
+
+- `_` 始まりのカラムは、`_password_hash` や未知のものも含めてすべて除く。マスターキーでも、`keys` で指定しても返さない。対象は最上位のカラムだけで、値の中の `__type` などは残す。
+- `objectId`、`createdAt`、`updatedAt`、`ACL` は、`keys` / `excludeKeys` の指定にかかわらず返す（Parse 準拠）。日時は ISO 8601 文字列で返す。
+- `keys` と `excludeKeys` の両方に含まれるフィールドは返さない。
+- `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
+- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
+- `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -366,6 +376,18 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
 - ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
+
+`where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
+
+- **フィールド**: `objectId` / `createdAt` / `updatedAt` は `cache_rows` の専用列、それ以外は `data` の JSON パスに対応させる。`a.b` はオブジェクトの中を指す（配列の添字や、配列の要素の中は指せない）。`_` 始まりの名前は、マスターキーの有無にかかわらず 102 とする。`_password_hash` を条件にすると、一致の有無から値を推測できるため。
+- **SQL**: 値はすべてバインドする。JSON パスは、引用を壊す文字（`"`、`\`、制御文字）を拒否したうえで SQL に埋め込む。D1 のバインド変数は 1 文あたり 100 個までなので、`$in` / `$nin` の値は型の種類ごとに 1 つの JSON 配列にまとめ、個数にかかわらずバインド変数を 1 つしか使わない。その種類の値が 1 個だけなら、等価比較と同じく `= ?` で渡す（`Pointer` は常に JSON 配列）。
+- **条件の数**: 演算子と論理演算子（とその分岐）を合わせて 50 個、バインドする値は 80 個までとし、超えたら 102 とする。D1 の式の深さ（100）とバインド変数の上限に、ACL などの条件を加えても収めるため。
+- **比較できる値**: 文字列・数値・真偽値・`null`・`Date`・`Pointer`。配列・オブジェクト・`File`・`GeoPoint` との等価比較は 102 とする。`$lt` などの大小比較は文字列・数値・`Date` だけを受け付ける。
+- **型**: 型が違う値は一致しない（`1` と `"1"`、`1` と `true`）。大小比較も同じ型の値だけを対象にする。文字列は大文字小文字を区別し、コードポイント順で比べる。`createdAt` / `updatedAt` には `Date` と ISO 8601 文字列のどちらも使える。
+- **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
+- **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
+- **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
+- **エラー**: 不正な形式と未対応の演算子は 102 とする。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
 
 ### 4.4 原子操作
 
@@ -451,6 +473,17 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 
 - `columns` は列番号と添字が一致する配列とし、カラム名が空の列は空文字で持つ。
 - `row_count` は途中の空欄行と識別できない行（§2.1）を含み、データが無ければ 2 とする。Sheets API は末尾の空欄行を返さないため、末尾の行を削除した後に全体を読み直すと `row_count` は小さくなり、その行番号は次の作成で再利用される。
+
+シート全体の取り込みは `packages/server/src/cache/ingest.ts` に集約し、次の取り決めに従う。
+
+- **置き換え**: 既存行の削除、全行の挿入、`cache_sheets` の更新を 1 つの D1 バッチ（トランザクション）で行う。途中で失敗すれば以前の内容がそのまま残る。成功すると `refresh_started_at` は NULL に戻る。
+- **挿入の分割**: D1 のバインド変数は 1 文あたり 100 個までで、バッチ内でも文ごとに適用される。`cache_rows` は 15 列なので、6 行ずつの INSERT に分ける。1 回のバッチは文の数にかかわらず 1 クエリと数えられるため、呼び出し回数の上限には影響しない。
+- **`data`**: `objectId` と ACL 9 列を除く、値のあるカラムを持つ。`createdAt` / `updatedAt` は専用列と同じ値を `data` にも入れる。`_Users` の `_password_hash` など `_` 始まりのカラムも含むため、応答を組み立てる側で取り除く。
+- **日時が無い行**: 手作業で追加された行などで `createdAt` / `updatedAt` が空、または変換できない場合は、取得時刻で補う。シートには書き戻さないため、再取得のたびに値が変わる。
+- **ACL が無い行**: 空、または変換できない ACL セルは権限なし（0 / `[]`）とする。`default_acl` は適用しない。
+- **`fetched_at`**: シートの読み込みを始めた時刻とする。`expires_at` はこれに TTL を加えた時刻とする。
+- **書き込みとの競合**: 取り込み自体は、読み込み中に行われた書き込み（§5.3）を検知しない。古い内容で上書きしないための調整は呼び出し側で行う。
+- **エラー**: D1 の失敗は `CacheStoreError` に置き換え、シートの内容を含めない。
 
 行単位で保持することで、クエリを SQL で実行でき、書き込み時に該当行だけ差し替えられる。
 

@@ -42,7 +42,7 @@
 
 ## フェーズ 2: キャッシュ層
 
-- [ ] T2-1 `cache_sheets` / `cache_rows` へのシート全体の取り込み（置き換え）を実装する。ACL カラムは専用列、その他は `data` JSON に格納する（設計 §5.1）
+- [x] T2-1 `cache_sheets` / `cache_rows` へのシート全体の取り込み（置き換え）を実装する。ACL カラムは専用列、その他は `data` JSON に格納する（設計 §5.1）
 - [ ] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
 - [ ] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
 - [ ] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
@@ -69,11 +69,11 @@
 - [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
 - [ ] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
 - [x] T4-6 マスターキーの検証（タイミング安全な比較）と ACL バイパスを実装する（設計 §6.4）
-- [ ] T4-7 レスポンスから `_` 始まりカラムと `_password_hash` を除外し、`ACL` オブジェクトとして返す処理を実装する
+- [x] T4-7 レスポンスから `_` 始まりカラムと `_password_hash` を除外し、`ACL` オブジェクトとして返す処理を実装する
 
 ## フェーズ 5: クエリ
 
-- [ ] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
+- [x] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
 - [ ] T5-2 `$select` / `$dontSelect` / `$inQuery` / `$notInQuery` をサブクエリ先行実行 + `$in` 展開で実装する
 - [ ] T5-3 `order` / `limit`（既定 100、上限 `query_limit_max`）/ `skip` / `keys` / `excludeKeys` / `count` を実装する
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
