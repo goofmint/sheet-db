@@ -108,6 +108,15 @@ describe("値の読み書き", () => {
     expect(sent().url).toBe(`${BASE}/values/'_Users'`);
   });
 
+  it.each([
+    [undefined, "UNFORMATTED_VALUE"],
+    [{ formulas: true }, "FORMULA"],
+  ])("getSheetValues(%j) は %s で読む", async (options, expected) => {
+    const { client, sent } = setup(ok());
+    await client.getSheetValues("Posts", options);
+    expect(sent().query).toMatchObject({ valueRenderOption: expected });
+  });
+
   it("updateValues は RAW で書く", async () => {
     const { client, sent } = setup(ok());
     await client.updateValues("Posts!A3:B3", [["=1+1", ""]]);

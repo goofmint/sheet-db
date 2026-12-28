@@ -36,7 +36,7 @@
 - [x] T1-3 2 行目メタデータのパーサーと検証器を実装する（`type` / `required` / `unique` / `default` / `min` / `max` / `format`。不正 JSON は検証エラー。設計 §2.1.1）
 - [x] T1-4 値のエンコード・デコードを実装する（string / number / boolean / Date / Pointer / File / GeoPoint / 配列 / オブジェクト。`type` 無しカラムの推定ルール。設計 §2.2）
 - [x] T1-5 シート読み込みを実装する（ヘッダー行 + メタデータ行 + データ行の取得、空欄行の除外、行番号の保持）
-- [ ] T1-6 シート自動生成とカラム自動追加を実装する（予約カラムとメタデータ行の書き込み、`allow_create_sheet_via_api` / `allow_add_column_via_api` の判定。設計 §2.1）
+- [x] T1-6 シート自動生成とカラム自動追加を実装する（予約カラムとメタデータ行の書き込み、`allow_create_sheet_via_api` / `allow_add_column_via_api` の判定。設計 §2.1）
 - [ ] T1-7 既定シート `_Users` / `_Groups` / `_Files` の定義と「無ければ作成、あれば不足カラムを補完」処理を実装する（設計 §2.3〜§2.5 / §8.2）
 - [ ] T1-8 テスト用スプレッドシートを用意し、CI からシークレット経由で統合テストを実行できるようにする
 
