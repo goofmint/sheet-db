@@ -13,7 +13,7 @@ import {
   insertRow,
   type RowWrite,
   updateRow,
-  type WriteOptions,
+  type UpdateOptions,
 } from "./rows.ts";
 
 /** RPC は例外の型とコードを保てないため、失敗も値で返す。 */
@@ -74,7 +74,7 @@ export class SheetWriter extends DurableObject<Bindings> {
     sheetName: string,
     objectId: string,
     changes: Record<string, unknown>,
-    options: WriteOptions,
+    options: UpdateOptions,
   ): Promise<WriteOutcome> {
     return this.#write(sheetName, (client) =>
       updateRow(client, sheetName, objectId, changes, options),
