@@ -351,7 +351,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - 対象は `Content-Type` が `text/plain` または `application/json` の POST で、本文が次のいずれかの項目を含む JSON オブジェクトの場合。それ以外の本文は変更しない。
   - 認証前にメモリへ読み込む本文は 20 MiB まで（Parse Server の `maxUploadSize` の既定値相当）。超えた場合、`X-Parse-Application-Id` ヘッダーがあれば本文を変更せずに渡し、無ければ 413（code 142）で拒否する。そのため SDK が Base64 で送るファイルは約 15 MiB が上限になり、それより大きいファイルはヘッダー認証でバイナリのまま送る。
   - `_ApplicationId`、`_RestAPIKey`、`_MasterKey`、`_SessionToken`、`_RevocableSession`、`_InstallationId`、`_ClientVersion` は対応するヘッダーに移す。ヘッダーにも値があればヘッダーを優先する。
-  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文に `base64` があるのに省略されていれば `application/octet-stream` を渡す。本文は JSON のままとする。
+  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文に `base64` があるのに省略されていれば `application/octet-stream` を渡す。受け渡しに使う内部用のヘッダーは、クライアントが送ってきても取り除く。本文は JSON のままとする。
   - `_JavaScriptKey`、`_context`、`_noBody` は取り除いて無視する。
   - `_method` は `GET` / `POST` / `PUT` / `DELETE` を受け付け、それ以外は 142。`GET` と `DELETE` では残りの項目をクエリパラメータに移す（文字列以外は JSON 文字列にする。同名のパラメータが URL にあれば URL を優先する）。
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。

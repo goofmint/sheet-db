@@ -113,11 +113,14 @@ export async function normalizeBodyTransport(
   request: Request,
   url: URL,
 ): Promise<Request> {
+  // 内部用のヘッダーをクライアントから指定させない。
+  // 通すと、上限を確かめていない本文を Base64 の JSON として読み込んでしまう
+  const originalHeaders = new Headers(request.headers);
+  originalHeaders.delete(BODY_CONTENT_TYPE_HEADER);
   if (!request.body || !mayCarryTransport(request)) {
-    return new Request(url, request);
+    return new Request(new Request(url, request), { headers: originalHeaders });
   }
 
-  const { headers: originalHeaders } = request;
   const raw = await readUpTo(
     request.body as ReadableStream<Uint8Array>,
     MAX_TRANSPORT_BYTES,

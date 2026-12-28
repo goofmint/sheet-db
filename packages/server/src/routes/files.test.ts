@@ -261,6 +261,20 @@ describe("SDK の Base64", () => {
     expectNothingSaved();
   });
 
+  it("内部用のヘッダーを直接送っても、本文を Base64 として扱わない", async () => {
+    const { status, body } = await upload("a.png", CONTENT, {
+      ...master,
+      "Content-Type": "image/png",
+      "X-Parse-Body-Content-Type": "text/html",
+    });
+
+    expect(status).toBe(201);
+    expect(storage.files.get(String(body.name))).toEqual({
+      bytes: CONTENT,
+      contentType: "image/png",
+    });
+  });
+
   it("デコード後の長さで上限を判定する", async () => {
     expect(
       await sdkUpload("a.png", { base64: btoa("a".repeat(LIMIT)) }),
