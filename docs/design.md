@@ -31,17 +31,17 @@
 
 ### 1.1 技術スタック
 
-| 領域 | 採用 |
-|---|---|
-| 言語 | TypeScript |
-| API | Hono（Workers）、`@hono/zod-openapi` でドキュメントと入力検証 |
-| DB | Cloudflare D1 + Drizzle ORM |
-| 書き込み直列化 | Durable Objects（スプレッドシート ID ごとに 1 インスタンス） |
-| ファイル | S3 互換ストレージ（R2 含む。`aws4fetch` で署名）/ Google Drive API |
-| メール | Cloudflare Email Service（パスワードリセット、メール確認） |
-| 暗号 | WebCrypto（PBKDF2-SHA256 によるパスワードハッシュ、AES-GCM による秘匿設定の暗号化） |
-| CLI | Node.js（`@sheetdb/cli`、`npx sheetdb init`） |
-| テスト | Vitest + `@cloudflare/vitest-pool-workers` |
+| 領域           | 採用                                                                                |
+| -------------- | ----------------------------------------------------------------------------------- |
+| 言語           | TypeScript                                                                          |
+| API            | Hono（Workers）、`@hono/zod-openapi` でドキュメントと入力検証                       |
+| DB             | Cloudflare D1 + Drizzle ORM                                                         |
+| 書き込み直列化 | Durable Objects（スプレッドシート ID ごとに 1 インスタンス）                        |
+| ファイル       | S3 互換ストレージ（R2 含む。`aws4fetch` で署名）/ Google Drive API                  |
+| メール         | Cloudflare Email Service（パスワードリセット、メール確認）                          |
+| 暗号           | WebCrypto（PBKDF2-SHA256 によるパスワードハッシュ、AES-GCM による秘匿設定の暗号化） |
+| CLI            | Node.js（`@sheetdb/cli`、`npx sheetdb init`）                                       |
+| テスト         | Vitest + `@cloudflare/vitest-pool-workers`                                          |
 
 ### 1.2 リポジトリ構成（案）
 
@@ -83,20 +83,20 @@ Kagaribi は使わず、Hono + Wrangler 直の構成とする。旧 `app/`（Kag
 - 空欄行（全セルが空）は削除済みとして無視する。
 - 予約カラム（全シート共通、自動生成時に作成）:
 
-| カラム | 型 | 説明 |
-|---|---|---|
-| `objectId` | string | 10 文字の英数字。Parse と同形式 |
-| `createdAt` | ISO 8601 文字列 | 作成日時（UTC） |
-| `updatedAt` | ISO 8601 文字列 | 更新日時（UTC） |
-| `_public_read` | TRUE/FALSE | 誰でも読める |
-| `_public_update` | TRUE/FALSE | 誰でも更新できる |
-| `_public_delete` | TRUE/FALSE | 誰でも削除できる |
-| `_users_read` | JSON 配列 | 読めるユーザーの objectId |
-| `_users_update` | JSON 配列 | 更新できるユーザーの objectId |
-| `_users_delete` | JSON 配列 | 削除できるユーザーの objectId |
-| `_groups_read` | JSON 配列 | 読めるグループ名 |
-| `_groups_update` | JSON 配列 | 更新できるグループ名 |
-| `_groups_delete` | JSON 配列 | 削除できるグループ名 |
+| カラム           | 型              | 説明                            |
+| ---------------- | --------------- | ------------------------------- |
+| `objectId`       | string          | 10 文字の英数字。Parse と同形式 |
+| `createdAt`      | ISO 8601 文字列 | 作成日時（UTC）                 |
+| `updatedAt`      | ISO 8601 文字列 | 更新日時（UTC）                 |
+| `_public_read`   | TRUE/FALSE      | 誰でも読める                    |
+| `_public_update` | TRUE/FALSE      | 誰でも更新できる                |
+| `_public_delete` | TRUE/FALSE      | 誰でも削除できる                |
+| `_users_read`    | JSON 配列       | 読めるユーザーの objectId       |
+| `_users_update`  | JSON 配列       | 更新できるユーザーの objectId   |
+| `_users_delete`  | JSON 配列       | 削除できるユーザーの objectId   |
+| `_groups_read`   | JSON 配列       | 読めるグループ名                |
+| `_groups_update` | JSON 配列       | 更新できるグループ名            |
+| `_groups_delete` | JSON 配列       | 削除できるグループ名            |
 
 ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作>`（要件 §12 #10）。
 
@@ -130,14 +130,14 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 {"type": "geopoint", "required": true}
 ```
 
-| キー | 意味 |
-|---|---|
-| `type` | `string` `number` `boolean` `date` `array` `object` `pointer` `file` `geopoint` |
-| `required` | 作成時に必須。更新で `Delete` 操作による削除を拒否 |
-| `unique` | シート内で一意（Durable Object 内で、シートの最新の内容に対して判定。§5.3） |
-| `default` | 作成時に値が無ければ適用 |
-| `min` / `max` | `number` は値の範囲、`string` は文字数、`array` は要素数 |
-| `format` | `string` に対する正規表現 |
+| キー          | 意味                                                                            |
+| ------------- | ------------------------------------------------------------------------------- |
+| `type`        | `string` `number` `boolean` `date` `array` `object` `pointer` `file` `geopoint` |
+| `required`    | 作成時に必須。更新で `Delete` 操作による削除を拒否                              |
+| `unique`      | シート内で一意（Durable Object 内で、シートの最新の内容に対して判定。§5.3）     |
+| `default`     | 作成時に値が無ければ適用                                                        |
+| `min` / `max` | `number` は値の範囲、`string` は文字数、`array` は要素数                        |
+| `format`      | `string` に対する正規表現                                                       |
 
 - 検証エラーは Parse の 111（IncorrectType）、142（ValidationError）相当で返す。
 - 不正な JSON、未知のキー・型、値の型が違うキー、不正な正規表現、`min` > `max` は、メタデータ自体の検証エラー（142）とする。空白だけのセルは空セルとして扱う。
@@ -145,12 +145,12 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - `string` の文字数は Unicode コードポイント数で数える。`format` は書かれたとおりに照合する（暗黙のアンカーは付けない）。`type` が無いカラムでは、`min` / `max` / `format` を実際の値の型に応じて適用する。
 - 予約カラムのメタデータは以下で固定する。シート上の 2 行目の内容が異なっていても、こちらを優先する。
 
-| カラム | メタデータ |
-|---|---|
-| `objectId` | `{"type":"string","required":true,"unique":true}` |
-| `createdAt` `updatedAt` | `{"type":"date"}` |
-| `_public_read` `_public_update` `_public_delete` | `{"type":"boolean","default":false}` |
-| `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
+| カラム                                           | メタデータ                                        |
+| ------------------------------------------------ | ------------------------------------------------- |
+| `objectId`                                       | `{"type":"string","required":true,"unique":true}` |
+| `createdAt` `updatedAt`                          | `{"type":"date"}`                                 |
+| `_public_read` `_public_update` `_public_delete` | `{"type":"boolean","default":false}`              |
+| `_users_*` `_groups_*`（各 3 カラム）            | `{"type":"array","default":[]}`                   |
 
 - ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
 - メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
@@ -159,16 +159,16 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 セルは文字列・数値・真偽値しか持てないため、以下の規則で保存する。
 
-| JSON 値 | セル |
-|---|---|
-| string | そのまま |
-| number / boolean | ネイティブ値 |
-| null / undefined | 空セル（書き込み時は空文字 `""`。Sheets API は `null` を「変更しない」と解釈するため使わない） |
-| `{__type: "Date", iso}` | ISO 8601 文字列（UTC、ミリ秒付きに正規化。例: `2026-12-28T01:23:45.000Z`） |
-| `{__type: "Pointer", className, objectId}` | JSON 文字列 |
-| `{__type: "File", name, url}` | JSON 文字列 |
-| `{__type: "GeoPoint", latitude, longitude}` | JSON 文字列 |
-| 配列 / オブジェクト | JSON 文字列 |
+| JSON 値                                     | セル                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| string                                      | そのまま                                                                                       |
+| number / boolean                            | ネイティブ値                                                                                   |
+| null / undefined                            | 空セル（書き込み時は空文字 `""`。Sheets API は `null` を「変更しない」と解釈するため使わない） |
+| `{__type: "Date", iso}`                     | ISO 8601 文字列（UTC、ミリ秒付きに正規化。例: `2026-12-28T01:23:45.000Z`）                     |
+| `{__type: "Pointer", className, objectId}`  | JSON 文字列                                                                                    |
+| `{__type: "File", name, url}`               | JSON 文字列                                                                                    |
+| `{__type: "GeoPoint", latitude, longitude}` | JSON 文字列                                                                                    |
+| 配列 / オブジェクト                         | JSON 文字列                                                                                    |
 
 読み出し時は 2 行目の `type` に従って復元する。`type` が無いカラムは、セルが `{` または `[` で始まり JSON としてパースできれば構造化値、ISO 8601 に一致すれば `Date`、それ以外は文字列・数値・真偽値のネイティブ値として扱う。
 
@@ -198,13 +198,13 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 `objectId, username, email, emailVerified, _password_hash, authData, createdAt, updatedAt` + ACL カラム。
 
-| カラム | メタデータ |
-|---|---|
-| `username` | `{"type":"string","required":true,"unique":true}` |
-| `email` | `{"type":"string","unique":true}` |
-| `emailVerified` | `{"type":"boolean"}` |
-| `_password_hash` | `{"type":"string"}` |
-| `authData` | `{"type":"object"}` |
+| カラム           | メタデータ                                        |
+| ---------------- | ------------------------------------------------- |
+| `username`       | `{"type":"string","required":true,"unique":true}` |
+| `email`          | `{"type":"string","unique":true}`                 |
+| `emailVerified`  | `{"type":"boolean"}`                              |
+| `_password_hash` | `{"type":"string"}`                               |
+| `authData`       | `{"type":"object"}`                               |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
 - `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
@@ -216,10 +216,10 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 `objectId, name, users, groups, createdAt, updatedAt` + ACL カラム。
 
-| カラム | メタデータ |
-|---|---|
-| `name` | `{"type":"string","required":true,"unique":true}` |
-| `users` `groups` | `{"type":"array","default":[]}` |
+| カラム           | メタデータ                                        |
+| ---------------- | ------------------------------------------------- |
+| `name`           | `{"type":"string","required":true,"unique":true}` |
+| `users` `groups` | `{"type":"array","default":[]}`                   |
 
 - `name`: 一意。ACL の `_groups_*` から参照されるキー。
 - `users`: メンバーの objectId の JSON 配列。
@@ -229,14 +229,14 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 `objectId, name, originalName, url, size, contentType, storageKey, provider, createdAt, updatedAt` + ACL カラム。
 
-| カラム | メタデータ |
-|---|---|
-| `name` | `{"type":"string","required":true,"unique":true}` |
-| `originalName` | `{"type":"string"}` |
-| `url` | `{"type":"string","required":true}` |
-| `size` | `{"type":"number"}` |
-| `contentType` | `{"type":"string"}` |
-| `storageKey` `provider` | `{"type":"string","required":true}` |
+| カラム                  | メタデータ                                        |
+| ----------------------- | ------------------------------------------------- |
+| `name`                  | `{"type":"string","required":true,"unique":true}` |
+| `originalName`          | `{"type":"string"}`                               |
+| `url`                   | `{"type":"string","required":true}`               |
+| `size`                  | `{"type":"number"}`                               |
+| `contentType`           | `{"type":"string"}`                               |
+| `storageKey` `provider` | `{"type":"string","required":true}`               |
 
 - `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
 - `originalName`: アップロード時のファイル名。
@@ -250,20 +250,20 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ```json
 {
-  "*":            { "read": true },
-  "u7Hk2mQp9a":   { "read": true, "write": true },
+  "*": { "read": true },
+  "u7Hk2mQp9a": { "read": true, "write": true },
   "role:editors": { "read": true, "write": true }
 }
 ```
 
 上記は次のように保存する。
 
-| カラム | 値 |
-|---|---|
-| `_public_read` | TRUE |
-| `_public_update` / `_public_delete` | FALSE |
-| `_users_read` / `_users_update` / `_users_delete` | `["u7Hk2mQp9a"]` |
-| `_groups_read` / `_groups_update` / `_groups_delete` | `["editors"]` |
+| カラム                                               | 値               |
+| ---------------------------------------------------- | ---------------- |
+| `_public_read`                                       | TRUE             |
+| `_public_update` / `_public_delete`                  | FALSE            |
+| `_users_read` / `_users_update` / `_users_delete`    | `["u7Hk2mQp9a"]` |
+| `_groups_read` / `_groups_update` / `_groups_delete` | `["editors"]`    |
 
 - 書き込み: `write: true` → update と delete の両方に付与。
 - 読み出し: update と delete が両方あれば `write: true`。片方だけの場合（シート上で直接編集されたケース）は `write: false` とし、SheetDB 拡張として `update` / `delete` キーをそのまま返す。
@@ -338,31 +338,31 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.2 エンドポイント
 
-| メソッド | パス | 内容 |
-|---|---|---|
-| POST | `/classes/:className` | 作成。`objectId`、`createdAt` を返す |
-| GET | `/classes/:className` | クエリ |
-| GET | `/classes/:className/:objectId` | 単体取得 |
-| PUT | `/classes/:className/:objectId` | 更新。`updatedAt` を返す |
-| DELETE | `/classes/:className/:objectId` | 削除（行を空欄化）。削除済み・存在しない場合は 101 |
-| POST | `/users` | サインアップ（`username` / `password` または `authData`） |
-| GET, POST | `/login` | ログイン。`sessionToken` を返す |
-| POST | `/logout` | セッション削除 |
-| POST | `/requestPasswordReset` | パスワードリセットメールの送信（`email`） |
-| POST | `/verificationEmailRequest` | メール確認メールの再送（`email`） |
-| GET, POST | `/apps/:appId/request_password_reset` | リセットリンク先のフォームと新パスワードの受け付け |
-| GET | `/apps/:appId/verify_email` | メール確認リンク先 |
-| GET | `/users/me` | セッションのユーザー |
-| GET, PUT, DELETE | `/users/:objectId` | ユーザー操作（`_Users` に対する ACL を適用） |
-| GET | `/users` | ユーザー一覧（クエリ） |
-| POST, GET | `/roles` | グループ作成・一覧（`_Groups`） |
-| GET, PUT, DELETE | `/roles/:objectId` | グループ操作 |
-| POST | `/files/:fileName` | アップロード。`{"name","url"}` を返す（`name` はハッシュ化後のファイル名、`url` はストレージ直結） |
-| DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
-| POST | `/batch` | 最大 50 リクエストの一括実行 |
-| GET | `/sessions/me` | 現在のセッション |
-| GET | `/health` | ヘルスチェック |
-| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| メソッド         | パス                                  | 内容                                                                                               |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| POST             | `/classes/:className`                 | 作成。`objectId`、`createdAt` を返す                                                               |
+| GET              | `/classes/:className`                 | クエリ                                                                                             |
+| GET              | `/classes/:className/:objectId`       | 単体取得                                                                                           |
+| PUT              | `/classes/:className/:objectId`       | 更新。`updatedAt` を返す                                                                           |
+| DELETE           | `/classes/:className/:objectId`       | 削除（行を空欄化）。削除済み・存在しない場合は 101                                                 |
+| POST             | `/users`                              | サインアップ（`username` / `password` または `authData`）                                          |
+| GET, POST        | `/login`                              | ログイン。`sessionToken` を返す                                                                    |
+| POST             | `/logout`                             | セッション削除                                                                                     |
+| POST             | `/requestPasswordReset`               | パスワードリセットメールの送信（`email`）                                                          |
+| POST             | `/verificationEmailRequest`           | メール確認メールの再送（`email`）                                                                  |
+| GET, POST        | `/apps/:appId/request_password_reset` | リセットリンク先のフォームと新パスワードの受け付け                                                 |
+| GET              | `/apps/:appId/verify_email`           | メール確認リンク先                                                                                 |
+| GET              | `/users/me`                           | セッションのユーザー                                                                               |
+| GET, PUT, DELETE | `/users/:objectId`                    | ユーザー操作（`_Users` に対する ACL を適用）                                                       |
+| GET              | `/users`                              | ユーザー一覧（クエリ）                                                                             |
+| POST, GET        | `/roles`                              | グループ作成・一覧（`_Groups`）                                                                    |
+| GET, PUT, DELETE | `/roles/:objectId`                    | グループ操作                                                                                       |
+| POST             | `/files/:fileName`                    | アップロード。`{"name","url"}` を返す（`name` はハッシュ化後のファイル名、`url` はストレージ直結） |
+| DELETE           | `/files/:fileName`                    | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名                       |
+| POST             | `/batch`                              | 最大 50 リクエストの一括実行                                                                       |
+| GET              | `/sessions/me`                        | 現在のセッション                                                                                   |
+| GET              | `/health`                             | ヘルスチェック                                                                                     |
+| GET              | `/schemas`, `/schemas/:className`     | ヘッダー行から推定したスキーマ（マスターキー必須）                                                 |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
@@ -389,7 +389,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
 - `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
 - `emailVerified` はマスターキー付きの場合だけ指定でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
-- `authData` は、Auth0 連携（T6-6）を実装するまで 252 とする。
+- `authData.auth0` があれば、`username`、`password`、`email` を使わずに Auth0 で認証する（§6.2）。一致するユーザーがいれば、200 で本人向けのユーザー情報と `sessionToken` を返す。いなければ作成し、上の 201 の応答に `username` を加えて返す。空の `authData`（`{}`）と `null` は指定なしとして扱う。
 - セッショントークンが送られてきても検証しない。
 
 削除 `DELETE /classes/:className/:objectId` は次のように処理する。
@@ -471,32 +471,32 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.5 エラーコード（抜粋）
 
-| code | 意味 |
-|---|---|
-| 1 | 内部エラー |
-| 101 | オブジェクトが存在しない / ログイン失敗 |
-| 102 | 不正なクエリ |
-| 103 | 不正なクラス名（`_` 始まりなど） |
-| 105 | 不正なキー名 |
-| 111 / 142 | 型不一致 / メタデータによる検証エラー |
-| 119 | 権限なし / 未対応操作 |
-| 125 | メールアドレスの形式が不正 |
-| 141 | 設定によりシート作成が禁止されている |
-| 200 / 201 | username / password 未指定 |
+| code      | 意味                                        |
+| --------- | ------------------------------------------- |
+| 1         | 内部エラー                                  |
+| 101       | オブジェクトが存在しない / ログイン失敗     |
+| 102       | 不正なクエリ                                |
+| 103       | 不正なクラス名（`_` 始まりなど）            |
+| 105       | 不正なキー名                                |
+| 111 / 142 | 型不一致 / メタデータによる検証エラー       |
+| 119       | 権限なし / 未対応操作                       |
+| 125       | メールアドレスの形式が不正                  |
+| 141       | 設定によりシート作成が禁止されている        |
+| 200 / 201 | username / password 未指定                  |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
-| 202 / 203 | username / email 重複 |
-| 206 / 209 | セッション未指定 / 無効 |
-| 252 | 未対応の認証方式（§6.2） |
+| 202 / 203 | username / email 重複                       |
+| 206 / 209 | セッション未指定 / 無効                     |
+| 252       | 未対応の認証方式（§6.2）                    |
 
 #### HTTP ステータス
 
 Parse Server と同じく、次の対応を既定とする。クライアントは HTTP ステータスではなく `code` で判別する。
 
-| code | HTTP |
-|---|---|
-| 1 | 500 |
-| 101 | 404 |
-| その他 | 400 |
+| code   | HTTP |
+| ------ | ---- |
+| 1      | 500  |
+| 101    | 404  |
+| その他 | 400  |
 
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
 
@@ -705,6 +705,31 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
 - Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
 
+設定:
+
+- `auth0_domain` はスキームやパスを含まないホスト名（例 `tenant.us.auth0.com`、カスタムドメインも可）、`auth0_client_id` はクライアントが使う Auth0 アプリケーションの Client ID とする。ID トークンの `aud` は Client ID なので、Auth0 の API（audience）の登録は不要。サーバーは Auth0 のコールバックを受けず、クライアントシークレットも使わない。
+- どちらか一方でも未設定なら 252。`auth0` 以外のプロバイダーが `authData` に含まれていても、無視せずに 252 とする。
+- 照合に使うのは `sub` だけで、発行元は保存しない。別のテナントに切り替えるときは、既存のユーザーの移行が必要になる。
+
+トークンの検証（`packages/server/src/auth/auth0.ts`）:
+
+- 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
+- `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
+- 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得から 30 秒以内なら取得しない。リダイレクトには従わない。
+- JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
+
+ログインと作成（`packages/server/src/users/auth0.ts`）:
+
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。
+- 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。確認メールは送らず、常にセッションを発行する。
+- ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
+- `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
+- `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` の重複で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
+
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
@@ -793,25 +818,25 @@ CREATE TABLE configs (
 );
 ```
 
-| key | 既定 | 説明 |
-|---|---|---|
-| `spreadsheet_id` | - | 対象スプレッドシート |
-| `google_refresh_token` | - | 暗号化済み |
-| `cache_ttl_seconds` | 1800 | キャッシュ TTL |
-| `allow_create_sheet_via_api` | true | API からのシート作成 |
-| `allow_add_column_via_api` | true | API からのカラム追加 |
-| `default_acl` | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠） |
-| `session_ttl_seconds` | 31536000 | セッション有効期間 |
-| `query_limit_max` | 1000 | `limit` の上限 |
-| `max_file_size_bytes` | 52428800 | ファイル上限 |
-| `storage_provider` | `s3` | `s3` / `google_drive` |
-| `s3_endpoint` / `s3_bucket` / `s3_region` | - | S3 互換接続先（R2 含む） |
-| `s3_public_base_url` | - | ストレージ直結の配信 URL のベース（R2 カスタムドメインなど） |
-| `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
-| `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
-| `google_drive_folder_id` | - | Drive 保存先フォルダ |
-| `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
-| `auth0_domain` / `auth0_client_id` | - | Auth0 |
+| key                                       | 既定                               | 説明                                                         |
+| ----------------------------------------- | ---------------------------------- | ------------------------------------------------------------ |
+| `spreadsheet_id`                          | -                                  | 対象スプレッドシート                                         |
+| `google_refresh_token`                    | -                                  | 暗号化済み                                                   |
+| `cache_ttl_seconds`                       | 1800                               | キャッシュ TTL                                               |
+| `allow_create_sheet_via_api`              | true                               | API からのシート作成                                         |
+| `allow_add_column_via_api`                | true                               | API からのカラム追加                                         |
+| `default_acl`                             | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠）                                |
+| `session_ttl_seconds`                     | 31536000                           | セッション有効期間                                           |
+| `query_limit_max`                         | 1000                               | `limit` の上限                                               |
+| `max_file_size_bytes`                     | 52428800                           | ファイル上限                                                 |
+| `storage_provider`                        | `s3`                               | `s3` / `google_drive`                                        |
+| `s3_endpoint` / `s3_bucket` / `s3_region` | -                                  | S3 互換接続先（R2 含む）                                     |
+| `s3_public_base_url`                      | -                                  | ストレージ直結の配信 URL のベース（R2 カスタムドメインなど） |
+| `email_from` / `app_name` / `public_url`  | -                                  | メール送信元、メール本文のアプリ名、リンクのベース URL       |
+| `verify_user_emails`                      | false                              | サインアップ時にメール確認を要求するか                       |
+| `google_drive_folder_id`                  | -                                  | Drive 保存先フォルダ                                         |
+| `require_rest_api_key`                    | false                              | `X-Parse-REST-API-Key` の必須化                              |
+| `auth0_domain` / `auth0_client_id`        | -                                  | Auth0                                                        |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
 
@@ -821,12 +846,12 @@ Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、
 
 `configs.value` はキーごとの型に応じて次の文字列で保存する。
 
-| 型 | 保存形式 |
-|---|---|
-| 文字列 | そのまま（空文字は不正な値として扱う） |
-| 整数 | 0 以上の十進表記（例: `1800`） |
-| 真偽値 | `true` / `false` |
-| `default_acl` | Parse 形式 ACL の JSON |
+| 型            | 保存形式                               |
+| ------------- | -------------------------------------- |
+| 文字列        | そのまま（空文字は不正な値として扱う） |
+| 整数          | 0 以上の十進表記（例: `1800`）         |
+| 真偽値        | `true` / `false`                       |
+| `default_acl` | Parse 形式 ACL の JSON                 |
 
 - 既定値は行が無い場合だけ適用する。既定値の無いキーは未設定（`undefined`）になる。
 - 保存されている値が不正な場合は既定値で代用せず、エラーにする。

@@ -58,7 +58,7 @@ const SessionTokenSchema = z.string().openapi({
   example: "r:<token>",
 });
 
-const UserSchema = z
+export const UserSchema = z
   .looseObject({
     objectId: z.string(),
     createdAt: z.string().optional(),

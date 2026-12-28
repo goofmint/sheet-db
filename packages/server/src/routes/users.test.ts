@@ -197,7 +197,8 @@ describe("POST /users", () => {
     ["キャッシュに未反映の", false],
   ])("%s username / email との重複は 202 / 203", async (_, cached) => {
     await signUp({ ...alice, email });
-    if (cached) await cacheUsers();
+    // 書き込んだ行は、Durable Object がキャッシュに反映している
+    if (!cached) await db.delete(cacheRows);
     const reads = fake.client.getSheetValues.mock.calls.length;
 
     expect(await signUp({ ...alice, email: "b@example.com" })).toMatchObject({
@@ -245,9 +246,11 @@ describe("POST /users", () => {
     });
 
     expect(Object.keys(paths?.["/users"]?.post?.responses ?? {})).toEqual([
+      "200",
       "201",
       "400",
       "403",
+      "404",
       "415",
       "500",
     ]);
