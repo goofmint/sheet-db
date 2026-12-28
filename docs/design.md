@@ -222,7 +222,9 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 - `name`: 一意。ACL の `_groups_*` から参照されるキー。
 - `users`: メンバーの objectId の JSON 配列。
-- `groups`: 子グループ名の JSON 配列（Parse の Role 継承に対応。初期は 1 段のみ解決）。
+- `groups`: 子グループ名の JSON 配列（Parse の Role 継承に対応。初期は 1 段のみ解決）。API では Parse に合わせて `roles` と呼ぶ（§4.2）。
+- API で付ける `name` は、`ACL` のキーに書ける文字（英数字・`_`・`-`・半角スペース。§3.1）に限る。シートで直接付けた名前は制限しない。
+- グループは名前で参照されるため、`name` の変更や削除をしても、ACL や他のグループの `groups` に残る以前の名前は書き換えない。同じ名前のグループを作ると、残っている参照による権限がそのまま有効になる。
 
 ### 2.5 `_Files`
 
@@ -308,6 +310,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
 - 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
 - `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `_Groups` にも `default_acl` を使わない。`POST /roles` は `ACL` を必須とし（Parse 準拠）、マスターキーで省略した場合だけ `{"*":{"read":true}}`（変更と削除はマスターキーのみ）とする。誰でも `users` を書き換えられるグループがあると、そのグループに与えた権限を誰でも得られるため。
 - `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
 
 ## 4. Parse 互換 API
@@ -388,6 +391,18 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
 - `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 - 単体取得と同じく、グループ所属の解決（T4-3）を接続するまでは、`_groups_delete` による許可は効かず 101 になる。
+
+グループの `/roles` は、`_Groups` シートに対して次のように処理する。
+
+- 応答の形は Parse の `_Role` に合わせ、`groups` カラムを `roles` として返す。`users`（ユーザーの objectId）と `roles`（グループ名）は、Parse の Relation ではなく文字列の配列で返す。空のセルは `[]` とする。Relation は第 2 フェーズで扱う。
+- 作成・更新では `name`、`ACL`、`users`、`roles`（別名 `groups`。両方を送ると 142）と、独自のフィールドを受け付ける。`users` は objectId か `_User` の Pointer、`roles` はグループ名か `_Role` の Pointer の配列とし、重複を除いて保存する。
+- `users` と `roles` の操作は、`AddRelation` / `Add` / `AddUnique` を `AddUnique`、`RemoveRelation` / `Remove` を `Remove` として適用する。`Delete` は空の配列にする。追加と削除を 1 回にまとめる `Batch` など、ほかの操作は 119 とする。
+- 新しい `Parse.Role` や `createWithoutData()` で作った `Parse.Role` では、`role.getUsers().add(user)` と `role.save()` がそのまま使える。サーバーから取得した `Parse.Role` では、`users` が配列なので `getUsers()` は使えない。代わりに `role.addUnique("users", user)` などを使う。
+- `_User` の Pointer が指すユーザーの有無は確かめない。`_Role` の Pointer は `_Groups` のキャッシュでグループ名に直し、指すグループが無いか読み取れなければ 142 とする。
+- `POST /roles` は `name` と `ACL` を必須とし、どちらかが無ければ 142 とする。マスターキーでは `ACL` を省略できる（§3.3）。作成自体に権限は要らない（Parse Server の既定に準拠）。成功すると 201 で `objectId` と `createdAt` だけを返す。
+- `name` の重複は、書き込みの直列化の中で調べて 142 とする（Parse Server の 137 は使わない。§4.5）。
+- `GET /roles` は `{"results": [...]}` を返し、`where`、`order`、`limit`、`skip`、`count`、`keys`、`excludeKeys` に対応する（§4.3）。読み取れないグループは、結果にも `count` にも含めない。`where` の `users` と `roles` には Pointer も指定できる。`include` は無視し、サブクエリは T5-8 まで 102 とする。
+- `/roles/:objectId` で調べる順序と 101 の扱いは `/classes` と同じで、権限は GET が `read`、PUT が `update`、DELETE が `delete` で判定する。PUT は、SDK が持つ Relation を配列で上書きしないよう、操作の結果を含めず `updatedAt` だけを返す。
 
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
