@@ -49,6 +49,18 @@ const MAX_BOUND_PARAMS = 80;
 const COMPARISONS = { $lt: "<", $lte: "<=", $gt: ">", $gte: ">=" } as const;
 type Comparison = keyof typeof COMPARISONS;
 
+/** Parse にはあるが SheetDB では対応しない演算子と、102 で返すメッセージ。 */
+export const UNSUPPORTED_WHERE_OPERATORS = {
+  $relatedTo:
+    "$relatedTo is not supported (Relation is planned for a later phase).",
+  $text:
+    "$text is not supported (full-text search is planned for a later phase).",
+  $containedBy: "$containedBy is not supported.",
+  $geoIntersects:
+    "$geoIntersects is not supported (there is no Polygon column type).",
+  $eq: "$eq is not supported (specify the value directly instead).",
+} as const;
+
 /** `data` ではなく専用の列を持つフィールド。どの列も NOT NULL。 */
 const REAL_COLUMNS = {
   objectId: cacheRows.objectId,
@@ -278,6 +290,8 @@ function parseField(name: string): Field {
 }
 
 function parseOperand(field: Field, input: unknown, operator = "="): Operand {
+  const nested = findOperator(input);
+  if (nested !== undefined) throw unsupported(nested);
   const parsed = operandSchema.safeParse(input);
   if (!parsed.success) throw invalidValue(field, operator);
   const operand = parsed.data;
@@ -303,6 +317,22 @@ function parseOperands(
   return list.data.map((value) => parseOperand(field, value, operator));
 }
 
+/**
+ * 値の中にある `$` 始まりのキーを探す。`Pointer` などに紛れた演算子を黙って無視しないため。
+ * 深い入れ子でもスタックを使い切らないよう、再帰は使わない。
+ */
+function findOperator(input: unknown): string | undefined {
+  const pending = [input];
+  for (const value of pending) {
+    if (typeof value !== "object" || value === null) continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (key.startsWith("$")) return key;
+      pending.push(child);
+    }
+  }
+  return undefined;
+}
+
 const equals = (field: Field, operand: Operand): Condition => ({
   kind: "in",
   field,
@@ -311,7 +341,13 @@ const equals = (field: Field, operand: Operand): Condition => ({
 const not = (child: Condition): Condition => ({ kind: "not", child });
 
 const unsupported = (operator: string) =>
-  invalidQuery(`Unsupported query operator: ${operator}`);
+  invalidQuery(
+    Object.hasOwn(UNSUPPORTED_WHERE_OPERATORS, operator)
+      ? UNSUPPORTED_WHERE_OPERATORS[
+          operator as keyof typeof UNSUPPORTED_WHERE_OPERATORS
+        ]
+      : `Unsupported query operator: ${operator}`,
+  );
 const invalidValue = (field: Field, operator: string) =>
   invalidQuery(
     operator === "="

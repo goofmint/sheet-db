@@ -79,7 +79,7 @@
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
 - [ ] T5-5 GeoPoint 用の緯度・経度列（JSON 仮想列）を `cache_rows` に追加し、`$within.$box` を SQL 範囲条件で実装する
 - [ ] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
-- [ ] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
+- [x] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
 - [ ] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
 
 ## フェーズ 6: 認証・ユーザー・グループ

@@ -373,7 +373,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
 - 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
 - `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
-- `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
+- 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$containedBy`: 対応しない。
+  - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
+  - `$eq`: 対応しない。値を直接指定する。
 - ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
@@ -386,7 +390,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
-- **エラー**: 不正な形式と未対応の演算子は 102 とする。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+- **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
 
 ### 4.4 原子操作
 
@@ -704,7 +708,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 ## 10. 今後の拡張候補
 
-- `Relation` 型、全文検索（`$text`）
+- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
 - Cloud Functions 相当（Workers 上のフック）
 - LiveQuery 相当（Durable Objects + WebSocket）
 - `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）
