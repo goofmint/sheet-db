@@ -13,6 +13,15 @@ export {
   type SpreadsheetMeta,
   type ValueRange,
 } from "./client.ts";
+export {
+  DEFAULT_SHEET_NAMES,
+  DEFAULT_SHEETS,
+  type DefaultSheetName,
+  type DefaultSheetReport,
+  ensureDefaultSheets,
+  type EnsureDefaultSheetsOptions,
+  isDefaultSheet,
+} from "./default-sheets.ts";
 export { SheetsApiError, type SheetsApiErrorReason } from "./errors.ts";
 export {
   readHeader,
