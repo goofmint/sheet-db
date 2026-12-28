@@ -8,18 +8,14 @@ import {
 } from "./errors/index.ts";
 import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
+import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
-
-/**
- * マスターキーの OpenAPI セキュリティスキーム名。マスターキー必須のルートは
- * `createRoute()` に `security: [{ [MASTER_KEY_SECURITY]: [] }]` を指定する。
- */
-export const MASTER_KEY_SECURITY = "masterKey";
 
 /**
  * Parse 互換 API のルートを登録するアプリを組み立てる。
@@ -45,6 +41,7 @@ export function createParseApi() {
   );
   api.use(parseAuth);
   api.route("/", classes);
+  api.route("/", cache);
   return api;
 }
 

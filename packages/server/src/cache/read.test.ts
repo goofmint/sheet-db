@@ -96,6 +96,26 @@ describe("キャッシュが無いとき", () => {
     });
   });
 
+  it("TTL の変更は、保存済みの期限を変えずに次の取り込みから反映する", async () => {
+    const t = setup();
+    await t.reader.getSheet("Todo");
+    await setConfig(db, {}, "cache_ttl_seconds", 60);
+
+    t.advance(TTL - 1);
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      cached: { expiresAt: START + TTL },
+      fresh: true,
+    });
+
+    t.advance(1);
+    await ensureSheetCache(t.ctx, "Todo");
+    await t.settle();
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      fetchedAt: START + TTL,
+      expiresAt: START + TTL + 60,
+    });
+  });
+
   it("シートが無ければ undefined を返し、何も保存しない", async () => {
     const { ctx, reader } = setup();
 

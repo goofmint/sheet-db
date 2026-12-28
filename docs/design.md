@@ -361,6 +361,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/sessions/me` | 現在のセッション |
 | GET | `/health` | ヘルスチェック |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
+| GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
@@ -380,6 +382,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
 - グループ所属の解決（T4-3）を接続するまでは、`_groups_read` による許可は効かず 101 になる。
+
+Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の将来のパスと衝突しないよう `/_sheetdb/` 以下に置く。
+
+- `POST /_sheetdb/cache/invalidate`: キャッシュを破棄し、`{"invalidated": ["<シート名>", ...]}` を返す。シートを手作業で編集し、TTL を待たずに反映したいときに使う。
+  - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。
+  - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
+  - 期限切れにするのではなく削除するため、次の読み取りは古い内容を返さずにシートからの取得を待つ。
+  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
+  - 既知の制約: 無効化の前に始まっていた取得は取り消されず、読み込み済みの内容を後から保存することがある。同時に処理中の読み取りは、対象が見つからない応答や内部エラー（1）になることがある。いずれも、もう一度実行すれば解消する。
+- `GET /_sheetdb/cache/status`: `{"results": [{"sheetName", "fetchedAt", "expiresAt", "rowCount", "refreshing"}]}` をシート名の順に返す。期限切れのシートも含む。日時は ISO 8601 文字列、`rowCount` は最終行番号（§5.1 の `row_count`）、`refreshing` は再取得中か（開始から 2 分を過ぎたものは中断とみなし false）。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -535,7 +547,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
 4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす。
 
-TTL は設定 `cache_ttl_seconds`（既定 1800）。
+TTL は設定 `cache_ttl_seconds`（既定 1800、範囲は §8.3）。取り込みのたびに読み出すため、変更は次の取り込みから反映され、保存済みの `expires_at` は変わらない。すぐに反映するにはキャッシュを無効化する（§4.2）。
 
 読み取りは `packages/server/src/cache/read.ts` に集約し、次の取り決めに従う。
 
@@ -722,7 +734,7 @@ CREATE TABLE configs (
 |---|---|---|
 | `spreadsheet_id` | - | 対象スプレッドシート |
 | `google_refresh_token` | - | 暗号化済み |
-| `cache_ttl_seconds` | 1800 | キャッシュ TTL |
+| `cache_ttl_seconds` | 1800 | キャッシュ TTL。60〜86400（1 分〜1 日） |
 | `allow_create_sheet_via_api` | true | API からのシート作成 |
 | `allow_add_column_via_api` | true | API からのカラム追加 |
 | `default_acl` | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠） |
@@ -753,6 +765,7 @@ Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、
 
 - 既定値は行が無い場合だけ適用する。既定値の無いキーは未設定（`undefined`）になる。
 - 保存されている値が不正な場合は既定値で代用せず、エラーにする。
+- `cache_ttl_seconds` は範囲外の値も不正とする。短すぎると Sheets API のクォータ（§5.4）を使い切り、長すぎるとシートでの編集が反映されないため。範囲は `@sheetdb/shared` の `CACHE_TTL_SECONDS_RANGE` で定義する。
 - 必須の Secret は、それを使う機能が読み出す時点で検査する。空文字は未設定として扱う。
 
 #### 秘匿値の暗号化
