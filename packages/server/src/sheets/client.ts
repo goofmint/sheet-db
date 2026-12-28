@@ -104,8 +104,11 @@ export interface SheetsClientOptions {
 export interface SheetsClient {
   /** 範囲の値を行ごとに返す。末尾の空セルと空行は省かれる。 */
   getValues(range: string): Promise<CellValue[][]>;
-  /** シート全体の値を返す。 */
-  getSheetValues(sheetName: string): Promise<CellValue[][]>;
+  /** シート全体の値を返す。`formulas` を指定すると、数式のセルは計算結果ではなく数式を返す。 */
+  getSheetValues(
+    sheetName: string,
+    options?: { formulas?: boolean },
+  ): Promise<CellValue[][]>;
   updateValues(range: string, values: CellValue[][]): Promise<void>;
   /** 複数の範囲を 1 リクエストで書く。空配列なら何もしない。 */
   batchUpdateValues(data: ValueRange[]): Promise<void>;
@@ -262,13 +265,16 @@ export function createSheetsClient({
     body: { requests },
   });
 
-  async function getValues(range: string) {
+  async function readValues(
+    range: string,
+    valueRenderOption: "UNFORMATTED_VALUE" | "FORMULA",
+  ) {
     const { values } = await requestParsed(valueRangeSchema, {
       method: "GET",
       path: valuesPath(range),
       query: {
         majorDimension: "ROWS",
-        valueRenderOption: "UNFORMATTED_VALUE",
+        valueRenderOption,
       },
     });
     return values;
@@ -293,9 +299,13 @@ export function createSheetsClient({
   }
 
   return {
-    getValues,
+    getValues: (range) => readValues(range, "UNFORMATTED_VALUE"),
     // 囲まないと、同名の名前付き範囲があったときにそちらが優先される
-    getSheetValues: (sheetName) => getValues(quoteSheetName(sheetName)),
+    getSheetValues: (sheetName, { formulas = false } = {}) =>
+      readValues(
+        quoteSheetName(sheetName),
+        formulas ? "FORMULA" : "UNFORMATTED_VALUE",
+      ),
     async updateValues(range, values) {
       await request({
         method: "PUT",
