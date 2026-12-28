@@ -10,6 +10,8 @@ export type SecretBindings = Partial<Record<SecretName, string>>;
 export interface Bindings extends SecretBindings {
   /** 設定・セッション・キャッシュを保存する D1 */
   DB: D1Database;
+  /** Cloudflare Email Service の送信バインディング。無ければメールは配送されない */
+  EMAIL?: SendEmail;
 }
 
 /** Hono のジェネリクスに渡す環境型。 */
