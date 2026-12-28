@@ -305,8 +305,67 @@ describe("パスワードの再設定", () => {
     expect(results.map(({ status }) => status).sort()).toEqual([200, 410]);
   });
 
-  it("フォームの項目が無ければ 400 の HTML を返す", async () => {
-    const { status, text } = await submit({});
+  it("キャッシュへの反映に失敗しても、古いハッシュを残さない", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+      afterWrite: () => Promise.reject(new Error("D1")),
+    });
+
+    const { status } = await submit({
+      token: await issue("reset"),
+      new_password: NEW_PASSWORD,
+    });
+
+    expect(status).toBe(200);
+    expect(await passwordIs(NEW_PASSWORD)).toBe(true);
+    // 次の読み取りでシートから取得し直す
+    expect(await db.select().from(cacheRows)).toEqual([]);
+    expect(await db.select().from(cacheSheets)).toEqual([]);
+  });
+
+  it("セッションを失効できなければ、パスワードを変えず、同じリンクでやり直せる", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    const session = await createSession(db, {
+      userObjectId: ALICE,
+      ttlSeconds: 3600,
+    });
+    const fields = {
+      token: await issue("reset"),
+      new_password: NEW_PASSWORD,
+    };
+    await testEnv.DB.exec(
+      "CREATE TRIGGER fail_revoke BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'failed'); END",
+    );
+    try {
+      expect((await submit(fields)).status).toBe(500);
+    } finally {
+      await testEnv.DB.exec("DROP TRIGGER fail_revoke");
+    }
+    expect(await passwordIs(OLD_PASSWORD)).toBe(true);
+
+    expect((await submit(fields)).status).toBe(200);
+    expect(await passwordIs(NEW_PASSWORD)).toBe(true);
+    expect(await getSession(db, session.token)).toBeUndefined();
+  });
+
+  it("変更の途中に作られたセッションも失効させる", async () => {
+    const write = fake.client.batchUpdateValues.getMockImplementation()!;
+    let token = "";
+    fake.client.batchUpdateValues.mockImplementationOnce(async (data) => {
+      const session = { userObjectId: ALICE, ttlSeconds: 3600 };
+      ({ token } = await createSession(db, session));
+      return write(data);
+    });
+
+    await submit({ token: await issue("reset"), new_password: NEW_PASSWORD });
+
+    expect(token).not.toBe("");
+    expect(await getSession(db, token)).toBeUndefined();
+  });
+
+  it("パスワードの項目が無ければ 400 の HTML を返す", async () => {
+    const { status, text } = await submit({ token: await issue("reset") });
 
     expect(status).toBe(400);
     expect(text).toContain("<!doctype html>");
@@ -443,6 +502,7 @@ describe("リンク先のページ", () => {
   it("token が無ければ 410", async () => {
     expect((await request(RESET)).status).toBe(410);
     expect((await request(VERIFY)).status).toBe(410);
+    expect((await submit({ new_password: NEW_PASSWORD })).status).toBe(410);
   });
 
   it("削除されたユーザーのトークンは 410", async () => {

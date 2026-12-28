@@ -24,6 +24,8 @@ export type CreateEmailTokenOptions = CreateEmailTokenBase &
 
 interface CreateEmailTokenBase {
   userObjectId: string;
+  /** true なら、同じユーザーと種別の古いトークンを同時に失効させる。 */
+  replaceExisting?: boolean;
   /** 有効期間（秒）。既定は 1 時間。 */
   ttlSeconds?: number;
   /** 現在時刻。テスト用。 */
@@ -56,6 +58,20 @@ async function guard<T>(operation: PromiseLike<T>): Promise<T> {
   }
 }
 
+const deleteUserTokens = (
+  db: Db,
+  userObjectId: string,
+  kind?: EmailTokenKind,
+) =>
+  db
+    .delete(emailTokens)
+    .where(
+      and(
+        eq(emailTokens.userObjectId, userObjectId),
+        kind && eq(emailTokens.kind, kind),
+      ),
+    );
+
 /**
  * トークンを発行して D1 に保存する。
  * 返り値は本人宛てのメールのリンク以外に出さないこと。
@@ -66,6 +82,7 @@ export async function createEmailToken(
     userObjectId,
     kind,
     email,
+    replaceExisting = false,
     ttlSeconds = EMAIL_TOKEN_TTL_SECONDS,
     now = systemClock,
     random = cryptoRandomBytes,
@@ -84,14 +101,18 @@ export async function createEmailToken(
     throw new RangeError("乱数源が要求した長さのバイト列を返しませんでした");
   }
   const token = toBase64Url(bytes);
-  await guard(
-    db.insert(emailTokens).values({
-      token,
-      userObjectId,
-      kind,
-      email: kind === "verify" ? email : null,
-      expiresAt,
-    }),
+  const insert = db.insert(emailTokens).values({
+    token,
+    userObjectId,
+    kind,
+    email: kind === "verify" ? email : null,
+    expiresAt,
+  });
+  // 同時に発行しても 1 件だけが残るよう、失効と発行を不可分に行う
+  await guard<unknown>(
+    replaceExisting
+      ? db.batch([deleteUserTokens(db, userObjectId, kind), insert])
+      : insert,
   );
   return token;
 }
@@ -158,16 +179,7 @@ export async function revokeUserEmailTokens(
   userObjectId: string,
   kind?: EmailTokenKind,
 ): Promise<void> {
-  await guard(
-    db
-      .delete(emailTokens)
-      .where(
-        and(
-          eq(emailTokens.userObjectId, userObjectId),
-          kind && eq(emailTokens.kind, kind),
-        ),
-      ),
-  );
+  await guard(deleteUserTokens(db, userObjectId, kind));
 }
 
 /** 期限切れのトークンをすべて削除し、削除した件数を返す。 */

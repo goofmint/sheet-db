@@ -2,8 +2,9 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { html } from "hono/html";
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
+import { dropSheetCache, getCacheRow } from "../cache/index.ts";
 import { getSecret } from "../config/index.ts";
-import { createDb } from "../db/index.ts";
+import { createDb, type Db } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 // index.ts は送信用の cloudflare:email も読み込むため、必要なモジュールだけを読み込む
 import {
@@ -82,14 +83,16 @@ const PAGE_HEADERS = {
 const AppParamsSchema = z.object({
   appId: z.string().openapi({ description: "Application ID" }),
 });
-// 欠落も、入力エラーではなく無効なリンクとして扱う
+// `token` の欠落も、入力エラーではなく無効なリンクとして扱う
 const TokenQuerySchema = z.object({
   token: z.string().optional().openapi({
     description: "メールのリンクに含まれるトークン",
   }),
 });
 const ResetFormSchema = z.object({
-  token: z.string(),
+  token: z.string().optional().openapi({
+    description: "メールのリンクに含まれるトークン",
+  }),
   new_password: z.string().openapi({
     description: `新しいパスワード（${MIN_RESET_PASSWORD_LENGTH} 文字以上）`,
   }),
@@ -179,6 +182,21 @@ async function updateUser(
 }
 
 /**
+ * 書き込みはキャッシュへの反映に失敗しても成功になる。その場合に古いパスワードで
+ * ログインできないよう、キャッシュを破棄して次の読み取りで取得し直させる。
+ */
+async function ensurePasswordCached(
+  db: Db,
+  objectId: string,
+  passwordHash: string,
+): Promise<void> {
+  const row = await getCacheRow(db, USERS_SHEET, objectId);
+  if (row && row.data._password_hash !== passwordHash) {
+    await dropSheetCache(db, USERS_SHEET);
+  }
+}
+
+/**
  * メールのリンク先になる HTML ページ（設計 §6.3）。ブラウザはヘッダーを送れないため
  * `parseAuth` より前に登録し、App ID はパスで、権限はトークンで確かめる。
  */
@@ -217,20 +235,20 @@ emailPages
     return c.html(resetFormPage(token), 200);
   })
   .openapi(resetRoute, async (c) => {
-    const { token, new_password: password } = c.req.valid("form");
+    const { token = "", new_password: password } = c.req.valid("form");
     const db = createDb(c.env.DB);
-    if (
-      !isOwnApp(c.env, c.req.valid("param").appId) ||
-      !(await getEmailToken(db, token, "reset"))
-    ) {
-      return c.html(invalidLinkPage(), 410);
-    }
+    const valid =
+      isOwnApp(c.env, c.req.valid("param").appId) &&
+      (await getEmailToken(db, token, "reset"));
+    if (!valid) return c.html(invalidLinkPage(), 410);
     // 入力し直せるよう、トークンを消費する前に検証する
     if (password.length < MIN_RESET_PASSWORD_LENGTH) {
       const message = `パスワードは ${MIN_RESET_PASSWORD_LENGTH} 文字以上にしてください。`;
       return c.html(resetFormPage(token, message), 400);
     }
     const passwordHash = await hashPassword(password);
+    // 失敗しても同じリンクでやり直せるよう、トークンを消費する前に失効させる
+    await revokeUserSessions(db, valid.userObjectId);
 
     // 同時に送信されても、成功するのは 1 回だけ
     const owner = await consumeEmailToken(db, token, "reset");
@@ -242,7 +260,8 @@ emailPages
     ) {
       return c.html(invalidLinkPage(), 410);
     }
-    // 変更の途中に古いパスワードで作られたセッションも消すため、書き込みの後に失効させる
+    await ensurePasswordCached(db, owner.userObjectId, passwordHash);
+    // 変更の途中に古いパスワードで作られたセッションも消すため、もう一度失効させる
     await revokeUserSessions(db, owner.userObjectId);
     await revokeUserEmailTokens(db, owner.userObjectId, "reset");
     return c.html(

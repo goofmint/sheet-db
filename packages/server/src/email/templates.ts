@@ -6,7 +6,7 @@ import type { Bindings } from "../env.ts";
 // index.ts を経由せず、必要なモジュールだけを読み込む
 import { createEmailProviderFromEnv } from "./factory.ts";
 import type { EmailMessage } from "./provider.ts";
-import { createEmailToken, revokeUserEmailTokens } from "./tokens.ts";
+import { createEmailToken } from "./tokens.ts";
 
 const DEFAULT_APP_NAME = "SheetDB";
 
@@ -86,8 +86,12 @@ async function sendTokenEmail(
   const base = publicUrl.replace(/\/+$/, "");
   const appId = encodeURIComponent(getSecret(env, "APPLICATION_ID"));
 
-  await revokeUserEmailTokens(db, userObjectId, kind);
-  const token = await createEmailToken(db, { userObjectId, kind, email });
+  const token = await createEmailToken(db, {
+    userObjectId,
+    kind,
+    email,
+    replaceExisting: true,
+  });
   await provider.send(
     await buildTokenEmail(kind, {
       to: email,

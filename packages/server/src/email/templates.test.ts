@@ -75,6 +75,14 @@ describe.each([
     expect(await getEmailToken(db, unrelated, other)).toBeDefined();
   });
 
+  it("同時に送っても、有効なトークンは 1 件だけ残る", async () => {
+    await setConfig(db, env, "public_url", "https://api.example.com/parse");
+
+    await Promise.all([1, 2, 3].map(() => sendEmail(db, env, user)));
+
+    expect(await db.select().from(emailTokens)).toHaveLength(1);
+  });
+
   it("app_name が無ければ SheetDB を使う", async () => {
     const send = vi.spyOn(NoopEmailProvider.prototype, "send");
     await setConfig(db, env, "public_url", "https://api.example.com/parse");
