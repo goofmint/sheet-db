@@ -496,6 +496,18 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 
 TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
+読み取りは `packages/server/src/cache/read.ts` に集約し、次の取り決めに従う。
+
+- **期限の判定**: 現在時刻が `expires_at` 以上なら期限切れとする。
+- **再取得の権利**: 応答する前に、条件付きの UPDATE で `refresh_started_at` に開始時刻を入れる。入れられた 1 つの要求だけが再取得する。判定に使った `fetched_at` から変わっていれば、他の要求の再取得が既に終わっているので開始しない。
+- **再取得の失敗**: 期限切れの内容を残し、エラーの種類だけをログに出す。`refresh_started_at` を更新できない場合も含め、応答には影響しない。取得に失敗しても `refresh_started_at` は消さず、開始から 2 分たつまで次の再取得を始めない。失敗のたびに Sheets API を呼び直してクォータを消費しないためで、Worker が途中で終了した場合も同じ仕組みで回復する。
+- **キャッシュが無いときの同時要求**: まとめずに、それぞれが取得する。置き換えはトランザクションなので内容は壊れない。取得の失敗は呼び出し元に伝える。
+- **存在しないシート**: 読み込みが `invalid_request` で失敗したときだけ `getSpreadsheetMeta()` で有無を確かめる。無ければエラーにせず `undefined` を返し、応答はルートが決める（Parse と同じく、クエリは空の `results`、1 件取得は 101）。「無い」という結果はキャッシュしない。再取得でシートが無くなったと分かれば、そのキャッシュを削除する。
+- **シート全体の読み取り**: カラム名と行を 1 つの D1 バッチで読み、再取得と重なっても食い違わないようにする。
+- **行の並び**: 指定が無ければ行番号順とする。指定された並び順で同順になる行も行番号順とし、ページ分割の結果を安定させる。
+- **メタデータ**: 2 行目の型・制約はキャッシュしない。必要な処理（書き込み）はシートから読む。
+- **既知の制約**: 再取得の読み込み中に行われた書き込みは、置き換えで一時的に古い内容へ戻ることがある。正本のシートは影響を受けず、次の再取得で直る。行単位の更新（§5.3）で対処する。
+
 ### 5.3 書き込みフロー
 
 1. ACL を評価（更新・削除は対象行の最新キャッシュ、キャッシュが無ければ同期取得）。
@@ -512,10 +524,11 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。
+- **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
 - **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
 - **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
-- **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。
+- **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
 - **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
 - ACL の評価とシートの作成は行わない。
 
@@ -581,6 +594,11 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
+  - `text` と `html` はどちらも必須。Worker 内で RFC 5322 の MIME メッセージ（`multipart/alternative`、本文は UTF-8 の Base64、非 ASCII の件名・表示名は RFC 2047）を組み立て、`cloudflare:email` の `EmailMessage` としてバインディング `EMAIL` に渡す。送信元の表示名は `app_name`。
+  - アドレスの形式が不正な場合や、件名・表示名が改行などの制御文字を含む場合は送信しない（ヘッダーインジェクション対策）。
+  - `email_from` は表示名なしのアドレスとし、そのドメインを Cloudflare Email Service の Email Sending に登録しておく。アカウントのプランによっては、検証済みの宛先にしか送信できない。
+  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
+  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す。宛先とトークンはログにも例外にも出さない。
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
@@ -591,9 +609,11 @@ CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
-  expires_at     INTEGER NOT NULL
+  expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```
+
+- トークンは 32 バイトの乱数を base64url（パディングなし、43 文字）にしたもの。1 回だけ使え、消費は 1 文の `DELETE … RETURNING` で行う。種別が違う場合は拒否し、行は残す。フォーム表示時の検証では消費しない。
 
 ### 6.4 マスターキー
 

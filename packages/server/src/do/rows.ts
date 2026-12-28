@@ -88,6 +88,7 @@ export async function insertRow(
     updatedAt,
   };
   const plan = await planWrite(client, snapshot, values);
+  assertRequired(snapshot, values, plan);
   assertUnique(snapshot, plan);
 
   const { columns } = await extendHeader(client, plan, options);
@@ -118,6 +119,7 @@ export async function updateRow(
   const resolved = resolveOperations(fields, snapshot.columns, row);
   const values = { ...validate(resolved, snapshot, "update"), updatedAt };
   const plan = await planWrite(client, snapshot, values);
+  assertRequired(snapshot, values, plan);
   assertUnique(snapshot, plan, row);
 
   const { columns } = await extendHeader(client, plan, options);
@@ -244,6 +246,23 @@ async function planWrite(
   };
 }
 
+/** 空文字のように、空セルになって失われる値で `required` のカラムが空になるなら 142。 */
+function assertRequired(
+  { metadata }: SheetHeader,
+  input: Record<string, unknown>,
+  { values }: WritePlan,
+): void {
+  for (const [column, { required }] of Object.entries(metadata)) {
+    if (
+      required &&
+      Object.hasOwn(input, column) &&
+      !Object.hasOwn(values, column)
+    ) {
+      throw validationError(`${column} is required.`);
+    }
+  }
+}
+
 /** `unique` のカラムの値が、`self` 以外の行と重複していれば 142。値が無ければ重複とみなさない。 */
 function assertUnique(
   { rows, metadata }: SheetSnapshot,
@@ -301,9 +320,28 @@ async function writeNewRow(
       ({ title }) => title.toLowerCase() === sheetName.toLowerCase(),
     );
     if (!grid || grid.rowCount >= rowNumber) throw error;
-    await client.ensureGridSize(grid.title, {
+    await growRows(client, grid.title, rowNumber);
+    await client.updateValues(range, [cells]);
+  }
+}
+
+/** 行をまとめて足す。セル数の上限などで拒否されれば、必要な行だけを足す。 */
+async function growRows(
+  client: SheetsClient,
+  sheetName: string,
+  rowNumber: number,
+): Promise<void> {
+  try {
+    await client.ensureGridSize(sheetName, {
       minRows: rowNumber + ROW_GROWTH - 1,
     });
-    await client.updateValues(range, [cells]);
+  } catch (error) {
+    if (
+      !(error instanceof SheetsApiError) ||
+      error.reason !== "invalid_request"
+    ) {
+      throw error;
+    }
+    await client.ensureGridSize(sheetName, { minRows: rowNumber });
   }
 }

@@ -258,6 +258,35 @@ describe("createRow", () => {
     });
   });
 
+  it("まとめて広げられなければ、必要な行だけ広げる", async () => {
+    const { client } = setup({ ...posts(), rowCount: 5 });
+    client.ensureGridSize.mockRejectedValueOnce(
+      new SheetsApiError("invalid_request", 400),
+    );
+    const writer = await getSheetWriter(env);
+
+    await expect(writer.createRow("Posts", {}, DENY)).resolves.toMatchObject({
+      rowNumber: 6,
+    });
+    expect(client.ensureGridSize).toHaveBeenLastCalledWith("Posts", {
+      minRows: 6,
+    });
+  });
+
+  it("グリッドの拡張が他の理由で失敗したら、再試行しない", async () => {
+    const { client } = setup({ ...posts(), rowCount: 5 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.ensureGridSize.mockRejectedValueOnce(
+      new SheetsApiError("server_error", 500),
+    );
+    const writer = await getSheetWriter(env);
+
+    await expect(writer.createRow("Posts", {}, DENY)).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(client.ensureGridSize).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["invalid_request", "server_error"] as const)(
     "行の不足によらない %s では広げず、後続の書き込みは続ける",
     async (reason) => {
@@ -379,6 +408,25 @@ describe("updateRow", () => {
       writer.updateRow("Posts", ID1, { email: "b@example.com" }, DENY),
     ).rejects.toMatchObject({ code: 142 });
     expect(client.batchUpdateValues).not.toHaveBeenCalled();
+  });
+
+  it("空文字で required のカラムを空にする操作を 142 で拒否する", async () => {
+    const target = posts();
+    target.cells[1]![3] = '{"type":"string","required":true}';
+    const { client } = setup(target);
+    const writer = await getSheetWriter(env);
+
+    await expect(
+      writer.updateRow("Posts", ID1, { email: "" }, DENY),
+    ).rejects.toMatchObject({ code: 142, message: "email is required." });
+    await expect(
+      writer.createRow("Posts", { email: "" }, DENY),
+    ).rejects.toMatchObject({ code: 142 });
+    // 変更しないカラムは検証しない
+    await expect(
+      writer.updateRow("Posts", ID1, { score: 2 }, DENY),
+    ).resolves.toMatchObject({ rowNumber: 3 });
+    expect(client.updateValues).not.toHaveBeenCalled();
   });
 
   it("行が無ければ 101", async () => {

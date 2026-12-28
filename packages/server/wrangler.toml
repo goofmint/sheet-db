@@ -18,3 +18,8 @@ class_name = "SheetWriter"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SheetWriter"]
+
+# パスワードリセット・メール確認の送信（設計 §6.3）。設定 email_from のドメインは、
+# 事前に Cloudflare Email Service の Email Sending へ登録（検証）しておく必要がある
+[[send_email]]
+name = "EMAIL"

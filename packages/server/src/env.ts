@@ -13,6 +13,8 @@ export interface Bindings extends SecretBindings {
   DB: D1Database;
   /** シートへの書き込みを直列化する Durable Object。`getSheetWriter()` から使う */
   SHEET_WRITER: DurableObjectNamespace<SheetWriter>;
+  /** Cloudflare Email Service の送信バインディング。無ければメールは配送されない */
+  EMAIL?: SendEmail;
 }
 
 /** Hono のジェネリクスに渡す環境型。 */

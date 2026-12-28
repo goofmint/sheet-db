@@ -43,7 +43,7 @@
 ## フェーズ 2: キャッシュ層
 
 - [x] T2-1 `cache_sheets` / `cache_rows` へのシート全体の取り込み（置き換え）を実装する。ACL カラムは専用列、その他は `data` JSON に格納する（設計 §5.1）
-- [ ] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
+- [x] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
 - [ ] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
 - [ ] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
 - [ ] T2-5 `cache_ttl_seconds` の設定反映と、マスターキーによる手動キャッシュ無効化エンドポイントを実装する
@@ -92,7 +92,7 @@
 - [ ] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
 - [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
 - [ ] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
-- [ ] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）
+- [x] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）
 - [ ] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
 
 ## フェーズ 7: ファイル
