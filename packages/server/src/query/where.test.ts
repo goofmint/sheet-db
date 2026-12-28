@@ -394,6 +394,7 @@ describe("$within.$box", () => {
 
   it.each<[string, unknown]>([
     ["$box 以外", { $polygon: [] }],
+    ["配列の中", [{ $polygon: [] }]],
     ["$box と併用", { $box: [geo(0, 0), geo(1, 1)], $polygon: [] }],
     ["GeoPoint の中", { $box: [geo(0, 0), { ...geo(1, 1), $polygon: 1 }] }],
   ])("知らない演算子は名前を示して 102: %s", (_, value) => {

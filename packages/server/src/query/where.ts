@@ -339,7 +339,12 @@ function parseOperands(
 
 /** `{ $box: [南西, 北東] }` を検証する。 */
 function parseWithin(field: Field, input: unknown): Condition {
-  const { $box: box, ...rest } = objectSchema.safeParse(input).data ?? {};
+  const object = objectSchema.safeParse(input);
+  if (!object.success) {
+    rejectOperators(input);
+    throw invalidValue(field, "$within");
+  }
+  const { $box: box, ...rest } = object.data;
   rejectOperators([box, rest]);
   const corners = z.tuple([geoPointSchema, geoPointSchema]).safeParse(box);
   if (
