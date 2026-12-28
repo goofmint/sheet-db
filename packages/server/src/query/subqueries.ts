@@ -75,26 +75,29 @@ export async function rewriteSubqueries(
   return new SubqueryRewriter(ctx).rewrite(where, 0);
 }
 
-/** `_Users` のうち、本人とマスターキー以外には返さないフィールド。 */
-const PRIVATE_USER_FIELDS: ReadonlySet<string> = new Set(["email", "authData"]);
+/** `_Users` のうち、マスターキー以外の検索では使えないフィールド。`email` は応答には含まれる。 */
+const UNSEARCHABLE_USER_FIELDS: ReadonlySet<string> = new Set([
+  "email",
+  "authData",
+]);
 
-function assertPublicUserField(name: string): void {
-  if (PRIVATE_USER_FIELDS.has(name.split(".")[0] ?? "")) {
+function assertSearchableUserField(name: string): void {
+  if (UNSEARCHABLE_USER_FIELDS.has(name.split(".")[0] ?? "")) {
     throw invalidQuery(`Invalid field name: ${name}`);
   }
 }
 
 /**
- * `_Users` を検索する `where` に、応答で隠すフィールドがあれば 102 とする。
- * 一致の有無から値を推測できてしまうため、マスターキー以外の検索で使う。
+ * `_Users` を検索する `where` に、`email` か `authData` があれば 102 とする。マスターキー以外の検索で使う。
+ * `authData` は一致の有無から値を推測でき、`email` はアドレスからユーザーを探せてしまうため。
  */
-export function assertPublicUserWhere(where: unknown): void {
+export function assertSearchableUserWhere(where: unknown): void {
   const pending = [where];
   for (const node of pending) {
     const object = objectSchema.safeParse(node);
     if (!object.success) continue;
     for (const [key, value] of Object.entries(object.data)) {
-      if (!key.startsWith("$")) assertPublicUserField(key);
+      if (!key.startsWith("$")) assertSearchableUserField(key);
       else if (Array.isArray(value)) {
         for (const child of value) pending.push(child);
       }
@@ -254,8 +257,8 @@ class SubqueryRewriter {
     const sheetName = sheetNameOf(className);
     const aclSql = aclSqlFor(className);
     if (sheetName === "_Users" && aclSql !== undefined) {
-      assertPublicUserWhere(where);
-      if (key !== undefined) assertPublicUserField(key);
+      assertSearchableUserWhere(where);
+      if (key !== undefined) assertSearchableUserField(key);
     }
     const compiled = compileWhere(await this.rewrite(where, depth));
     if (!(await ensureSheetCache(cacheCtx, sheetName))) return [];

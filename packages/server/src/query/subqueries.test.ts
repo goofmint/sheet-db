@@ -7,7 +7,7 @@ import { createDb } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { invalidClassName } from "../errors/index.ts";
 import {
-  assertPublicUserWhere,
+  assertSearchableUserWhere,
   rewriteSubqueries,
   type SubqueryContext,
 } from "./subqueries.ts";
@@ -237,7 +237,7 @@ describe("ACL", () => {
     expect(await find(where, master())).toBe("c1 c3");
   });
 
-  it("_Users の隠すフィールドは、マスターキー以外では使えない", async () => {
+  it("_Users の email と authData は、マスターキー以外では使えない", async () => {
     const byEmail = {
       author: {
         $inQuery: {
@@ -255,10 +255,10 @@ describe("ACL", () => {
     expect(await find(byEmail, master(), "Post")).toBe("p2");
     expect(await find(byKey, master(), "Post")).toBe("");
     expect(() => {
-      assertPublicUserWhere({ "authData.auth0.id": "x" });
+      assertSearchableUserWhere({ "authData.auth0.id": "x" });
     }).toThrow("Invalid field name: authData.auth0.id");
     expect(() => {
-      assertPublicUserWhere({ username: "x", $or: 1 });
+      assertSearchableUserWhere({ username: "x", $or: 1 });
     }).not.toThrow();
   });
 });
@@ -294,12 +294,15 @@ describe("上限", () => {
       Array.from({ length: 150 }, (_, i) => [`m${String(i)}`, { n: i }]),
     );
     await seed("Many", many);
+    // 100 件目より後の候補とだけ一致する行
+    await seed("Tail", { t1: { n: 149, ref: pointer("Many", "m149") } });
     const ctx = context({ limitMax: 1000 });
     const query = { className: "Many", where: {} };
-    expect(await find({ n: { $select: { query, key: "n" } } }, ctx)).toBe("");
-    expect(await find({ post: { $notInQuery: query } }, ctx)).toBe(
-      "c1 c2 c3 c4 c5",
-    );
+    const tail = (where: unknown) => find(where, ctx, "Tail");
+    expect(await tail({ n: { $select: { query, key: "n" } } })).toBe("t1");
+    expect(await tail({ n: { $dontSelect: { query, key: "n" } } })).toBe("");
+    expect(await tail({ ref: { $inQuery: query } })).toBe("t1");
+    expect(await tail({ ref: { $notInQuery: query } })).toBe("");
   });
 
   it("サブクエリは 10 個まで", async () => {
