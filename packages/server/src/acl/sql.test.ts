@@ -194,11 +194,12 @@ describe("不正な ACL カラム", () => {
     column: "users_read" | "groups_read",
     value: string | null,
     publicRead: number | null = null,
+    principal = user("u1", "u1"),
   ) => {
     const list = (name: string) =>
       name === column ? sql`${value}` : sql`NULL`;
     const rows = await db.all(
-      sql`WITH cache_rows AS (SELECT ${publicRead} AS public_read, ${list("users_read")} AS users_read, ${list("groups_read")} AS groups_read) SELECT 1 FROM cache_rows WHERE ${aclReadFilterSql(user("u1", "u1"))}`,
+      sql`WITH cache_rows AS (SELECT ${publicRead} AS public_read, ${list("users_read")} AS users_read, ${list("groups_read")} AS groups_read) SELECT 1 FROM cache_rows WHERE ${aclReadFilterSql(principal)}`,
     );
     return rows.length > 0;
   };
@@ -210,6 +211,15 @@ describe("不正な ACL カラム", () => {
       for (const value of [null, "", "[", "u1", '"u1"', '{"a":"u1"}', "[]"]) {
         expect(await matches(column, value)).toBe(false);
       }
+    },
+  );
+
+  it.each(["users_read", "groups_read"] as const)(
+    "%s の文字列でない要素は、JSON 表記が同じでも一致しない",
+    async (column) => {
+      const principal = user("[]", "[]");
+      expect(await matches(column, '["[]"]', null, principal)).toBe(true);
+      expect(await matches(column, "[[]]", null, principal)).toBe(false);
     },
   );
 

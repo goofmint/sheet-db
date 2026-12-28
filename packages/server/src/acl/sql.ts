@@ -27,7 +27,8 @@ type IdListColumn = (typeof ACL_COLUMNS_BY_OPERATION)[AclOperation][
 /**
  * ACL の配列カラムを `json_each` で展開する。NULL、壊れた JSON、配列以外は
  * 空の配列とみなす。`json_each` は壊れた JSON でエラーになり、1 行の不正な値が
- * クエリ全体を失敗させるため。
+ * クエリ全体を失敗させるため。要素が配列やオブジェクトだと `value` は JSON 文字列に
+ * なるため、呼び出し側は `type = 'text'` で文字列の要素に限る。
  */
 const eachId = (column: IdListColumn): SQL =>
   sql`json_each(CASE WHEN json_valid(${column}) THEN CASE json_type(${column}) WHEN 'array' THEN ${column} ELSE '[]' END ELSE '[]' END)`;
@@ -44,9 +45,9 @@ function aclFilterSql(principal: Principal, op: AclOperation): SQL | undefined {
   return or(
     isPublic,
     groups.size > 0
-      ? sql`EXISTS (SELECT 1 FROM ${eachId(columns.groups)} AS g WHERE g.value IN (SELECT mine.value FROM json_each(${JSON.stringify([...groups])}) AS mine))`
+      ? sql`EXISTS (SELECT 1 FROM ${eachId(columns.groups)} AS g WHERE g.type = 'text' AND g.value IN (SELECT mine.value FROM json_each(${JSON.stringify([...groups])}) AS mine))`
       : undefined,
-    sql`EXISTS (SELECT 1 FROM ${eachId(columns.users)} AS u WHERE u.value = ${userObjectId})`,
+    sql`EXISTS (SELECT 1 FROM ${eachId(columns.users)} AS u WHERE u.type = 'text' AND u.value = ${userObjectId})`,
   );
 }
 

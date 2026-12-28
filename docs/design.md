@@ -398,7 +398,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `$eq`: 対応しない。値を直接指定する。
 - ACL フィルタは SQL の WHERE に組み込む（`public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。条件は `packages/server/src/acl/sql.ts` の `aclReadFilterSql()` が作る。
   - マスターキーでは条件を付けない。匿名では `public_read = 1` だけにする。
-  - 配列のカラムは `json_each` で展開して比べる。NULL、壊れた JSON、配列以外の値は権限なしとし、クエリ全体をエラーにしない。
+  - 配列のカラムは `json_each` で展開して比べる。NULL、壊れた JSON、配列以外の値、文字列でない要素は権限なしとし、クエリ全体をエラーにしない。
   - バインド変数は、ユーザーの objectId と、所属グループ名をまとめた JSON 配列の最大 2 個とする。
   - 更新・削除用の `aclWriteFilterSql()` もあるが、キャッシュは古いことがあるため、事前の確認にだけ使う。
 
