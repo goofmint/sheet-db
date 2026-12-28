@@ -58,6 +58,8 @@ export const cacheSheets = sqliteTable("cache_sheets", {
   expiresAt: integer("expires_at").notNull(),
   /** 再取得の開始時刻。二重更新の防止に使う */
   refreshStartedAt: integer("refresh_started_at"),
+  /** 行単位の更新を最後に反映した時刻。再取得との競合の検出に使う（設計 §5.3） */
+  lastWriteAt: integer("last_write_at"),
 });
 
 const aclFlag = (name: string) =>
