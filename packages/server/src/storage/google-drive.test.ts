@@ -198,6 +198,17 @@ describe("GoogleDriveStorageProvider.put", () => {
     expect(error.code).toBe("unavailable");
   });
 
+  it("アップロード先を確保できなければ、本文の読み取りを取り消す", async () => {
+    const { storage } = setup(failure(403));
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+
+    const error = await catchError(storage.put(KEY, body, options));
+
+    expect(error).toMatchObject({ code: "request_rejected", status: 403 });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["成功", new Response(null, { status: 204 })],
     ["失敗", failure(403)],
@@ -261,19 +272,30 @@ describe("GoogleDriveStorageProvider.delete", () => {
     expect(sent).toHaveLength(2);
   });
 
-  it("保存した直後のファイルは検索せずに削除する", async () => {
+  it("検索に出ないファイルも、このインスタンスで保存したものはすべて削除する", async () => {
+    const deleted = () => new Response(null, { status: 204 });
     const { storage, calls } = setup(
       ...uploaded(),
-      new Response(null, { status: 204 }),
+      session(),
+      ok({ id: "file-2" }),
+      ok(),
+      ok({ files: [{ id: "file-1" }] }),
+      deleted(),
+      deleted(),
       ok({ files: [] }),
     );
     await storage.put(KEY, bytes, options);
+    await storage.put(KEY, bytes, options);
 
     await storage.delete(KEY);
-    expect(calls().slice(3)).toEqual([`DELETE ${API}/file-1`]);
-
     await storage.delete(KEY);
-    expect(calls().slice(4)).toEqual([`GET ${API}`]);
+
+    expect(calls().slice(6)).toEqual([
+      `GET ${API}`,
+      `DELETE ${API}/file-1`,
+      `DELETE ${API}/file-2`,
+      `GET ${API}`,
+    ]);
   });
 
   it("権限が無ければ request_rejected にする", async () => {

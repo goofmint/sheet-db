@@ -13,6 +13,8 @@ import { sizedBody } from "./sized-body.ts";
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const REQUEST_TIMEOUT_MS = 30_000;
+/** 本文の転送の期限。クライアントからの受信に合わせて進むため、長めに取る。 */
+const UPLOAD_TIMEOUT_MS = 600_000;
 /** 再試行の基準間隔（設計 §5.4 と同じ最大 3 回）。実際にはジッターを加える。 */
 const RETRY_DELAYS_MS = [500, 1000, 2000];
 /** 403 のうち、429 と同じ一時的なクォータ超過として扱うもの。 */
@@ -59,8 +61,8 @@ export class GoogleDriveStorageProvider implements StorageProvider {
   readonly #fetch: (url: string, init: RequestInit) => Promise<Response>;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #random: () => number;
-  /** このインスタンスで保存したファイルの ID。検索への反映を待たずに削除できる。 */
-  readonly #fileIds = new Map<string, string>();
+  /** このインスタンスで保存したファイルの ID。検索に反映される前でも削除できる。 */
+  readonly #fileIds = new Map<string, Set<string>>();
 
   constructor({
     folderId,
@@ -82,23 +84,19 @@ export class GoogleDriveStorageProvider implements StorageProvider {
     { contentType, size }: PutOptions,
   ): Promise<StoredFile> {
     assertKey(key);
+    let sessionUrl: string;
+    try {
+      // 本文は読み直せないため、再試行できる要求で先にアップロード先を確保する
+      sessionUrl = await this.#openSession(key, contentType, size);
+    } catch (error) {
+      // 送らない本文の送り元を待たせたままにしない
+      if (body instanceof ReadableStream) {
+        await body.cancel().catch(() => undefined);
+      }
+      throw error;
+    }
+
     const upload = sizedBody(body, size);
-
-    // 本文は読み直せないため、再試行できる要求で先にアップロード先を確保する
-    const session = await this.#request({
-      method: "POST",
-      url: UPLOAD_URL,
-      query: { uploadType: "resumable", fields: "id" },
-      headers: {
-        "X-Upload-Content-Type": contentType,
-        "X-Upload-Content-Length": String(size),
-      },
-      body: { name: key, parents: [this.#folderId] },
-    });
-    await session.body?.cancel();
-    const sessionUrl = session.headers.get("Location");
-    if (!sessionUrl) throw new StorageError("unavailable");
-
     let response: Response;
     try {
       // セッション URL 自体が認可を兼ねるため、アクセストークンは送らない
@@ -107,6 +105,7 @@ export class GoogleDriveStorageProvider implements StorageProvider {
         headers: { "Content-Type": contentType },
         body: upload.body,
         redirect: "manual",
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
       });
     } catch {
       // 元の例外はセッション URL を含みうるため引き継がない
@@ -129,14 +128,14 @@ export class GoogleDriveStorageProvider implements StorageProvider {
       await this.#deleteFile(id).catch(() => undefined);
       throw error;
     }
-    this.#fileIds.set(key, id);
+    this.#fileIds.set(key, (this.#fileIds.get(key) ?? new Set()).add(id));
     return { url: this.publicUrl(id) };
   }
 
   async delete(key: string): Promise<void> {
     assertKey(key);
-    const known = this.#fileIds.get(key);
-    const ids = known === undefined ? await this.#findFiles(key) : [known];
+    const found = await this.#findFiles(key);
+    const ids = new Set([...(this.#fileIds.get(key) ?? []), ...found]);
     for (const id of ids) await this.#deleteFile(id);
     this.#fileIds.delete(key);
   }
@@ -148,6 +147,28 @@ export class GoogleDriveStorageProvider implements StorageProvider {
   publicUrl(fileId: string): string {
     if (isHashedFileName(fileId)) throw new StorageError("invalid_key");
     return `https://drive.google.com/uc?id=${encodeURIComponent(fileId)}`;
+  }
+
+  /** 再開可能アップロードを開始し、本文の送り先を返す。 */
+  async #openSession(
+    key: string,
+    contentType: string,
+    size: number,
+  ): Promise<string> {
+    const response = await this.#request({
+      method: "POST",
+      url: UPLOAD_URL,
+      query: { uploadType: "resumable", fields: "id" },
+      headers: {
+        "X-Upload-Content-Type": contentType,
+        "X-Upload-Content-Length": String(size),
+      },
+      body: { name: key, parents: [this.#folderId] },
+    });
+    await response.body?.cancel();
+    const location = response.headers.get("Location");
+    if (!location) throw new StorageError("unavailable");
+    return location;
   }
 
   /**
