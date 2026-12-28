@@ -3,6 +3,9 @@ coverage/
 dist/
 .wrangler/
 
+# drizzle-kit の生成物
+packages/server/drizzle/
+
 # 既存ドキュメント・外部ツール設定は整形対象外
 docs/
 CLAUDE.md
