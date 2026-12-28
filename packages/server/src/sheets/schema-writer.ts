@@ -86,6 +86,7 @@ export function inferColumnsFromValues(
   existing: readonly string[],
 ): Record<string, ColumnMetadata> {
   const known = new Set<string>([...existing, ...RESERVED_COLUMNS]);
+  known.delete(""); // 名前の無い列の位置を示すもので、カラム名ではない
   const columns: Record<string, ColumnMetadata> = {};
   for (const [name, value] of Object.entries(values)) {
     if (known.has(name)) continue;
@@ -131,7 +132,8 @@ export async function createSheet(
       throw error;
     }
     await assertSheetExists(client, sheetName, error);
-    const grid = await client.getSheetValues(sheetName);
+    // 計算結果が空文字の数式も、上書きしないよう空とはみなさない
+    const grid = await client.getSheetValues(sheetName, { formulas: true });
     if (grid.some((row) => row.some((cell) => cell !== ""))) {
       const header = await readHeader(client, sheetName);
       if (header.columns.every((column) => column === "")) {
@@ -159,6 +161,7 @@ export async function addColumns(
   { allowAdd, system = false }: AddColumnsOptions,
 ): Promise<SheetHeader> {
   const known = new Set(header.columns);
+  known.delete("");
   const names = Object.keys(newColumns).filter((name) => !known.has(name));
   if (names.length === 0) return header;
   for (const name of names) assertColumnName(name, { system });

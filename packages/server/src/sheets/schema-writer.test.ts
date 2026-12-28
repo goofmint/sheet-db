@@ -183,6 +183,17 @@ describe("createSheet", () => {
     expect(client.updateValues).not.toHaveBeenCalled();
   });
 
+  it("計算結果が空の数式だけがあるシートも上書きしない", async () => {
+    const { client } = fakeClient({ Posts: sheet([[""]]) });
+    client.getSheetValues.mockImplementation((_, options) =>
+      Promise.resolve([[options?.formulas ? '=""' : ""]]),
+    );
+    await expect(createSheet(client, "Posts", {}, allow)).rejects.toMatchObject(
+      { code: 142 },
+    );
+    expect(client.updateValues).not.toHaveBeenCalled();
+  });
+
   it("大文字小文字だけが違うシートがあれば 103 にする", async () => {
     const { client } = fakeClient({ posts: sheet() });
     await expect(createSheet(client, "Posts", {}, allow)).rejects.toMatchObject(
@@ -240,6 +251,7 @@ describe("addColumns", () => {
   it.each([
     ["追加が禁止されている", { score: {} }, false, 119],
     ["名前が予約されている", { _public_read: {} }, true, 105],
+    ["名前が空の", { "": {} }, true, 105],
   ])("%s場合は何も変更しない", async (_, columns, allowAdd, code) => {
     const { client } = existing();
     const header = await readHeader(client, "Posts");
@@ -298,8 +310,8 @@ describe("inferColumnsFromValues", () => {
     });
   });
 
-  it("使えない名前は 105 にする", () => {
-    expect(() => inferColumnsFromValues({ _secret: 1 }, [])).toThrow(
+  it.each(["_secret", ""])("使えない名前 %j は 105 にする", (name) => {
+    expect(() => inferColumnsFromValues({ [name]: 1 }, ["title", ""])).toThrow(
       expect.objectContaining({ code: 105 }),
     );
   });
