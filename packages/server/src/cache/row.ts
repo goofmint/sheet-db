@@ -5,6 +5,8 @@ import { guard } from "./guard.ts";
 import {
   type CacheRowInsert,
   type CacheRowSource,
+  isIngested,
+  NOT_INGESTED,
   toCacheRowInsert,
 } from "./ingest.ts";
 
@@ -18,7 +20,7 @@ export interface CacheWriteOptions {
 }
 
 export interface CacheWriteResult {
-  /** シートが未取得なら false。何も変更せず、次の読み取りがシート全体を取得する。 */
+  /** シートが未取得なら false。行は保存せず、次の読み取りがシート全体を取得する。 */
   applied: boolean;
 }
 
@@ -54,7 +56,7 @@ export async function upsertCacheRow(
       }),
     ]),
   );
-  return { applied: touched.length > 0 };
+  return toResult(touched);
 }
 
 /** 削除した行をキャッシュから除く。行が無くてもエラーにしない。呼ぶ時機は `upsertCacheRow` と同じ。 */
@@ -77,7 +79,7 @@ export async function deleteCacheRow(
       touchSheetCache(db, sheetName, now, { columns, rowCount }),
     ]),
   );
-  return { applied: touched.length > 0 };
+  return toResult(touched);
 }
 
 /** シートへの書き込み結果を、操作に応じてキャッシュに反映する。 */
@@ -106,17 +108,20 @@ function insertIfCached(db: Db, row: CacheRowInsert) {
       ),
     ]),
   );
-  return db
-    .insert(cacheRows)
-    .select(
-      db
-        .select(values)
-        .from(cacheSheets)
-        .where(eq(cacheSheets.sheetName, row.sheetName)) as never,
-    );
+  return db.insert(cacheRows).select(
+    db
+      .select(values)
+      .from(cacheSheets)
+      .where(
+        and(eq(cacheSheets.sheetName, row.sheetName), isIngested),
+      ) as never,
+  );
 }
 
-/** 書き込みの時刻を記録し、進行中の再取得が古い内容で置き換えないようにする。 */
+/**
+ * 書き込みの時刻を記録し、進行中の取得が古い内容で置き換えないようにする。
+ * 未取得のシートには、時刻だけを持つ「未取得」の状態を作る（`isIngested` を参照）。
+ */
 function touchSheetCache(
   db: Db,
   sheetName: string,
@@ -126,9 +131,24 @@ function touchSheetCache(
     rowCount: number | SQL | undefined;
   },
 ) {
+  const lastWriteAt = Math.floor(now.getTime() / 1000);
   return db
-    .update(cacheSheets)
-    .set({ ...changes, lastWriteAt: Math.floor(now.getTime() / 1000) })
-    .where(eq(cacheSheets.sheetName, sheetName))
-    .returning({ sheetName: cacheSheets.sheetName });
+    .insert(cacheSheets)
+    .values({
+      sheetName,
+      columns: [],
+      rowCount: 0,
+      fetchedAt: NOT_INGESTED,
+      expiresAt: NOT_INGESTED,
+      lastWriteAt,
+    })
+    .onConflictDoUpdate({
+      target: cacheSheets.sheetName,
+      set: { ...changes, lastWriteAt },
+    })
+    .returning({ fetchedAt: cacheSheets.fetchedAt });
 }
+
+const toResult = ([state]: { fetchedAt: number }[]): CacheWriteResult => ({
+  applied: state !== undefined && state.fetchedAt !== NOT_INGESTED,
+});

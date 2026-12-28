@@ -57,6 +57,8 @@ export interface CacheRowQuery {
 
 const currentDate = ({ now }: CacheContext) => now?.() ?? new Date();
 const toSeconds = (date: Date) => Math.floor(date.getTime() / 1000);
+const isFresh = (ctx: CacheContext, { expiresAt }: CachedSheet) =>
+  toSeconds(currentDate(ctx)) < expiresAt;
 
 /**
  * 再取得の権利を取り、開始時刻（Unix 秒）を返す。取れなければ undefined。
@@ -196,7 +198,7 @@ export async function ensureSheetCache(
 ): Promise<EnsuredSheet | undefined> {
   const cached = await getCachedSheet(ctx.db, sheetName);
   if (cached) {
-    const fresh = toSeconds(currentDate(ctx)) < cached.expiresAt;
+    const fresh = isFresh(ctx, cached);
     let refreshing = false;
     if (!fresh) {
       try {
@@ -214,7 +216,12 @@ export async function ensureSheetCache(
   const ingested = await getCachedSheet(ctx.db, sheetName);
   // 取り込んだ直後に別の要求が削除した
   if (!ingested) throw new CacheStoreError();
-  return { cached: ingested, fresh: true, refreshing: false };
+  // 取得中に書き込みがあれば、期限切れとして保存されている
+  return {
+    cached: ingested,
+    fresh: isFresh(ctx, ingested),
+    refreshing: false,
+  };
 }
 
 function selectRows(

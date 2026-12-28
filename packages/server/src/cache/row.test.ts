@@ -156,11 +156,14 @@ describe("upsertCacheRow", () => {
     expect((await getCachedSheet(db, "Todo"))?.rowCount).toBe(4);
   });
 
-  it("未取得のシートには何も保存しない", async () => {
+  it("未取得のシートには行を保存せず、続けて書いても未取得のままにする", async () => {
     expect(await upsertCacheRow(db, "None", row(1))).toEqual({
       applied: false,
     });
 
+    expect(await upsertCacheRow(db, "None", row(1))).toEqual({
+      applied: false,
+    });
     expect(await titles("None")).toEqual([]);
     expect(await getCachedSheet(db, "None")).toBeUndefined();
   });

@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, gte, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gte, ne, sql } from "drizzle-orm";
 import { splitAclColumns } from "../acl/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
@@ -27,6 +27,12 @@ const MAX_BOUND_PARAMS = 100;
 const ROWS_PER_INSERT = Math.floor(
   MAX_BOUND_PARAMS / Object.keys(getTableColumns(cacheRows)).length,
 );
+
+/** 未取得のシートへの書き込み時刻だけを記録した `cache_sheets` の `fetched_at`。 */
+export const NOT_INGESTED = 0;
+
+/** シート全体を取得済みか。 */
+export const isIngested = ne(cacheSheets.fetchedAt, NOT_INGESTED);
 
 const systemClock: Clock = () => new Date();
 
@@ -179,6 +185,7 @@ export async function replaceSheetCache(
 /**
  * シート全体を読み込み、キャッシュを置き換える。読み込みに失敗すればキャッシュは変更しない。
  * 読み込みを始めた後に行単位の更新が反映されていれば、置き換えずに `replaced: false` を返す。
+ * 残すキャッシュが無ければ期限切れとして保存し、次の読み取りで再取得させる。
  */
 export async function ingestSheet(
   client: Pick<SheetsClient, "getSheetValues">,
@@ -196,7 +203,14 @@ export async function ingestSheet(
     now: () => startedAt,
     ifNoWriteSince: startedAt,
   });
-  return { ...snapshot, replaced };
+  if (replaced || (await getCachedSheet(db, sheetName))) {
+    return { ...snapshot, replaced };
+  }
+  await replaceSheetCache(db, snapshot, {
+    ttlSeconds: 0,
+    now: () => startedAt,
+  });
+  return { ...snapshot, replaced: true };
 }
 
 /** シート 1 枚分のキャッシュを、行も状態もまとめて削除する。無ければ何もしない。 */
@@ -218,7 +232,7 @@ export async function getCachedSheet(
     db
       .select()
       .from(cacheSheets)
-      .where(eq(cacheSheets.sheetName, sheetName))
+      .where(and(eq(cacheSheets.sheetName, sheetName), isIngested))
       .get(),
   );
 }
