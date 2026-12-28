@@ -73,7 +73,7 @@
 
 ## フェーズ 5: クエリ
 
-- [ ] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
+- [x] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
 - [ ] T5-2 `$select` / `$dontSelect` / `$inQuery` / `$notInQuery` をサブクエリ先行実行 + `$in` 展開で実装する
 - [ ] T5-3 `order` / `limit`（既定 100、上限 `query_limit_max`）/ `skip` / `keys` / `excludeKeys` / `count` を実装する
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
