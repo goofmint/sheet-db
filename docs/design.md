@@ -880,6 +880,45 @@ CREATE TABLE email_tokens (
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
 
+#### 8.1.1 設定ファイル（`sheetdb.config.json`）
+
+```json
+{
+  "version": 1,
+  "projectName": "My App",
+  "workerName": "my-app",
+  "customDomain": "api.example.com",
+  "settings": {
+    "storage_provider": "s3",
+    "cache_ttl_seconds": 1800,
+    "allow_create_sheet_via_api": true
+  },
+  "secrets": ["MASTER_KEY", "GOOGLE_CLIENT_SECRET"]
+}
+```
+
+| 項目 | 必須 | 内容 |
+|---|---|---|
+| `version` | ○ | ファイル形式のバージョン。現在は `1` |
+| `projectName` | ○ | プロジェクト名（1〜100 文字） |
+| `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
+| `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
+| `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
+
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
+- このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
+
+#### 8.1.2 CLI の実行方法
+
+- `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
+- 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
+- 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 終了コードは成功 0、エラー 1、利用者による中断 130。
+- 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
+
 ### 8.2 Google の Web 画面
 
 1. `/setup` はセットアップトークンが有効な間だけ応答する。

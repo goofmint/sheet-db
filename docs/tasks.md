@@ -117,7 +117,7 @@
 
 CLI（`packages/cli`、設計 §8.1）:
 
-- [ ] T9-1 CLI の骨組み（`npx sheetdb init`、対話プロンプト、`sheetdb.config.json` の保存）を作る
+- [x] T9-1 CLI の骨組み（`npx sheetdb init`、対話プロンプト、`sheetdb.config.json` の保存）を作る
 - [ ] T9-2 Cloudflare ログイン確認と、D1 作成・マイグレーション・`wrangler secret put`・`wrangler deploy` の自動実行を実装する
 - [ ] T9-3 Google OAuth クライアント ID / シークレットの入力と作成手順の表示、Application ID / マスターキーの自動生成と表示を実装する
 - [ ] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する

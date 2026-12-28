@@ -3,13 +3,30 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "sheetdb": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --external:@clack/prompts --external:zod --outfile=dist/index.js",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@sheetdb/shared": "workspace:*",
+    "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "esbuild": "^0.28.2",
     "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
