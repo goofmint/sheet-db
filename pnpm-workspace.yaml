@@ -4,6 +4,7 @@ packages:
 # パッケージ間で共有する開発ツールのバージョン
 catalog:
   "@types/node": ^24.0.0
+  "@vitest/coverage-istanbul": ^4.1.0
   "@vitest/coverage-v8": ^4.1.0
   vitest: ^4.1.0
 
