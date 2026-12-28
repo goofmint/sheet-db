@@ -150,16 +150,21 @@ const verifyEmailRoute = createRoute({
 const isOwnApp = (env: Bindings, appId: string) =>
   appId === getSecret(env, "APPLICATION_ID");
 
-/** ユーザーの行を更新する。トークンの発行後に削除されていれば false。 */
+/**
+ * ユーザーの行を更新する。トークンの発行後に削除されたか、
+ * `expected` の値が変わっていれば、更新せずに false を返す。
+ */
 async function updateUser(
   env: Bindings,
   objectId: string,
   changes: Record<string, unknown>,
+  expected: Record<string, string> = {},
 ): Promise<boolean> {
   const writer = await getSheetWriter(env);
   try {
     await writer.updateRow(USERS_SHEET, objectId, changes, {
       allowAddColumn: false,
+      expected,
     });
     return true;
   } catch (error) {
@@ -253,9 +258,16 @@ emailPages
     const owner =
       isOwnApp(c.env, c.req.valid("param").appId) &&
       (await consumeEmailToken(createDb(c.env.DB), token, "verify"));
+    // 変更前のアドレスに送ったリンクで、新しいアドレスを確認済みにしない
     if (
       !owner ||
-      !(await updateUser(c.env, owner.userObjectId, { emailVerified: true }))
+      owner.email === undefined ||
+      !(await updateUser(
+        c.env,
+        owner.userObjectId,
+        { emailVerified: true },
+        { email: owner.email },
+      ))
     ) {
       return c.html(invalidLinkPage(), 410);
     }

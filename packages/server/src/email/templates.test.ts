@@ -58,8 +58,8 @@ describe.each([
     await setConfig(db, env, "app_name", "My App");
     const { userObjectId } = user;
     const other = kind === "reset" ? "verify" : "reset";
-    const old = await createEmailToken(db, { userObjectId, kind });
-    const unrelated = await createEmailToken(db, { userObjectId, kind: other });
+    const old = await createEmailToken(db, { ...user, kind });
+    const unrelated = await createEmailToken(db, { ...user, kind: other });
 
     await sendEmail(db, env, user);
 
@@ -85,8 +85,7 @@ describe.each([
   });
 
   it("設定が足りなければ、トークンを変更せずに失敗する", async () => {
-    const { userObjectId } = user;
-    const old = await createEmailToken(db, { userObjectId, kind });
+    const old = await createEmailToken(db, { ...user, kind });
 
     await expect(sendEmail(db, env, user)).rejects.toThrow(ConfigError);
     await setConfig(db, env, "public_url", "https://api.example.com/parse");

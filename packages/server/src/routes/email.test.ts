@@ -85,7 +85,7 @@ const submit = (fields: Record<string, string>, path = RESET) =>
   request(path, { method: "POST", body: new URLSearchParams(fields) });
 
 const issue = (kind: EmailTokenKind, userObjectId = ALICE) =>
-  createEmailToken(db, { userObjectId, kind });
+  createEmailToken(db, { userObjectId, kind, email: EMAIL });
 
 const alice = async () =>
   (await readSheet(fake.client, "_Users")).rows.find(
@@ -341,6 +341,49 @@ describe("メールアドレスの確認", () => {
 
     expect((await request(`${VERIFY}?token=${token}`)).status).toBe(200);
     expect((await alice()).emailVerified).toBe(true);
+  });
+});
+
+describe("メールアドレスを変更した後の確認リンク", () => {
+  const NEW_EMAIL = "new@example.com";
+  const changeEmail = async () => {
+    const writer = await getSheetWriter(env);
+    await writer.updateRow(
+      "_Users",
+      ALICE,
+      { email: NEW_EMAIL },
+      { allowAddColumn: false },
+    );
+  };
+
+  it("変更前のアドレスに送ったリンクは 410、変更後のものは有効", async () => {
+    await post("/verificationEmailRequest", { email: EMAIL });
+    const oldLink = sentLink();
+    await changeEmail();
+
+    expect((await request(oldLink)).status).toBe(410);
+    expect((await alice()).emailVerified).toBe(false);
+
+    await post("/verificationEmailRequest", { email: NEW_EMAIL });
+    expect((await request(sentLink())).status).toBe(200);
+    expect((await alice()).emailVerified).toBe(true);
+  });
+
+  it("キャッシュに未反映のシートの編集も検出する", async () => {
+    const token = await issue("verify");
+    const cells = fake.cells("_Users");
+    cells[2]![cells[0]!.indexOf("email")] = NEW_EMAIL;
+
+    expect((await request(`${VERIFY}?token=${token}`)).status).toBe(410);
+    expect((await alice()).emailVerified).toBe(false);
+  });
+
+  it("宛先の記録が無いトークンは 410", async () => {
+    const token = await issue("verify");
+    await db.update(emailTokens).set({ email: null });
+
+    expect((await request(`${VERIFY}?token=${token}`)).status).toBe(410);
+    expect((await alice()).emailVerified).toBe(false);
   });
 });
 

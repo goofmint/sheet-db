@@ -54,6 +54,11 @@ export interface CreateOptions extends WriteOptions {
   objectId?: string;
 }
 
+export interface UpdateOptions extends WriteOptions {
+  /** 書き込む時点でこの値を持つ行だけを更新する。1 つでも違えば 101。 */
+  expected?: Readonly<Record<string, string>>;
+}
+
 /** シートに反映済みの 1 行分の変更。 */
 export interface RowWrite {
   operation: "create" | "update" | "delete";
@@ -130,10 +135,14 @@ export async function updateRow(
   sheetName: string,
   objectId: string,
   changes: Readonly<Record<string, unknown>>,
-  options: WriteOptions,
+  options: UpdateOptions,
 ): Promise<RowWrite> {
   const snapshot = await readSheet(client, sheetName);
   const row = findRow(snapshot, objectId);
+  const matches = Object.entries(options.expected ?? {}).every(
+    ([column, value]) => row.values[column] === value,
+  );
+  if (!matches) throw objectNotFound();
   const { updatedAt, ...fields } = withUpdateTimestamp(changes);
   const resolved = resolveOperations(fields, snapshot.columns, row);
   const values = { ...validate(resolved, snapshot, "update"), updatedAt };

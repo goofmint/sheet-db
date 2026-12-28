@@ -87,7 +87,7 @@ async function sendTokenEmail(
   const appId = encodeURIComponent(getSecret(env, "APPLICATION_ID"));
 
   await revokeUserEmailTokens(db, userObjectId, kind);
-  const token = await createEmailToken(db, { userObjectId, kind });
+  const token = await createEmailToken(db, { userObjectId, kind, email });
   await provider.send(
     await buildTokenEmail(kind, {
       to: email,

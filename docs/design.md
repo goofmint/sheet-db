@@ -762,7 +762,8 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - 新しいパスワードは 8 文字以上とする。トークンを消費する前に検証し、短ければ同じトークンでフォームを再表示する。サインアップには最小の長さを設けない（Parse 準拠）。
 - 再設定は、トークンの消費 → `_password_hash` の書き込み → 全セッションと残りのリセットトークンの失効、の順に行う。書き込みに失敗した場合もトークンは戻さず、メールの再送を求める。
 - `verify_user_emails` を false にした後も、送信済みの確認リンクは受け付ける。
-- トークンは宛先のアドレスを記録しない。`email` を変更する処理は、変更前のアドレスに送ったリンクを使えなくするため、そのユーザーの両種別のトークンを失効させること（T6-5）。
+- 確認用のトークンには宛先のアドレスを記録し、ユーザーの現在の `email` と完全に一致する場合だけ `emailVerified` を TRUE にする。変更前のアドレスに送ったリンクで、新しいアドレスが確認済みになるのを防ぐため。一致しない場合と、宛先の記録が無い場合（カラムの追加前に発行したトークン）は 410 とする。照合は `SheetWriter` の直列化の中で、シートの最新の行に対して行う（`updateRow` の `expected`）。
+- リセット用のトークンには宛先を記録しない。`email` を変更する処理は、そのユーザーの両種別のトークンを失効させること（T6-5）。
 - 差し込む値はすべてエスケープする。応答には `Content-Security-Policy`（スクリプトと外部リソース、フレームへの埋め込みを禁止）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer` を付け、トークンの漏えいを防ぐ。
 
 ```sql
@@ -770,6 +771,7 @@ CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
+  email          TEXT,                        -- verify のリンクの宛先。reset では NULL
   expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```

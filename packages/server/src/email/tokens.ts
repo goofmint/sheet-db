@@ -18,9 +18,12 @@ export const EMAIL_TOKEN_TTL_SECONDS = 3600;
 /** メールトークンの形式（32 バイトの base64url）を検証するスキーマ。 */
 export const emailTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
-export interface CreateEmailTokenOptions {
+/** `verify` では、確認の対象になる宛先を必ず渡す。`reset` では保存しない。 */
+export type CreateEmailTokenOptions = CreateEmailTokenBase &
+  ({ kind: "reset"; email?: string } | { kind: "verify"; email: string });
+
+interface CreateEmailTokenBase {
   userObjectId: string;
-  kind: EmailTokenKind;
   /** 有効期間（秒）。既定は 1 時間。 */
   ttlSeconds?: number;
   /** 現在時刻。テスト用。 */
@@ -37,6 +40,12 @@ export interface EmailTokenOwner {
 const systemClock: Clock = () => new Date();
 
 const unixSeconds = (now: Clock) => Math.floor(now().getTime() / 1000);
+
+/** 消費したトークンの情報。 */
+export interface ConsumedEmailToken extends EmailTokenOwner {
+  /** `verify` のリンクを送った宛先。記録が無ければ省く。 */
+  email?: string;
+}
 
 /** D1 の失敗を、トークンを含まない例外に置き換える。 */
 async function guard<T>(operation: PromiseLike<T>): Promise<T> {
@@ -56,6 +65,7 @@ export async function createEmailToken(
   {
     userObjectId,
     kind,
+    email,
     ttlSeconds = EMAIL_TOKEN_TTL_SECONDS,
     now = systemClock,
     random = cryptoRandomBytes,
@@ -75,7 +85,13 @@ export async function createEmailToken(
   }
   const token = toBase64Url(bytes);
   await guard(
-    db.insert(emailTokens).values({ token, userObjectId, kind, expiresAt }),
+    db.insert(emailTokens).values({
+      token,
+      userObjectId,
+      kind,
+      email: kind === "verify" ? email : null,
+      expiresAt,
+    }),
   );
   return token;
 }
@@ -117,7 +133,7 @@ export async function consumeEmailToken(
   token: string,
   kind: EmailTokenKind,
   now: Clock = systemClock,
-): Promise<EmailTokenOwner | undefined> {
+): Promise<ConsumedEmailToken | undefined> {
   if (!emailTokenSchema.safeParse(token).success) return undefined;
   const [row] = await guard(
     db
@@ -125,11 +141,15 @@ export async function consumeEmailToken(
       .where(and(eq(emailTokens.token, token), eq(emailTokens.kind, kind)))
       .returning({
         userObjectId: emailTokens.userObjectId,
+        email: emailTokens.email,
         expiresAt: emailTokens.expiresAt,
       }),
   );
   if (!row || row.expiresAt <= unixSeconds(now)) return undefined;
-  return { userObjectId: row.userObjectId };
+  return {
+    userObjectId: row.userObjectId,
+    ...(row.email !== null && { email: row.email }),
+  };
 }
 
 /** ユーザーのトークンを失効させる。`kind` を省略すると全種別が対象。 */
