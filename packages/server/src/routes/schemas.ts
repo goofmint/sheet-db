@@ -11,7 +11,7 @@ import type { ParseEnv } from "../middleware/parse.ts";
 import { getSchema, listSchemas, PARSE_FIELD_TYPES } from "../schemas/index.ts";
 
 const FieldSchema = z
-  .object({
+  .strictObject({
     type: z.enum(PARSE_FIELD_TYPES).optional().openapi({
       description: "Parse の型名。型の指定が無いカラムでは省略する",
     }),
@@ -25,7 +25,7 @@ const FieldSchema = z
   .openapi("SchemaField");
 
 const ClassSchema = z
-  .object({
+  .strictObject({
     className: z.string().openapi({ example: "GameScore" }),
     fields: z.record(z.string(), FieldSchema).openapi({
       example: {
@@ -51,7 +51,7 @@ const listRoute = createRoute({
       description: "全クラスのスキーマ",
       content: {
         "application/json": {
-          schema: z.object({ results: z.array(ClassSchema) }),
+          schema: z.strictObject({ results: z.array(ClassSchema) }),
         },
       },
     },
