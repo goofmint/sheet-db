@@ -50,14 +50,14 @@ const COMPARISONS = { $lt: "<", $lte: "<=", $gt: ">", $gte: ">=" } as const;
 type Comparison = keyof typeof COMPARISONS;
 
 /** `data` ではなく専用の列を持つフィールド。どの列も NOT NULL。 */
-const REAL_COLUMNS = {
+export const REAL_COLUMNS = {
   objectId: cacheRows.objectId,
   createdAt: cacheRows.createdAt,
   updatedAt: cacheRows.updatedAt,
 } as const;
 type RealField = keyof typeof REAL_COLUMNS;
 
-type Field =
+export type Field =
   | { name: string; column: RealField }
   | { name: string; column?: undefined; path: string[] };
 
@@ -265,7 +265,7 @@ class WhereParser {
   }
 }
 
-function parseField(name: string): Field {
+export function parseField(name: string): Field {
   if (Object.hasOwn(REAL_COLUMNS, name)) {
     return { name, column: name as RealField };
   }
@@ -485,7 +485,7 @@ const join = (parts: SQL[], separator: string) =>
   sql`(${sql.join(parts, sql.raw(separator))})`;
 
 /** `segmentSchema` で検証済みのパスを、SQL の文字列リテラルにする。 */
-const jsonPath = (path: readonly string[]) =>
+export const jsonPath = (path: readonly string[]) =>
   sql.raw(
     `'$${path.map((segment) => `."${segment.replaceAll("'", "''")}"`).join("")}'`,
   );

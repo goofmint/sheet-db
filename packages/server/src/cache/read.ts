@@ -1,4 +1,14 @@
-import { and, asc, eq, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  isNull,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { type ConfigEnv, getConfig } from "../config/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
@@ -205,6 +215,10 @@ export async function ensureSheetCache(
   return { cached: ingested, fresh: true, refreshing: false };
 }
 
+// 生の SQL に OR があっても他のシートに及ばないよう、括弧で囲む
+const inSheet = (sheetName: string, where: SQL | undefined) =>
+  and(eq(cacheRows.sheetName, sheetName), where && sql`(${where})`);
+
 function selectRows(
   db: Db,
   sheetName: string,
@@ -214,8 +228,7 @@ function selectRows(
     db
       .select()
       .from(cacheRows)
-      // 生の SQL に OR があっても他のシートに及ばないよう、括弧で囲む
-      .where(and(eq(cacheRows.sheetName, sheetName), where && sql`(${where})`))
+      .where(inSheet(sheetName, where))
       .orderBy(...orderBy, asc(cacheRows.rowNumber))
       // SQLite の OFFSET は LIMIT が無いと構文エラーになる
       .limit(limit ?? Number.MAX_SAFE_INTEGER)
@@ -230,6 +243,27 @@ export async function queryCacheRows(
   query?: CacheRowQuery,
 ): Promise<CacheRow[]> {
   return guard(selectRows(db, sheetName, query));
+}
+
+/**
+ * `queryCacheRows()` の結果に、`limit` / `offset` を適用する前の件数を付けて返す。
+ * 間に再取得が済んでも食い違わないよう、同じトランザクションで読む。
+ */
+export async function queryCacheRowsWithCount(
+  db: Db,
+  sheetName: string,
+  query: CacheRowQuery = {},
+): Promise<{ rows: CacheRow[]; count: number }> {
+  const [rows, counted] = await guard(
+    db.batch([
+      selectRows(db, sheetName, query),
+      db
+        .select({ count: count() })
+        .from(cacheRows)
+        .where(inSheet(sheetName, query.where)),
+    ]),
+  );
+  return { rows, count: counted[0]?.count ?? 0 };
 }
 
 /** シートの全行を行番号順に返す。 */
