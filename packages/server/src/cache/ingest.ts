@@ -8,7 +8,7 @@ import {
   type SheetsClient,
   type SheetSnapshot,
 } from "../sheets/index.ts";
-import { CacheStoreError } from "./errors.ts";
+import { guard } from "./guard.ts";
 
 export type CacheRowInsert = Required<typeof cacheRows.$inferInsert>;
 export type CachedSheet = typeof cacheSheets.$inferSelect;
@@ -29,15 +29,6 @@ const ROWS_PER_INSERT = Math.floor(
 );
 
 const systemClock: Clock = () => new Date();
-
-/** D1 の失敗を、シートの内容を含まない例外に置き換える。 */
-async function guard<T>(operation: PromiseLike<T>): Promise<T> {
-  try {
-    return await operation;
-  } catch {
-    throw new CacheStoreError();
-  }
-}
 
 /** 取得時刻と期限を Unix 秒で返す。有効期間が不正なら RangeError。 */
 function cachePeriod(fetchedDate: Date, ttlSeconds: number) {
