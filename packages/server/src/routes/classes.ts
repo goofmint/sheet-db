@@ -117,7 +117,7 @@ const deleteObjectRoute = createRoute({
   responses: {
     200: {
       description: "削除した。本文は空のオブジェクト",
-      content: { "application/json": { schema: z.object({}) } },
+      content: { "application/json": { schema: z.strictObject({}) } },
     },
     400: errorResponse(103, 209),
     403: errorResponse(119),

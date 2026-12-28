@@ -230,6 +230,11 @@ it("OpenAPI にパラメータと応答を載せる", () => {
     { name: "className", in: "path", required: true },
     { name: "objectId", in: "path", required: true },
   ]);
+  expect(operation?.responses?.["200"]).toMatchObject({
+    content: {
+      "application/json": { schema: { additionalProperties: false } },
+    },
+  });
   expect(Object.keys(operation?.responses ?? {})).toEqual([
     "200",
     "400",
