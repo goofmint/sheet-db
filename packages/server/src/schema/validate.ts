@@ -52,6 +52,11 @@ const VALUE_SCHEMAS: Record<ColumnType, z.ZodType> = {
 
 const deleteOperationSchema = z.object({ __op: z.literal("Delete") });
 
+/** `Delete` 操作を、値が無いことを表す `null` にする。 */
+function normalizeDelete(value: unknown): unknown {
+  return deleteOperationSchema.safeParse(value).success ? null : value;
+}
+
 /** `min` / `max` の比較対象。対象外の型なら `undefined`。 */
 function measure(value: unknown): number | undefined {
   if (typeof value === "number") return value;
@@ -116,7 +121,7 @@ export function validateObject(
   const result = new Map<string, unknown>(
     Object.entries(values).map(([column, value]) => [
       column,
-      deleteOperationSchema.safeParse(value).success ? null : value,
+      normalizeDelete(value),
     ]),
   );
   const errors: ValidationIssue[] = [];
@@ -126,7 +131,7 @@ export function validateObject(
 
     let value = result.get(column) ?? null;
     if (value === null && mode === "create") {
-      value = structuredClone(definition.default) ?? null;
+      value = normalizeDelete(structuredClone(definition.default)) ?? null;
       if (value !== null) result.set(column, value);
     }
     if (value !== null) {

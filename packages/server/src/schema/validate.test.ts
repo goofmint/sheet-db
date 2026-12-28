@@ -78,6 +78,17 @@ describe("min / max / format", () => {
     expect(codes(value, { min: 0, max: 2 })).toEqual(expected);
   });
 
+  it.each<[ColumnMetadata, unknown, unknown]>([
+    [{ type: "number", min: 0 }, 0, -1],
+    [{ type: "number", max: 0 }, 0, 1],
+    [{ type: "string", min: 1, max: 2 }, "ab", "abc"],
+    [{ type: "string", format: "^a$" }, "a", "b"],
+    [{ type: "array", min: 1 }, [1], []],
+  ])("type を指定した %j は %j を通し %j を拒否する", (definition, ok, ng) => {
+    expect(codes(ok, definition)).toEqual([]);
+    expect(codes(ng, definition)).toEqual([142]);
+  });
+
   it("format は書かれたとおりに照合し、暗黙のアンカーを付けない", () => {
     expect(codes("xay", { format: "a" })).toEqual([]);
     expect(codes("xay", { format: "^a$" })).toEqual([142]);
@@ -122,6 +133,9 @@ describe("required / default", () => {
       ).toEqual({ ok: true, values: { f: 0 } });
       expect(codes(value, { required: true })).toEqual([142]);
       expect(codes(value, { required: true, default: null })).toEqual([142]);
+      expect(codes(value, { required: true, default: deletion })).toEqual([
+        142,
+      ]);
     },
   );
 
