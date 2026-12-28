@@ -317,6 +317,27 @@ describe("メールの確認", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["有効なら発行しない", true],
+    ["無効なら発行する", false],
+  ])(
+    "マスターキーで email の無い未確認のユーザーを作ると、設定が%s",
+    async (_, on) => {
+      if (on) await enable();
+      const send = spyOnSend();
+
+      const { status, body } = await signUp(
+        { ...alice, emailVerified: false },
+        master,
+      );
+
+      expect(status).toBe(201);
+      expect("sessionToken" in body).toBe(!on);
+      expect(await db.select().from(sessions)).toHaveLength(on ? 0 : 1);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it("送信に失敗してもサインアップは成功し、宛先をログに出さない", async () => {
     await enable();
     spyOnSend().mockRejectedValue(new Error(`rejected: ${email}`));

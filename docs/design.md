@@ -384,7 +384,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
 
-- 成功すると 201 で `{ objectId, createdAt, sessionToken }` を返す。確認メールを送るユーザー（§6.1）には `sessionToken` を返さない。`Location` に作成したユーザーのパス（`<ベースパス>/users/<objectId>`）を設定する。
+- 成功すると 201 で `{ objectId, createdAt, sessionToken }` を返す。メールが未確認のためログインできないユーザー（§6.1）には `sessionToken` を返さない。`Location` に作成したユーザーのパス（`<ベースパス>/users/<objectId>`）を設定する。
 - `_` 始まりのキーは、マスターキー付きでも 105 とする。権限は `ACL` で指定する（§3.3）。その他のフィールドは保存し、カラムが無ければ `allow_add_column_via_api` に従って追加する。
 - `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
 - `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
@@ -669,7 +669,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - 重複は、大文字と小文字を区別した完全一致で判定する。`username` は 202、`email` は 203 とし、両方が重複していれば 202 を返す。
 - キャッシュで見つからない重複（同時のサインアップ、キャッシュに未反映のシートの編集）は、書き込み時の `unique` の判定（§5.3 の 142）で検出し、同じ 202 / 203 に変換する。`_Users` の 2 行目から `unique` を外すと、この検出は働かない。
 - `emailVerified` は、`verify_user_emails` が true で `email` があるときだけ FALSE にし、それ以外は空欄にする。
-- `emailVerified` を FALSE にしたユーザーには、セッションを発行しない（Parse Server の `preventLoginWithUnverifiedEmail: true` に準拠）。サインアップで得たセッションで、ログイン時の 205 を回避できないようにするため。確認後にログインしてセッションを得る。それ以外のユーザーには発行する。
+- `verify_user_emails` が true で `emailVerified` が FALSE のユーザーには、マスターキーで FALSE を指定した場合も含めて、セッションを発行しない（Parse Server の `preventLoginWithUnverifiedEmail: true` に準拠）。サインアップで得たセッションで、ログイン時の 205 を回避できないようにするため。確認後にログインしてセッションを得る。それ以外のユーザーには発行する。
 - セッションの発行に失敗した場合は、作成済みの行を残して内部エラーにする。同じ内容で再送すると 202 になるが、ログインはできる。
 
 ログインの照合:

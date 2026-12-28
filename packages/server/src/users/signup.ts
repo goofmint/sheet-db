@@ -114,9 +114,10 @@ export async function signUp(
         logInternalError,
       ),
     );
-    // ログインを 205 で拒否する相手に、セッションを渡さない
-    return created;
   }
+  // ログインを 205 で拒否する相手に、セッションを渡さない。
+  // `email` が無くても、マスターキーで FALSE を指定すれば対象になる
+  if (verifyEmails && write.values.emailVerified === false) return created;
 
   const { token } = await createSession(db, {
     userObjectId: objectId,
