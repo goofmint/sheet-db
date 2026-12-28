@@ -397,7 +397,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 ### 4.3 クエリ
 
 - `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
-- 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
+- 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行し、`$select` / `$inQuery` を `$in`、`$dontSelect` / `$notInQuery` を `$nin` に展開）。
 - 位置情報: `$nearSphere`（`$maxDistance` / `$maxDistanceInRadians` / `$maxDistanceInMiles` / `$maxDistanceInKilometers`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、それ以外は SQL で候補を絞った後に Worker 内で判定・並べ替えを行う。
 - `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
@@ -428,6 +428,15 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **位置情報の候補の絞り込み**: 円と多角形は、SQL では図形を囲む緯度・経度の範囲で絞り、Worker が `$regex` と同じ `postFilter` で判定する。円の範囲が日付変更線をまたぐときは経度を 2 つに分け、極を含むときは経度で絞らない。計算誤差で縁の点を取りこぼさないよう、範囲は約 1 m 広げる。`$nor` の中では、範囲による近似が一致する行を落とすため、SQL では絞らない。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
 - **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+
+サブクエリの展開は `packages/server/src/query/subqueries.ts` の `rewriteSubqueries()` に集約し、結果を `compileWhere()` に渡す。次の取り決めに従う。
+
+- **形式**: `$inQuery` / `$notInQuery` は `{ className, where }`、`$select` / `$dontSelect` は `{ query: { className, where }, key }`。後者の `where` は省略でき、全行を対象にする。`limit` や `order` などほかのキーは、Parse Server と同じく無視する。`objectId` などの専用の列に `$inQuery` / `$notInQuery` は使えない（102）。
+- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。`authData` は本人以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。`email` は行を読める相手への応答に含まれる（§4.2）が、アドレスを手掛かりにしたユーザーの検索を防ぐために、検索での利用だけを制限する。
+- **存在しないクラス**: 空の結果として扱う。`$in` は何にも一致せず、`$nin` はすべてに一致する。使えないクラス名は 103 とする。
+- **`$select` の値**: 重複を除く。`key` は `a.b` の形でオブジェクトの中も指せる。値の無い行、`null`、比較できない値（配列、オブジェクト、`File`、`GeoPoint` と、比べる専用の列に合わない型）は候補から除く。`null` を含めると、`$dontSelect` が値の無い行をすべて除いてしまうため。`createdAt` / `updatedAt` は `Date` として比べる。
+- **併用**: 同じフィールドに `$in` と `$inQuery` / `$select` を書くと、Parse Server と同じく候補を 1 つの一覧にまとめる（どれかに一致すればよい）。両方を満たす条件は `$and` で書く。`$nin` 側も同様にまとめる。
+- **上限**: 入れ子は 2 段（サブクエリの中のサブクエリ）まで、数は入れ子も含めて 1 クエリに 10 個まで、サブクエリに一致する行は `query_limit_max` までとし、超えたら 102 とする。一致する行を切り詰めると `$notInQuery` などが誤った行を返すため、切り詰めずにエラーにする。候補は 1 つの JSON 配列でバインドするので、D1 のバインド変数の上限には影響しない。
 
 `where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
 
