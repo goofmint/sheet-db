@@ -14,3 +14,12 @@ export {
   type ValueRange,
 } from "./client.ts";
 export { SheetsApiError, type SheetsApiErrorReason } from "./errors.ts";
+export {
+  readHeader,
+  readSheet,
+  type SheetHeader,
+  type SheetRow,
+  type SheetSnapshot,
+  type SkippedRow,
+  type SkippedRowReason,
+} from "./reader.ts";
