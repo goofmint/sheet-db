@@ -139,6 +139,7 @@ describe("replaceSheetCache", () => {
       fetchedAt: NOW_SECONDS,
       expiresAt: NOW_SECONDS + 1800,
       refreshStartedAt: null,
+      lastWriteAt: null,
     });
   });
 
@@ -187,6 +188,7 @@ describe("replaceSheetCache", () => {
       fetchedAt: NOW_SECONDS + 10,
       expiresAt: NOW_SECONDS + 70,
       refreshStartedAt: null,
+      lastWriteAt: null,
     });
     expect(await storedRows("Memo")).toHaveLength(1);
     expect((await getCachedSheet(db, "Memo"))?.refreshStartedAt).toBe(1);
@@ -295,6 +297,61 @@ describe("ingestSheet", () => {
       ingestSheet(client, db, "Todo", { ttlSeconds: 1800 }),
     ).rejects.toThrow("down");
     expect(await storedRows()).toHaveLength(1);
+  });
+});
+
+describe("行単位の更新との競合", () => {
+  const written = (offsetSeconds: number) =>
+    db.update(cacheSheets).set({
+      lastWriteAt: NOW_SECONDS + offsetSeconds,
+      refreshStartedAt: NOW_SECONDS,
+    });
+  const replaceWith = (rows: SheetRow[]) =>
+    replaceSheetCache(db, snapshot(rows), { ...options, ifNoWriteSince: NOW });
+
+  it.each([0, 1])(
+    "読み込みの開始から %i 秒後の更新があれば、何も変えない",
+    async (offset) => {
+      await replaceSheetCache(db, snapshot([row(1), row(2)]), options);
+      await written(offset);
+      const before = await getCachedSheet(db, "Todo");
+
+      expect(await replaceWith([row(1, { title: "古い" })])).toEqual({
+        replaced: false,
+      });
+
+      expect((await storedRows()).map((r) => r.data.title)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(await getCachedSheet(db, "Todo")).toEqual(before);
+    },
+  );
+
+  it("開始より前の更新だけなら置き換え、更新の時刻は残す", async () => {
+    await replaceSheetCache(db, snapshot([row(1), row(2)]), options);
+    await written(-1);
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: true });
+
+    expect(await storedRows()).toHaveLength(1);
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      refreshStartedAt: null,
+      lastWriteAt: NOW_SECONDS - 1,
+    });
+  });
+
+  it("他のシートの更新は影響しない", async () => {
+    await replaceSheetCache(db, snapshot([], { sheetName: "Memo" }), options);
+    await written(1);
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: true });
+  });
+
+  it("競合以外の失敗はエラーにする", async () => {
+    await expect(replaceWith([row(1), row(1)])).rejects.toThrow(
+      CacheStoreError,
+    );
   });
 });
 

@@ -1,4 +1,4 @@
-import { eq, getTableColumns } from "drizzle-orm";
+import { and, eq, getTableColumns, gte, sql } from "drizzle-orm";
 import { splitAclColumns } from "../acl/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
@@ -44,53 +44,85 @@ function cachePeriod(fetchedDate: Date, ttlSeconds: number) {
   return { fetchedAt, expiresAt };
 }
 
+/** `cache_rows` に保存する 1 行分の内容。`SheetRow` をそのまま渡せる。 */
+export interface CacheRowSource {
+  objectId: string;
+  /** シート上の行番号（1 始まり）。 */
+  rowNumber: number;
+  /** ACL カラムを含む行全体。 */
+  values: Record<string, unknown>;
+}
+
 /**
- * 読み込んだシートを `cache_rows` の行に変換する（設計 §5.1）。
+ * シートの 1 行を `cache_rows` の行に変換する（設計 §5.1）。
  * 日時が無い行には `now` を使い、欠けた・復号できない ACL は権限なしとする。
  */
+export function toCacheRowInsert(
+  sheetName: string,
+  { objectId, rowNumber, values }: CacheRowSource,
+  now: Date,
+): CacheRowInsert {
+  const timestamp = (value: unknown) =>
+    typeof value === "string" ? value : now.toISOString();
+  const { acl, rest } = splitAclColumns(values);
+  const createdAt = timestamp(rest.createdAt);
+  const updatedAt = timestamp(rest.updatedAt);
+  const data: Record<string, unknown> = { ...rest, createdAt, updatedAt };
+  delete data.objectId;
+  return {
+    sheetName,
+    objectId,
+    rowNumber,
+    data,
+    publicRead: acl._public_read,
+    publicUpdate: acl._public_update,
+    publicDelete: acl._public_delete,
+    usersRead: acl._users_read,
+    usersUpdate: acl._users_update,
+    usersDelete: acl._users_delete,
+    groupsRead: acl._groups_read,
+    groupsUpdate: acl._groups_update,
+    groupsDelete: acl._groups_delete,
+    createdAt,
+    updatedAt,
+  };
+}
+
+/** 読み込んだシートの全行を `cache_rows` の行に変換する。 */
 export function snapshotToCacheRows(
   snapshot: SheetSnapshot,
   now: Date,
 ): CacheRowInsert[] {
-  const fallback = now.toISOString();
-  const timestamp = (value: unknown) =>
-    typeof value === "string" ? value : fallback;
-
-  return snapshot.rows.map(({ rowNumber, objectId, values }) => {
-    const { acl, rest } = splitAclColumns(values);
-    const createdAt = timestamp(rest.createdAt);
-    const updatedAt = timestamp(rest.updatedAt);
-    const data: Record<string, unknown> = { ...rest, createdAt, updatedAt };
-    delete data.objectId;
-    return {
-      sheetName: snapshot.sheetName,
-      objectId,
-      rowNumber,
-      data,
-      publicRead: acl._public_read,
-      publicUpdate: acl._public_update,
-      publicDelete: acl._public_delete,
-      usersRead: acl._users_read,
-      usersUpdate: acl._users_update,
-      usersDelete: acl._users_delete,
-      groupsRead: acl._groups_read,
-      groupsUpdate: acl._groups_update,
-      groupsDelete: acl._groups_delete,
-      createdAt,
-      updatedAt,
-    };
-  });
+  return snapshot.rows.map((row) =>
+    toCacheRowInsert(snapshot.sheetName, row, now),
+  );
 }
+
+export interface ReplaceOptions extends IngestOptions {
+  /**
+   * 読み込みを始めた時刻。これ以降に行単位の更新が反映されていれば、置き換えない。
+   * 時刻は秒単位なので、同じ秒の更新も後とみなす。
+   */
+  ifNoWriteSince?: Date;
+}
+
+/** 指定時刻（Unix 秒）以降に、行単位の更新が反映されたシート。 */
+const writtenSince = (sheetName: string, since: number) =>
+  and(
+    eq(cacheSheets.sheetName, sheetName),
+    gte(cacheSheets.lastWriteAt, since),
+  );
 
 /**
  * シート 1 枚分のキャッシュを置き換え、再取得中の印（`refresh_started_at`）を外す。
  * 1 つのバッチ（トランザクション）で行うため、失敗すれば以前の内容がそのまま残る。
+ * `ifNoWriteSince` 以降の更新があれば何も変えず、`replaced: false` を返す。
  */
 export async function replaceSheetCache(
   db: Db,
   snapshot: SheetSnapshot,
-  { ttlSeconds, now = systemClock }: IngestOptions,
-): Promise<void> {
+  { ttlSeconds, now = systemClock, ifNoWriteSince }: ReplaceOptions,
+): Promise<{ replaced: boolean }> {
   const fetchedDate = now();
   const { fetchedAt, expiresAt } = cachePeriod(fetchedDate, ttlSeconds);
 
@@ -109,37 +141,62 @@ export async function replaceSheetCache(
     expiresAt,
     refreshStartedAt: null,
   };
+  const conflict =
+    ifNoWriteSince &&
+    writtenSince(sheetName, Math.floor(ifNoWriteSince.getTime() / 1000));
+  // バッチは条件で中断できないため、競合していれば NOT NULL 制約に違反させて巻き戻す。
+  // 先に SELECT で確かめる方法では、確認から置き換えまでの間の更新を見落とす
+  const abortOnConflict = conflict
+    ? [
+        db
+          .update(cacheSheets)
+          .set({ fetchedAt: sql`NULL` })
+          .where(conflict),
+      ]
+    : [];
 
-  await guard(
-    db.batch([
-      db.delete(cacheRows).where(eq(cacheRows.sheetName, sheetName)),
-      ...inserts,
-      db
-        .insert(cacheSheets)
-        .values({ sheetName, ...state })
-        .onConflictDoUpdate({ target: cacheSheets.sheetName, set: state }),
-    ]),
-  );
+  try {
+    await guard(
+      db.batch([
+        db.delete(cacheRows).where(eq(cacheRows.sheetName, sheetName)),
+        ...abortOnConflict,
+        ...inserts,
+        db
+          .insert(cacheSheets)
+          .values({ sheetName, ...state })
+          .onConflictDoUpdate({ target: cacheSheets.sheetName, set: state }),
+      ]),
+    );
+  } catch (error) {
+    if (conflict && (await guard(db.$count(cacheSheets, conflict))) > 0) {
+      return { replaced: false };
+    }
+    throw error;
+  }
+  return { replaced: true };
 }
 
 /**
  * シート全体を読み込み、キャッシュを置き換える。読み込みに失敗すればキャッシュは変更しない。
- *
- * 読み込み中に行われた書き込みとの調整はしない。古い内容で上書きしないよう、呼び出し側で制御する。
+ * 読み込みを始めた後に行単位の更新が反映されていれば、置き換えずに `replaced: false` を返す。
  */
 export async function ingestSheet(
   client: Pick<SheetsClient, "getSheetValues">,
   db: Db,
   sheetName: string,
   { ttlSeconds, now = systemClock }: IngestOptions,
-): Promise<SheetSnapshot> {
+): Promise<SheetSnapshot & { replaced: boolean }> {
   // 読み込みにかかった時間だけ期限が延びないよう、開始時刻を取得時刻とする
   const startedAt = now();
   // 不正な設定値で Sheets API のクォータを消費しないよう、読み込む前に検証する
   cachePeriod(startedAt, ttlSeconds);
   const snapshot = await readSheet(client, sheetName);
-  await replaceSheetCache(db, snapshot, { ttlSeconds, now: () => startedAt });
-  return snapshot;
+  const { replaced } = await replaceSheetCache(db, snapshot, {
+    ttlSeconds,
+    now: () => startedAt,
+    ifNoWriteSince: startedAt,
+  });
+  return { ...snapshot, replaced };
 }
 
 /** シート 1 枚分のキャッシュを、行も状態もまとめて削除する。無ければ何もしない。 */

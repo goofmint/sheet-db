@@ -21,6 +21,7 @@ import {
   queryCacheRows,
   REFRESH_TIMEOUT_SECONDS,
 } from "./read.ts";
+import { upsertCacheRow } from "./row.ts";
 
 const db = createDb(env.DB);
 const START = Date.parse("2026-12-28T00:00:00Z") / 1000;
@@ -239,6 +240,41 @@ describe("期限切れのとき", () => {
     expect(log).toHaveBeenCalledExactlyOnceWith(
       `キャッシュの再取得に失敗しました (${kind})`,
     );
+  });
+
+  it("再取得の読み込み中に行が更新されたら置き換えず、次の読み取りで取得し直す", async () => {
+    const t = await expired();
+    t.client.getSheetValues.mockImplementationOnce(async () => {
+      // 読み取った後に、シートとキャッシュの行が更新された
+      const old = grid("a", "b");
+      t.advance(1);
+      await upsertCacheRow(
+        db,
+        "Todo",
+        { objectId: id(1), rowNumber: 3, values: { title: "written" } },
+        { now: t.ctx.now?.() },
+      );
+      return old;
+    });
+
+    await t.reader.getSheet("Todo");
+    await t.settle();
+
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual([
+      "written",
+      "b",
+    ]);
+    t.setTitles("written", "b2");
+    t.advance(1);
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      fresh: false,
+      refreshing: true,
+    });
+    await t.settle();
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual([
+      "written",
+      "b2",
+    ]);
   });
 
   it("シートが無くなっていれば、キャッシュを削除する", async () => {
