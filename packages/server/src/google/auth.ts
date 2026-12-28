@@ -25,6 +25,8 @@ const errorSchema = z.object({ error: z.string().regex(/^[a-z_]{1,64}$/) });
 
 /** 取得済みトークンの置き場所。I/O や Promise は持たせない。 */
 export interface AccessTokenCache {
+  /** 無効化のたびに増やす。古い世代で始めた取得の結果は保存しない。 */
+  generation: number;
   entry?: { accessToken: string; refreshAt: number } | undefined;
 }
 
@@ -67,9 +69,9 @@ export function createGoogleTokenProvider({
   fetch: fetchFn = fetch,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  cache = {},
+  cache = { generation: 0 },
 }: GoogleTokenProviderOptions): GoogleTokenProvider {
-  let inFlight: Promise<string> | undefined;
+  let inFlight: { generation: number; token: Promise<string> } | undefined;
 
   /** 1 回だけ要求する。再試行できる失敗なら undefined。 */
   async function requestToken() {
@@ -125,23 +127,23 @@ export function createGoogleTokenProvider({
       if (cache.entry && now() < cache.entry.refreshAt) {
         return cache.entry.accessToken;
       }
-      if (inFlight) return inFlight;
+      const { generation } = cache;
+      if (inFlight?.generation === generation) return inFlight.token;
 
-      const current = requestWithRetry()
+      const token = requestWithRetry()
         .then((entry) => {
-          // 取得中に invalidate() されていたら、古い結果で上書きしない
-          if (inFlight === current) cache.entry = entry;
+          if (cache.generation === generation) cache.entry = entry;
           return entry.accessToken;
         })
         .finally(() => {
-          if (inFlight === current) inFlight = undefined;
+          if (inFlight?.token === token) inFlight = undefined;
         });
-      inFlight = current;
-      return current;
+      inFlight = { generation, token };
+      return token;
     },
     invalidate() {
+      cache.generation += 1;
       cache.entry = undefined;
-      inFlight = undefined;
     },
   };
 }
@@ -158,7 +160,9 @@ async function sharedCache(credentials: string[]): Promise<AccessTokenCache> {
     new TextEncoder().encode(JSON.stringify(credentials)),
   );
   const key = new Uint8Array(digest).join();
-  if (!shared || shared.key !== key) shared = { key, cache: {} };
+  if (!shared || shared.key !== key) {
+    shared = { key, cache: { generation: 0 } };
+  }
   return shared.cache;
 }
 

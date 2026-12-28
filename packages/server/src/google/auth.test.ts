@@ -295,6 +295,26 @@ describe("getGoogleTokenProviderFromEnv", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("別のプロバイダーが無効化したら、取得中だった古い結果を保存しない", async () => {
+    const env = newEnv();
+    await setConfig(db, env, "google_refresh_token", "dummy-refresh-1");
+    const old = Promise.withResolvers<Response>();
+    const overrides = {
+      fetch: fakeFetch(old.promise, tokenResponse("access-2")),
+    };
+    const a = await getGoogleTokenProviderFromEnv(db, env, overrides);
+    const b = await getGoogleTokenProviderFromEnv(db, env, overrides);
+    const first = a.getAccessToken();
+
+    b.invalidate();
+    expect(await b.getAccessToken()).toBe("access-2");
+    old.resolve(tokenResponse("access-1"));
+
+    expect(await first).toBe("access-1");
+    expect(await a.getAccessToken()).toBe("access-2");
+    expect(await b.getAccessToken()).toBe("access-2");
+  });
+
   it("リフレッシュトークンが変わったら再取得する", async () => {
     const env = newEnv();
     const fetchFn = fakeFetch(
