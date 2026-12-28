@@ -220,6 +220,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - JavaScript SDK が本文に `_ApplicationId` などを含めて POST する形式（`_method` による上書き含む）にも対応する。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` を置く。認証・ヘッダー不要で `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
