@@ -311,8 +311,7 @@ describe("応答の大きさの上限", () => {
     expect(expanded).toBeGreaterThan(0);
     expect(expanded).toBeLessThan(count);
     expect(items.slice(expanded)).toEqual(Array(count - expanded).fill(self));
-    // __type と className の分だけ、展開した行ごとに少し増える
-    expect(sizeOf(result)).toBeLessThan(MAX_INCLUDE_CHARS * 1.1);
+    expect(sizeOf(result)).toBeLessThan(MAX_INCLUDE_CHARS);
   });
 
   it("残りに収まらない参照先があっても、収まるものは展開する", async () => {
@@ -337,6 +336,40 @@ describe("応答の大きさの上限", () => {
       "Object",
     ]);
   });
+});
+
+describe("応答の大きさの境界", () => {
+  it.each([
+    [0, "Object"],
+    [1, "Pointer"],
+  ])(
+    "__type と className も含めて数える（超過 %i 文字）",
+    async (over, type) => {
+      const expand = async (id: string) => {
+        const { item } = await include({ item: pointer("Edge", id) }, ["item"]);
+        return item as { __type: string };
+      };
+      // D1 の 1 行の上限があるため、10 行で上限ちょうどの大きさにする
+      const ids = Array.from({ length: 10 }, (_, i) => `edge${String(i)}`);
+      const seedText = (text: (index: number) => string) =>
+        seed(
+          "Edge",
+          Object.fromEntries(ids.map((id, i) => [id, { text: text(i) }])),
+        );
+      await seedText(() => "a");
+      const base = JSON.stringify(await expand("edge0")).length - 1;
+      const length = MAX_INCLUDE_CHARS / ids.length - base;
+      await seedText((i) => "a".repeat(i === 9 ? length + over : length));
+
+      const { items } = await include(
+        { items: ids.map((id) => pointer("Edge", id)) },
+        ["items"],
+      );
+
+      const types = (items as { __type: string }[]).map(({ __type }) => __type);
+      expect(types).toEqual([...Array<string>(9).fill("Object"), type]);
+    },
+  );
 });
 
 describe("権限", () => {

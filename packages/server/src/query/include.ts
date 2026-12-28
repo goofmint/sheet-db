@@ -47,6 +47,7 @@ type ParseObject = Record<string, unknown>;
 
 /** 展開に使う参照先。 */
 interface Target {
+  /** 展開後の形（`__type` と `className` を含む）。 */
   object: ParseObject;
   /** JSON にしたときの文字数。 */
   chars: number;
@@ -114,15 +115,20 @@ function pointerFields(object: ParseObject, tree: IncludeTree): PointerField[] {
     .map(([name, children]) => ({ object, name, children }));
 }
 
-/** 行を読み、読み取れるものだけを objectId ごとの Parse 形式にして返す。 */
-async function loadObjects(
+/**
+ * 行を読み、読み取れるものだけを展開後の形にして `targets` に加える。
+ * 大きい行が多くてもメモリを使い切らないよう、`maxChars` に収まらない行は保持しない。
+ * 残りの文字数を返す。
+ */
+async function loadTargets(
   { cacheCtx, principal }: IncludeContext,
+  className: string,
   sheetName: string,
   objectIds: readonly string[],
-): Promise<Map<string, Target>> {
-  const objects = new Map<string, Target>();
-  if (!(await ensureSheetCache(cacheCtx, sheetName))) return objects;
-
+  targets: Map<string, Target>,
+  maxChars: number,
+): Promise<number> {
+  let remaining = maxChars;
   for (let i = 0; i < objectIds.length; i += MAX_IDS_PER_QUERY) {
     const ids = objectIds.slice(i, i + MAX_IDS_PER_QUERY);
     const rows = await queryCacheRows(cacheCtx.db, sheetName, {
@@ -132,17 +138,21 @@ async function loadObjects(
       const { objectId } = row;
       const values = fromCacheRow(row);
       if (!canRead(splitAclColumns(values).acl, principal)) continue;
-      const object =
+      const fields =
         sheetName === USERS_SHEET
           ? userToParseObject(values, {
               forOwner:
                 principal.isMaster || principal.userObjectId === objectId,
             })
           : toParseObject(values);
-      objects.set(objectId, { object, chars: JSON.stringify(object).length });
+      const object = { ...fields, __type: "Object", className };
+      const chars = JSON.stringify(object).length;
+      if (chars > remaining) continue;
+      remaining -= chars;
+      targets.set(objectId, { object, chars });
     }
   }
-  return objects;
+  return remaining;
 }
 
 /**
@@ -153,28 +163,45 @@ async function loadPointers(
   ctx: IncludeContext,
   pointers: readonly Pointer[],
   sheets: Set<string>,
+  maxChars: number,
 ): Promise<(pointer: Pointer) => Target | undefined> {
   const idsByClass = new Map<string, Set<string>>();
   for (const { className, objectId } of pointers) {
     const ids = idsByClass.get(className) ?? new Set();
     idsByClass.set(className, ids.add(objectId));
   }
-  const loaded = new Map(
-    await Promise.all(
-      [...idsByClass].map(async ([className, ids]) => {
-        const sheetName = sheetNameOrUndefined(ctx, className);
-        if (
-          sheetName === undefined ||
-          (!sheets.has(sheetName) && sheets.size >= MAX_INCLUDE_SHEETS)
-        ) {
-          return [className, undefined] as const;
-        }
-        sheets.add(sheetName);
-        const objects = await loadObjects(ctx, sheetName, [...ids]);
-        return [className, objects] as const;
-      }),
-    ),
+  const classes = await Promise.all(
+    [...idsByClass].map(async ([className, ids]) => {
+      const sheetName = sheetNameOrUndefined(ctx, className);
+      if (
+        sheetName === undefined ||
+        (!sheets.has(sheetName) && sheets.size >= MAX_INCLUDE_SHEETS)
+      ) {
+        return undefined;
+      }
+      sheets.add(sheetName);
+      const cached = await ensureSheetCache(ctx.cacheCtx, sheetName);
+      return cached && { className, sheetName, ids: [...ids] };
+    }),
   );
+
+  const loaded = new Map<string, Map<string, Target>>();
+  let remaining = maxChars;
+  // 保持する量をクラスの間で分け合うため、行は順に読む
+  for (const target of classes) {
+    if (!target) continue;
+    const { className, sheetName, ids } = target;
+    const targets = new Map<string, Target>();
+    loaded.set(className, targets);
+    remaining = await loadTargets(
+      ctx,
+      className,
+      sheetName,
+      ids,
+      targets,
+      remaining,
+    );
+  }
   return ({ className, objectId }) => loaded.get(className)?.get(objectId);
 }
 
@@ -219,6 +246,7 @@ export async function includePointers(
       ctx,
       fields.flatMap(({ object, name }) => pointersIn(object[name])),
       sheets,
+      remaining,
     );
     const next: PointerField[] = [];
     for (const { object, name, children } of fields) {
@@ -228,11 +256,7 @@ export async function includePointers(
         if (!target || target.chars > remaining) return value;
         remaining -= target.chars;
         // 同じ参照先でも、さらに展開するフィールドはパスごとに違うため複製する
-        const expanded = {
-          ...target.object,
-          __type: "Object",
-          className: pointer.className,
-        };
+        const expanded = { ...target.object };
         next.push(...pointerFields(expanded, children));
         return expanded;
       };
