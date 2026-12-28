@@ -306,6 +306,22 @@ describe("メールの確認", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("セッションの発行に失敗しても、確認メールは送る", async () => {
+    await enable();
+    // 現在時刻を足すと範囲外になり、発行時に拒否される値
+    await setConfig(db, env, "session_ttl_seconds", Number.MAX_SAFE_INTEGER);
+    const send = spyOnSend();
+    vi.spyOn(console, "error").mockReturnValue();
+
+    expect(await signUp({ ...alice, email })).toMatchObject({
+      status: 500,
+      body: { code: 1 },
+    });
+
+    expect(await rows()).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("送信に失敗してもサインアップは成功し、宛先をログに出さない", async () => {
     await enable();
     spyOnSend().mockRejectedValue(new Error(`rejected: ${email}`));

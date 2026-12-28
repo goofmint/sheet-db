@@ -102,17 +102,18 @@ export async function signUp(
       throw toTakenError(error);
     });
 
-  const { token } = await createSession(db, {
-    userObjectId: objectId,
-    ttlSeconds,
-  });
   if (needsVerification) {
-    // 行は作成済みなので、送信に失敗してもサインアップは成功とする
+    // 行は作成済みなので、送信に失敗してもサインアップは成功とする。
+    // セッションの発行に失敗しても確認してログインできるよう、発行より先に始める
     ctx.waitUntil(
       sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
         logInternalError,
       ),
     );
   }
+  const { token } = await createSession(db, {
+    userObjectId: objectId,
+    ttlSeconds,
+  });
   return { objectId, createdAt: write.values.createdAt, sessionToken: token };
 }
