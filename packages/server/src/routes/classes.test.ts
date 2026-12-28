@@ -191,12 +191,44 @@ describe("クエリパラメータ", () => {
     ["excludeKeys=title,done", ["owner"]],
     ["keys=title,done&excludeKeys=done", ["title"]],
     ["keys=&excludeKeys=", ["done", "owner", "title"]],
-    ["include=owner", ["done", "owner", "title"]],
   ])("%s", async (query, fields) => {
     const { status, body } = await get(`Todo/${PUBLIC}?${query}`);
 
     expect(status).toBe(200);
     expect(Object.keys(body).sort()).toEqual([...ALWAYS, ...fields].sort());
+  });
+
+  it("include で Pointer を展開し、keys は最上位にだけ適用する", async () => {
+    await seed("_Users", {
+      [ALICE]: {
+        username: "alice",
+        authData: { auth0: { id: "sub" } },
+        _public_read: true,
+      },
+    });
+
+    const { status, body } = await get(
+      `Todo/${PUBLIC}?include=owner,title&keys=owner`,
+    );
+
+    expect(status).toBe(200);
+    expect(body).not.toHaveProperty("title");
+    expect(body.owner).toEqual({
+      __type: "Object",
+      className: "_User",
+      objectId: ALICE,
+      createdAt: TIME,
+      updatedAt: TIME,
+      username: "alice",
+      ACL: { "*": { read: true } },
+    });
+  });
+
+  it("include が深すぎれば 102", async () => {
+    expect(await get(`Todo/${PUBLIC}?include=a.b.c.d`)).toMatchObject({
+      status: 400,
+      body: { code: 102 },
+    });
   });
 
   it("同じパラメータの重複は 111", async () => {

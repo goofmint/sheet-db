@@ -15,6 +15,7 @@ import {
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { isValidObjectId } from "../parse/index.ts";
+import { includePointers } from "../query/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
 import { cacheContextFromHono } from "./_context.ts";
 
@@ -69,9 +70,11 @@ const GetObjectQuerySchema = z.object({
     type: "string",
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
   }),
-  // TODO(T5-4): Pointer の展開を実装する
-  include: z.string().optional().openapi({
-    description: "展開する Pointer（カンマ区切り）。未実装のため無視する",
+  include: fieldListSchema.openapi({
+    type: "string",
+    description:
+      "展開する Pointer（カンマ区切り）。`author.company` のように 3 段まで指定できる",
+    example: "author,author.company",
   }),
 });
 
@@ -98,7 +101,7 @@ const getObjectRoute = createRoute({
       description: "取得したオブジェクト",
       content: { "application/json": { schema: ParseObjectSchema } },
     },
-    400: errorResponse(103, 111, 209),
+    400: errorResponse(102, 103, 111, 209),
     403: errorResponse(119),
     404: errorResponse(101),
     500: errorResponse(1),
@@ -110,14 +113,15 @@ export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 }).openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
-  const { keys, excludeKeys } = c.req.valid("query");
+  const { keys, excludeKeys, include = [] } = c.req.valid("query");
   const sheetName = sheetNameOf(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   // 無効なセッションでは、オブジェクトの有無にかかわらず 209 を返す
   // TODO(T4-3): resolveGroups を渡し、グループの権限を評価する
   const principal = await principalFromContext(c);
-  const reader = createCacheReader(cacheContextFromHono(c));
+  const cacheCtx = cacheContextFromHono(c);
+  const reader = createCacheReader(cacheCtx);
   const row = await reader.getObject(sheetName, objectId);
   if (!row) throw objectNotFound();
 
@@ -132,5 +136,10 @@ export const classes = new OpenAPIHono<ParseEnv>({
           forOwner: principal.isMaster || principal.userObjectId === objectId,
         })
       : toParseObject(values, options);
+  await includePointers([object], include, {
+    cacheCtx,
+    principal,
+    sheetNameOf,
+  });
   return c.json(object, 200);
 });

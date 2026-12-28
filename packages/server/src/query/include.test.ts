@@ -1,0 +1,320 @@
+import { env as testEnv } from "cloudflare:workers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Principal } from "../acl/index.ts";
+import {
+  type CacheContext,
+  CacheStoreError,
+  replaceSheetCache,
+} from "../cache/index.ts";
+import { createDb } from "../db/index.ts";
+import { cacheRows, cacheSheets } from "../db/schema.ts";
+import { invalidClassName } from "../errors/index.ts";
+import { SheetsApiError } from "../sheets/index.ts";
+import { includePointers } from "./include.ts";
+
+const db = createDb(testEnv.DB);
+const TIME = "2026-12-28T00:00:00.000Z";
+const anonymous: Principal = { isMaster: false, groups: new Set() };
+const master: Principal = { isMaster: true, groups: new Set() };
+const as = (userObjectId: string): Principal => ({
+  ...anonymous,
+  userObjectId,
+});
+const pointer = (className: string, objectId: string) => ({
+  __type: "Pointer",
+  className,
+  objectId,
+});
+
+type Rows = Record<string, Record<string, unknown>>;
+
+async function seed(sheetName: string, rows: Rows) {
+  const entries = Object.entries(rows);
+  await replaceSheetCache(
+    db,
+    {
+      sheetName,
+      columns: [],
+      metadata: {},
+      rows: entries.map(([objectId, values], i) => ({
+        rowNumber: i + 3,
+        objectId,
+        values: {
+          objectId,
+          createdAt: TIME,
+          updatedAt: TIME,
+          _public_read: true,
+          ...values,
+        },
+        errors: [],
+      })),
+      skipped: [],
+      rowCount: entries.length + 2,
+    },
+    { ttlSeconds: 1800 },
+  );
+}
+
+const getSheetsClient = vi.fn<CacheContext["getSheetsClient"]>();
+const cacheCtx: CacheContext = {
+  db,
+  env: testEnv,
+  getSheetsClient,
+  waitUntil: () => undefined,
+};
+
+function sheetNameOf(className: string): string {
+  if (className === "_User") return "_Users";
+  if (className.startsWith("_")) throw invalidClassName();
+  return className;
+}
+
+async function include(
+  object: Record<string, unknown>,
+  paths: string[],
+  principal = anonymous,
+) {
+  await includePointers([object], paths, { cacheCtx, principal, sheetNameOf });
+  return object;
+}
+
+beforeEach(async () => {
+  await db.delete(cacheRows);
+  await db.delete(cacheSheets);
+  getSheetsClient.mockReset().mockRejectedValue(new Error("unexpected"));
+  await seed("Author", {
+    ann: {
+      name: "Ann",
+      company: pointer("Company", "acme"),
+      friend: pointer("Author", "ben"),
+      _secret: "hidden",
+    },
+    ben: {
+      name: "Ben",
+      company: pointer("Company", "acme"),
+      friend: pointer("Author", "ann"),
+    },
+    private: { name: "P", _public_read: false, _users_read: ["alice"] },
+  });
+  await seed("Company", {
+    acme: { name: "Acme", country: pointer("Country", "jp") },
+  });
+  await seed("Country", { jp: { name: "Japan" } });
+  await seed("_Users", {
+    alice: {
+      username: "alice",
+      _password_hash: "hash",
+      authData: { auth0: { id: "sub" } },
+    },
+  });
+});
+
+describe("展開", () => {
+  it("参照先を Object 形式に置き換え、指定していない Pointer は残す", async () => {
+    const other = pointer("Author", "ben");
+
+    expect(
+      await include({ author: pointer("Author", "ann"), other }, ["author"]),
+    ).toEqual({
+      author: {
+        __type: "Object",
+        className: "Author",
+        objectId: "ann",
+        createdAt: TIME,
+        updatedAt: TIME,
+        name: "Ann",
+        company: pointer("Company", "acme"),
+        friend: pointer("Author", "ben"),
+        ACL: { "*": { read: true } },
+      },
+      other,
+    });
+  });
+
+  it("ネストしたパスは途中の Pointer も展開する", async () => {
+    expect(
+      await include({ author: pointer("Author", "ann") }, [
+        "author.company.country",
+      ]),
+    ).toMatchObject({
+      author: {
+        name: "Ann",
+        company: {
+          __type: "Object",
+          name: "Acme",
+          country: { __type: "Object", name: "Japan" },
+        },
+        friend: pointer("Author", "ben"),
+      },
+    });
+  });
+
+  it("配列の Pointer を、順序と他の要素を保って展開する", async () => {
+    const authors = [
+      pointer("Author", "ben"),
+      "text",
+      pointer("Author", "missing"),
+      pointer("Author", "ann"),
+    ];
+
+    const result = await include({ authors }, ["authors.company"]);
+
+    expect(result.authors).toMatchObject([
+      { name: "Ben", company: { name: "Acme" } },
+      "text",
+      pointer("Author", "missing"),
+      { name: "Ann", company: { name: "Acme" } },
+    ]);
+    // 元の配列は書き換えない
+    expect(authors[0]).toEqual(pointer("Author", "ben"));
+  });
+
+  it("同じ参照先でも、パスごとに指定したフィールドだけを展開する", async () => {
+    const result = await include(
+      { a: pointer("Author", "ann"), b: pointer("Author", "ann") },
+      ["a.company", "b"],
+    );
+
+    expect(result).toMatchObject({
+      a: { company: { __type: "Object" } },
+      b: { company: { __type: "Pointer" } },
+    });
+  });
+
+  it("循環する参照は、指定した段数で止まる", async () => {
+    expect(
+      await include({ author: pointer("Author", "ann") }, [
+        "author.friend.friend",
+      ]),
+    ).toMatchObject({
+      author: {
+        name: "Ann",
+        friend: {
+          name: "Ben",
+          friend: { name: "Ann", friend: pointer("Author", "ben") },
+        },
+      },
+    });
+  });
+
+  it("1 文の上限を超える数の参照を、複数のオブジェクトから展開する", async () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `item${String(i)}`);
+    await seed("Item", Object.fromEntries(ids.map((id) => [id, { id }])));
+    const objects = ids.map((id) => ({ item: pointer("Item", id) }));
+
+    await includePointers(objects, ["item"], {
+      cacheCtx,
+      principal: anonymous,
+      sheetNameOf,
+    });
+
+    expect(objects).toMatchObject(ids.map((id) => ({ item: { id } })));
+  });
+});
+
+describe("展開しない値", () => {
+  it("存在しないフィールドと Pointer 以外の値は無視する", async () => {
+    const object = {
+      text: "a",
+      none: null,
+      list: [1, { a: 1 }],
+      nested: { author: pointer("Author", "ann") },
+      broken: { __type: "Pointer", className: "Author" },
+    };
+
+    expect(
+      await include({ ...object }, [
+        "text",
+        "none.a",
+        "list",
+        "nested.author",
+        "broken",
+        "missing",
+        "toString",
+        "__proto__",
+      ]),
+    ).toEqual(object);
+  });
+
+  it("使えないクラス名への参照は Pointer のまま残す", async () => {
+    const object = { a: pointer("_Users", "alice") };
+
+    expect(await include({ ...object }, ["a"])).toEqual(object);
+  });
+
+  it("存在しないシートへの参照は Pointer のまま残す", async () => {
+    getSheetsClient.mockResolvedValue({
+      getSheetValues: () =>
+        Promise.reject(new SheetsApiError("invalid_request", 400)),
+      getSpreadsheetMeta: () =>
+        Promise.resolve({ timeZone: "Etc/UTC", sheets: [] }),
+    });
+    const object = { a: pointer("Nowhere", "x") };
+
+    expect(await include({ ...object }, ["a"])).toEqual(object);
+  });
+});
+
+describe("権限", () => {
+  it("読み取れない行は Pointer のまま残す", async () => {
+    const object = { author: pointer("Author", "private") };
+
+    expect(await include({ ...object }, ["author"])).toEqual(object);
+    expect(await include({ ...object }, ["author"], as("bob"))).toEqual(object);
+    for (const principal of [as("alice"), master]) {
+      expect(await include({ ...object }, ["author"], principal)).toMatchObject(
+        { author: { __type: "Object", name: "P" } },
+      );
+    }
+  });
+
+  it("_User の authData は本人とマスターキーにだけ返す", async () => {
+    const expand = async (principal: Principal) =>
+      (await include({ user: pointer("_User", "alice") }, ["user"], principal))
+        .user;
+
+    for (const principal of [anonymous, as("bob")]) {
+      const user = await expand(principal);
+      expect(user).toMatchObject({ className: "_User", username: "alice" });
+      expect(user).not.toHaveProperty("authData");
+    }
+    for (const principal of [as("alice"), master]) {
+      const user = await expand(principal);
+      expect(user).toHaveProperty("authData");
+      expect(user).not.toHaveProperty("_password_hash");
+    }
+  });
+});
+
+describe("エラー", () => {
+  it.each(["a.b.c.d", "a..b", ".a", "a."])(
+    "不正なパス %s は、対象が無くても 102",
+    async (path) => {
+      await expect(
+        includePointers([], [path], {
+          cacheCtx,
+          principal: anonymous,
+          sheetNameOf,
+        }),
+      ).rejects.toMatchObject({ code: 102 });
+    },
+  );
+
+  it("参照先を読めない障害は握りつぶさない", async () => {
+    await expect(
+      include({ a: pointer("Uncached", "x") }, ["a"]),
+    ).rejects.toThrow("unexpected");
+  });
+
+  it("クラス名の検証以外のエラーはそのまま投げる", async () => {
+    await expect(
+      includePointers([{ a: pointer("Author", "ann") }], ["a"], {
+        cacheCtx,
+        principal: anonymous,
+        sheetNameOf: () => {
+          throw new CacheStoreError();
+        },
+      }),
+    ).rejects.toThrow(CacheStoreError);
+  });
+});
