@@ -193,7 +193,8 @@ describe("POST /users", () => {
     ["ACL カラム", { ...alice, _public_update: true }, 105],
     ["マスターキーなしの objectId", { ...alice, objectId: "custom0001" }, 105],
     ["authData", { authData: { auth0: { id: "sub" } } }, 252],
-    ["emailVerified の指定", { ...alice, emailVerified: true }, 119],
+    ["emailVerified: true", { ...alice, emailVerified: true }, 119],
+    ["emailVerified: false", { ...alice, emailVerified: false }, 119],
     ["不正な ACL", { ...alice, ACL: { bad: { read: true } } }, 142],
     ["オブジェクトでない本文", [], 111],
   ])("%sなら作成せずにエラーにする", async (_, input, code) => {
@@ -379,13 +380,16 @@ describe("メールの確認", () => {
     },
   );
 
-  it("マスターキーで emailVerified: null を送っても未確認として扱う", async () => {
+  it.each([
+    ["マスターキーあり", master],
+    ["マスターキーなし", {}],
+  ])("%sの emailVerified: null は指定なしとして扱う", async (_, headers) => {
     await enable();
     const send = spyOnSend();
 
     const { status, body } = await signUp(
       { ...alice, email, emailVerified: null },
-      master,
+      headers,
     );
 
     expect(status).toBe(201);

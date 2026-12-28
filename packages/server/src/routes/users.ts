@@ -106,7 +106,7 @@ export const users = new OpenAPIHono<ParseEnv>({
     throw invalidEmailAddress();
   }
   // 自分で確認済みにして、メールの確認を回避できないようにする
-  if (Object.hasOwn(fields, "emailVerified") && !c.var.parse.isMaster) {
+  if (typeof fields.emailVerified === "boolean" && !c.var.parse.isMaster) {
     throw operationForbidden(
       "Clients aren't allowed to manually update email verification.",
     );
