@@ -542,7 +542,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 1. `cache_sheets` を引く。
 2. 無ければ同期で Sheets API から全行を取得し、`cache_rows` を置き換えてから応答する。
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
-4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす。
+4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす（後述）。
 
 TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
@@ -557,6 +557,15 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - **行の並び**: 指定が無ければ行番号順とする。指定された並び順で同順になる行も行番号順とし、ページ分割の結果を安定させる。
 - **メタデータ**: 2 行目の型・制約はキャッシュしない。必要な処理（書き込み）はシートから読む。
 - **既知の制約**: 再取得の読み込み中に行われた書き込みは、置き換えで一時的に古い内容へ戻ることがある。正本のシートは影響を受けず、次の再取得で直る。行単位の更新（§5.3）で対処する。
+
+Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts` と `packages/server/src/scheduled.ts` に実装し、次の取り決めに従う。
+
+- **有効化**: 既定では無効。`packages/server/wrangler.toml` の `[triggers]` のコメントを外してデプロイすると有効になる。設定キー（§8.3）は設けず、Cron Trigger の有無だけで切り替える。無効に戻すときは `crons = []` としてデプロイする（項目を消すだけでは登録済みの Cron が残る）。
+- **対象**: 取得済みのシートのうち、`expires_at` まで 300 秒以内のもの。期限切れも含む。期限の早い順に、1 回につき 10 枚まで再取得を始め、残りは次回に回す。Cron の間隔を 5 分より長くすると、対象になる前に期限が切れるシートが出る。
+- **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
+- **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。1 枚あたり TTL ごとに約 1 回の読み取りが増える。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
+- **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
+- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す。
 
 ### 5.3 書き込みフロー
 
@@ -748,6 +757,8 @@ CREATE TABLE configs (
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
+
+キャッシュの先回り更新（§5.2）には設定キーが無く、`wrangler.toml` の Cron Trigger の有無で切り替える。
 
 #### 値の保存形式
 
