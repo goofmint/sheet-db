@@ -398,8 +398,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 - `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
 - 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
-- 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
-- `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
+- 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
+- `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
   - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
   - `$containedBy`: 対応しない。
@@ -416,8 +416,18 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **型**: 型が違う値は一致しない（`1` と `"1"`、`1` と `true`）。大小比較も同じ型の値だけを対象にする。文字列は大文字小文字を区別し、コードポイント順で比べる。`createdAt` / `updatedAt` には `Date` と ISO 8601 文字列のどちらも使える。
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
+- **`$within.$box`**: `[南西, 北東]` の 2 つの `GeoPoint` を指定し、境界を含む。`GeoPoint` でない値には一致しない。緯度 ±90、経度 ±180 を外れた値や、専用の列への指定は 102 とする。日付変更線はまたがない。南西の緯度・経度が北東より大きい範囲は、エラーにせず何にも一致しない。またぐ範囲は、経度 180 度で 2 つに分けて `$or` で指定する。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
 - **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+
+`where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
+
+- **`order`**: カンマ区切りで 10 個まで。`-` を付けると降順になる。フィールド名の規則は `where` と同じで、`_` 始まりは並び順から値を推測できるため 102 とする。`$` 始まり（`$score` など）も 102 とする。`Date` は日時の順に並べる。型が混在するときは、値なし、数値と真偽値（`false` は 0、`true` は 1）、文字列の順とする。値の無いフィールドと `null` は区別せず、昇順では先頭、降順では末尾に置く。同順の行は、昇順・降順のどちらでも行番号順とする。
+- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` は件数だけを取得する指定として `count=1` のときに限り受け付け、`results` を空の配列にする。`count` が無ければ 102 とする。
+- **`skip`**: 省略時は 0。
+- **`count`**: `1` か `true` なら、`skip` / `limit` を適用する前の件数を `count` として返す。`0` か `false` なら省略と同じ。行と件数は 1 つの D1 バッチで読み、食い違わないようにする。
+- **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
+- **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする。それ以外の知らないパラメータは無視する。
 
 ### 4.4 原子操作
 
@@ -514,6 +524,8 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 - **`fetched_at`**: シートの読み込みを始めた時刻とする。`expires_at` はこれに TTL を加えた時刻とする。
 - **書き込みとの競合**: 取り込み自体は、読み込み中に行われた書き込み（§5.3）を検知しない。古い内容で上書きしないための調整は呼び出し側で行う。
 - **エラー**: D1 の失敗は `CacheStoreError` に置き換え、シートの内容を含めない。
+
+位置情報のための列や索引は持たない。カラム名はシートごとに自由に決まるため、全シート共通の `cache_rows` に緯度・経度の仮想列や式の索引をあらかじめ定義できない。位置情報の条件（§4.3）は、主キーなどで対象のシートに絞った全行を走査して評価する。スプレッドシートに収まる行数であれば許容できる。
 
 行単位で保持することで、クエリを SQL で実行でき、書き込み時に該当行だけ差し替えられる。
 

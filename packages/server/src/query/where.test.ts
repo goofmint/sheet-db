@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import { queryCacheRows } from "../cache/index.ts";
 import { createDb } from "../db/index.ts";
 import { cacheRows } from "../db/schema.ts";
 import { ParseError } from "../errors/index.ts";
@@ -13,6 +14,13 @@ const pointer = (className: string, objectId: string) => ({
   className,
   objectId,
 });
+
+const geo = (latitude: number, longitude: number) => ({
+  __type: "GeoPoint",
+  latitude,
+  longitude,
+});
+const box = (...corners: unknown[]) => ({ $within: { $box: corners } });
 
 const DATA: Record<string, Record<string, unknown>> = {
   a: {
@@ -109,6 +117,15 @@ function toSql(where: unknown, dataColumn?: string) {
     .where(condition)
     .toSQL();
   return { sql: query.sql.split(" where ")[1], params: query.params };
+}
+
+function thrownBy(where: unknown): unknown {
+  try {
+    compileWhere(where);
+  } catch (error) {
+    return error;
+  }
+  return undefined;
 }
 
 describe("compileWhere の検索結果", () => {
@@ -261,6 +278,133 @@ describe("$regex", () => {
   });
 });
 
+describe("$within.$box", () => {
+  // 南西 (35, 139)、北東 (36, 140) の範囲を基準にする
+  const PLACES: Record<string, unknown> = {
+    a: { at: geo(35.5, 139.5) },
+    b: { at: geo(35, 139) },
+    c: { at: geo(36, 140) },
+    d: { at: geo(34.999, 139.5) },
+    e: { at: geo(36.001, 139.5) },
+    f: { at: geo(35.5, 138.999) },
+    g: { at: geo(35.5, 140.001) },
+    h: { at: geo(-35.5, -139.5) },
+    i: { at: geo(0, 179) },
+    j: { at: geo(0, -179) },
+    k: { at: [geo(0, 0), geo(35.5, 139.5)] },
+    l: { place: { at: geo(35.5, 139.5) } },
+    // GeoPoint でない値と、値なし
+    m: { at: { latitude: 35.5, longitude: 139.5 } },
+    n: { at: "35.5,139.5" },
+    o: { at: null },
+    p: {},
+  };
+
+  beforeAll(async () => {
+    for (const sheetName of ["Place", "OtherPlace"]) {
+      for (const [index, [key, data]] of Object.entries(PLACES).entries()) {
+        await db.insert(cacheRows).values({
+          sheetName,
+          objectId: sheetName === "Place" ? key : `other-${key}`,
+          rowNumber: index + 3,
+          data: data as Record<string, unknown>,
+          createdAt: at(0),
+          updatedAt: at(0),
+        });
+      }
+    }
+  });
+
+  const tokyo = box(geo(35, 139), geo(36, 140));
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["範囲内と境界上", { at: tokyo }, "abck"],
+    ["負の座標", { at: box(geo(-36, -140), geo(-35, -139)) }, "h"],
+    ["全世界", { at: box(geo(-90, -180), geo(90, 180)) }, "abcdefghijk"],
+    ["1 点だけの範囲", { at: box(geo(35, 139), geo(35, 139)) }, "b"],
+    ["経度が逆（日付変更線）", { at: box(geo(-1, 178), geo(1, -178)) }, ""],
+    ["緯度が逆", { at: box(geo(36, 139), geo(35, 140)) }, ""],
+    [
+      "日付変更線をまたぐ範囲は 2 つに分ける",
+      {
+        $or: [
+          { at: box(geo(-1, 178), geo(1, 180)) },
+          { at: box(geo(-1, -180), geo(1, -178)) },
+        ],
+      },
+      "ij",
+    ],
+    ["ドット区切りのパス", { "place.at": tokyo }, "l"],
+    ["他の演算子と併用", { at: { ...tokyo, $exists: true } }, "abck"],
+    ["他のフィールドとの AND", { at: tokyo, objectId: "a" }, "a"],
+    ["$nor は値なしにも一致", { $nor: [{ at: tokyo }] }, "defghijlmnop"],
+  ])("%s", async (_, where, expected) => {
+    const { sql: condition, postFilter } = compileWhere(where);
+    expect(postFilter).toBeUndefined();
+    expect(ids(await queryCacheRows(db, "Place", { where: condition }))).toBe(
+      expected,
+    );
+
+    // 常に真の $regex を足して、JavaScript だけの評価とも比べる
+    const js = compileWhere({
+      $and: [where, { objectId: { $regex: "" } }],
+    }).postFilter;
+    if (!js) throw new Error("postFilter がありません");
+    expect(ids((await queryCacheRows(db, "Place")).filter(js))).toBe(expected);
+  });
+
+  it.each<[string, unknown]>([
+    ["空", {}],
+    ["null", null],
+    ["配列", []],
+    ["$box が配列でない", { $box: {} }],
+    ["1 点", { $box: [geo(0, 0)] }],
+    ["3 点", { $box: [geo(0, 0), geo(1, 1), geo(2, 2)] }],
+    ["GeoPoint でない", { $box: [geo(0, 0), pointer("A", "b")] }],
+    ["__type なし", { $box: [geo(0, 0), { latitude: 1, longitude: 1 }] }],
+    [
+      "数値の組",
+      {
+        $box: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+    ],
+    ["緯度が文字列", { $box: [geo(0, 0), { ...geo(1, 1), latitude: "1" }] }],
+    ["緯度が 90 を超える", { $box: [geo(0, 0), geo(90.1, 0)] }],
+    ["緯度が -90 未満", { $box: [geo(-90.1, 0), geo(0, 0)] }],
+    ["経度が 180 を超える", { $box: [geo(0, 0), geo(0, 180.1)] }],
+    ["経度が -180 未満", { $box: [geo(0, -180.1), geo(0, 0)] }],
+    ["NaN", { $box: [geo(NaN, 0), geo(0, 0)] }],
+    ["余分なキー", { $box: [geo(0, 0), geo(1, 1)], extra: 1 }],
+  ])("不正な値は 102: %s", (_, value) => {
+    expect(thrownBy({ at: { $within: value } })).toMatchObject({
+      code: 102,
+      message: "Invalid value for $within: at",
+    });
+  });
+
+  it.each(["objectId", "createdAt", "updatedAt"])(
+    "専用の列 %s には使えない",
+    (name) => {
+      expect(thrownBy({ [name]: tokyo })).toMatchObject({ code: 102 });
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ["$box 以外", { $polygon: [] }],
+    ["配列の中", [{ $polygon: [] }]],
+    ["$box と併用", { $box: [geo(0, 0), geo(1, 1)], $polygon: [] }],
+    ["GeoPoint の中", { $box: [geo(0, 0), { ...geo(1, 1), $polygon: 1 }] }],
+  ])("知らない演算子は名前を示して 102: %s", (_, value) => {
+    expect(thrownBy({ at: { $within: value } })).toMatchObject({
+      code: 102,
+      message: "Unsupported query operator: $polygon",
+    });
+  });
+});
+
 describe("生成する SQL", () => {
   const elements = (path: string) =>
     `json_each(CASE json_type("cache_rows"."data", '${path}') WHEN 'array' THEN json_extract("cache_rows"."data", '${path}') ELSE json_array("cache_rows"."data" -> '${path}') END) AS e`;
@@ -278,6 +422,12 @@ describe("生成する SQL", () => {
       { "a.b": { $lt: 3 } },
       `EXISTS (SELECT 1 FROM ${elements('$."a"."b"')} WHERE e.type IN ('integer', 'real') AND e.value < ?)`,
       [3],
+    ],
+    [
+      "$within.$box",
+      { at: box(geo(35, 139), geo(36, 140)) },
+      `EXISTS (SELECT 1 FROM ${elements('$."at"')} WHERE CASE WHEN e.type = 'object' THEN json_extract(e.value, '$."__type"') = 'GeoPoint' AND json_extract(e.value, '$."latitude"') BETWEEN ? AND ? AND json_extract(e.value, '$."longitude"') BETWEEN ? AND ? ELSE 0 END)`,
+      [35, 36, 139, 140],
     ],
     [
       "$exists: false",
@@ -375,7 +525,6 @@ describe("不正な where は 102", () => {
       "$inQuery",
       "$notInQuery",
       "$nearSphere",
-      "$within",
       "$geoWithin",
       "$unknown",
     ].map((op): [string, unknown] => [op, { a: { [op]: {} } }]),
@@ -401,15 +550,6 @@ describe("不正な where は 102", () => {
 });
 
 describe("対応しない演算子は 102", () => {
-  const thrownBy = (where: unknown): unknown => {
-    try {
-      compileWhere(where);
-    } catch (error) {
-      return error;
-    }
-    return undefined;
-  };
-
   it("一覧とメッセージ", () => {
     expect(UNSUPPORTED_WHERE_OPERATORS).toEqual({
       $relatedTo:
