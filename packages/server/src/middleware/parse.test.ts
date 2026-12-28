@@ -149,7 +149,6 @@ describe("App ID", () => {
     expect(res.status).toBe(200);
     expect(json.parse).toEqual({
       applicationId: APP_ID,
-      masterKeyProvided: false,
       isMaster: false,
       method: "GET",
     });
@@ -220,33 +219,8 @@ describe("ParseContext", () => {
       }),
     );
     expect(json.parse).toMatchObject({
-      masterKeyProvided: true,
       isMaster: true,
       sessionToken: SESSION,
-    });
-  });
-
-  it.each([
-    ["不一致", env],
-    [
-      "Secret 未設定",
-      {
-        DB: testEnv.DB,
-        SHEET_WRITER: testEnv.SHEET_WRITER,
-        APPLICATION_ID: APP_ID,
-      },
-    ],
-  ])("マスターキーが%sなら isMaster は false", async (_, bindings) => {
-    const { json } = await send(
-      withHeaders({ "X-Parse-Master-Key": "wrong" }),
-      {
-        path: "/parse/echo",
-        bindings,
-      },
-    );
-    expect(json.parse).toMatchObject({
-      masterKeyProvided: true,
-      isMaster: false,
     });
   });
 });
@@ -277,7 +251,6 @@ describe("本文に認証情報を含む形式", () => {
         contentType: "application/json",
         parse: {
           applicationId: APP_ID,
-          masterKeyProvided: true,
           isMaster: true,
           sessionToken: SESSION,
           contentType: "image/png",
@@ -429,6 +402,7 @@ it("秘匿情報をエラーレスポンスにもログにも出さない", asyn
     send(withHeaders({ "X-Parse-Application-Id": sent })),
     send(withHeaders({ "X-Parse-REST-API-Key": sent })),
     send(sdkPost({ _MasterKey: `${sent}\n` })),
+    send(sdkPost({ _RestAPIKey: REST_KEY, _MasterKey: sent })),
     send(sdkPost({ _RestAPIKey: REST_KEY, _method: sent })),
     send(withHeaders({ "X-Parse-REST-API-Key": sent }), {
       path: "/parse/echo",
@@ -441,7 +415,7 @@ it("秘匿情報をエラーレスポンスにもログにも出さない", asyn
   ]);
 
   expect(responses.map(({ res }) => res.status)).toEqual([
-    403, 403, 400, 400, 500,
+    403, 403, 400, 403, 400, 500,
   ]);
   const output = [
     ...responses.map(({ text }) => text),

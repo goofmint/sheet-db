@@ -150,18 +150,22 @@ describe("createRow", () => {
 
   it("別のシートへの書き込みは待たせない", async () => {
     const { client } = setup();
-    const log: string[] = [];
-    delayWrites(client, log);
+    const write = client.updateValues.getMockImplementation()!;
+    let started = 0;
+    client.updateValues.mockImplementation(async (range, values) => {
+      started += 1;
+      // 両方の書き込みが始まるまで、どちらも終わらせない
+      await vi.waitFor(() => expect(started).toBe(2));
+      await write(range, values);
+    });
     const writer = await getSheetWriter(env);
 
-    await Promise.all([
-      writer.createRow("Posts", {}, DENY),
-      writer.createRow("Other", {}, DENY),
-    ]);
-
-    expect(log.slice(0, 2).every((entry) => entry.startsWith("start"))).toBe(
-      true,
-    );
+    await expect(
+      Promise.all([
+        writer.createRow("Posts", {}, DENY),
+        writer.createRow("Other", {}, DENY),
+      ]),
+    ).resolves.toHaveLength(2);
   });
 
   it("同時に作成しても、unique の重複を 142 で拒否する", async () => {
@@ -354,6 +358,20 @@ describe("updateRow", () => {
     expect(posts()[2]?.[6]).toBe(1);
   });
 
+  it("見出しの無い列のデータを、新しいカラムで上書きしない", async () => {
+    const target = posts();
+    target.cells[2]?.push("memo");
+    const { posts: cells } = setup(target);
+    const writer = await getSheetWriter(env);
+
+    const updated = await writer.updateRow("Posts", ID1, { views: 1 }, ALLOW);
+    await writer.createRow("Posts", { views: 2 }, ALLOW);
+
+    expect(updated.columns).toEqual([...COLUMNS, "", "views"]);
+    expect(cells()[2]?.slice(6)).toEqual(["memo", 1]);
+    expect(cells()[5]?.slice(6)).toEqual(["", 2]);
+  });
+
   it("他の行と重複する unique の値を 142 で拒否する", async () => {
     const { client } = setup();
     const writer = await getSheetWriter(env);
@@ -444,16 +462,34 @@ describe("設定", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ConfigError"));
   });
 
+  it("設定が変わっても、取得時のスプレッドシートに書く", async () => {
+    const { client } = setup();
+    const createClient = vi.fn(() => Promise.resolve(client));
+    setSheetWriterDependencies({ createClient });
+    const writer = await getSheetWriter(env);
+    await setConfig(createDb(env.DB), env, "spreadsheet_id", "another");
+
+    await writer.deleteRow("Posts", ID1);
+
+    expect(createClient).toHaveBeenCalledWith(
+      expect.anything(),
+      "test-spreadsheet",
+    );
+  });
+
   it("spreadsheet_id が無ければ ConfigError", async () => {
-    const stub = env.SHEET_WRITER.getByName("test-spreadsheet");
     await createDb(env.DB).delete(configs);
     await expect(getSheetWriter(env)).rejects.toThrow("spreadsheet_id");
+  });
 
+  it("名前の無いインスタンスでは書き込まない", async () => {
+    setup();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stub = env.SHEET_WRITER.get(env.SHEET_WRITER.newUniqueId());
     await expect(stub.deleteRow("Posts", ID1)).resolves.toMatchObject({
       ok: false,
       error: { code: 1 },
     });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("spreadsheet_id"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("ConfigError"));
   });
 });

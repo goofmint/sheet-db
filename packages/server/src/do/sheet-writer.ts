@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { PARSE_ERROR_CODES, type ParseErrorBody } from "@sheetdb/shared";
-import { ConfigError, getConfig } from "../config/index.ts";
+import { ConfigError } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { logInternalError, toParseError } from "../errors/index.ts";
@@ -19,8 +19,8 @@ export type WriteOutcome =
   { ok: true; write: RowWrite } | { ok: false; error: ParseErrorBody };
 
 export interface SheetWriterDependencies {
-  /** 書き込みごとに呼ぶ。 */
-  createClient: (env: Bindings) => Promise<SheetsClient>;
+  /** 書き込みごとに呼ぶ。`spreadsheetId` は、呼ばれた Durable Object の名前。 */
+  createClient: (env: Bindings, spreadsheetId: string) => Promise<SheetsClient>;
   /**
    * シートへの書き込みが成功した後、同じシートの次の書き込みより前に呼ぶ。
    * 行単位のキャッシュ更新（T2-3）をここに実装する。
@@ -29,17 +29,11 @@ export interface SheetWriterDependencies {
 }
 
 const defaults: SheetWriterDependencies = {
-  async createClient(env) {
-    const db = createDb(env.DB);
-    const spreadsheetId = await getConfig(db, env, "spreadsheet_id");
-    if (spreadsheetId === undefined) {
-      throw new ConfigError("設定 spreadsheet_id が設定されていません");
-    }
-    return createSheetsClient({
+  createClient: async (env, spreadsheetId) =>
+    createSheetsClient({
       spreadsheetId,
-      tokenProvider: await getGoogleTokenProviderFromEnv(db, env),
-    });
-  },
+      tokenProvider: await getGoogleTokenProviderFromEnv(createDb(env.DB), env),
+    }),
   async afterWrite() {},
 };
 let dependencies = defaults;
@@ -116,7 +110,12 @@ export class SheetWriter extends DurableObject<Bindings> {
     const { createClient, afterWrite } = dependencies;
     let write: RowWrite;
     try {
-      write = await run(await createClient(this.env));
+      // 設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうる
+      const spreadsheetId = this.ctx.id.name;
+      if (spreadsheetId === undefined) {
+        throw new ConfigError("SheetWriter は名前を指定して呼び出してください");
+      }
+      write = await run(await createClient(this.env, spreadsheetId));
     } catch (error) {
       const { code, message } = toParseError(error);
       if (code === PARSE_ERROR_CODES.InternalServerError) {

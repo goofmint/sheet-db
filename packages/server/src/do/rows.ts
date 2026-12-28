@@ -26,6 +26,7 @@ import {
   SheetsApiError,
   type SheetsClient,
   type SheetSnapshot,
+  skipUnnamedData,
 } from "../sheets/index.ts";
 import {
   type CellValue,
@@ -86,10 +87,10 @@ export async function insertRow(
     createdAt,
     updatedAt,
   };
-  const plan = planWrite(snapshot, values);
+  const plan = await planWrite(client, snapshot, values);
   assertUnique(snapshot, plan);
 
-  const { columns } = await extendHeader(client, snapshot, plan, options);
+  const { columns } = await extendHeader(client, plan, options);
   const rowNumber = snapshot.rowCount + 1;
   await writeNewRow(client, sheetName, rowNumber, plan.cells);
   return {
@@ -116,10 +117,10 @@ export async function updateRow(
   const { updatedAt, ...fields } = withUpdateTimestamp(changes);
   const resolved = resolveOperations(fields, snapshot.columns, row);
   const values = { ...validate(resolved, snapshot, "update"), updatedAt };
-  const plan = planWrite(snapshot, values);
+  const plan = await planWrite(client, snapshot, values);
   assertUnique(snapshot, plan, row);
 
-  const { columns } = await extendHeader(client, snapshot, plan, options);
+  const { columns } = await extendHeader(client, plan, options);
   const before = encodeRow(row.values, columns, plan.header.metadata);
   const broken = new Set(row.errors.map(({ column }) => column));
   await client.batchUpdateValues(
@@ -196,6 +197,8 @@ function validate(
 }
 
 interface WritePlan {
+  /** カラムを追加する前の見出し。追加するときは、見出しの無いデータの列を含む。 */
+  base: SheetHeader;
   /** 追加するカラム。フィールド、予約カラムの順に右端へ並ぶ。 */
   newFields: Record<string, ColumnMetadata>;
   newReserved: Record<string, ColumnMetadata>;
@@ -208,10 +211,11 @@ interface WritePlan {
 }
 
 /** 不正な値で見出しだけが書き換わらないよう、何も書く前に行全体を変換する。 */
-function planWrite(
-  { columns, metadata }: SheetHeader,
+async function planWrite(
+  client: SheetsClient,
+  { sheetName, columns, metadata }: SheetHeader,
   values: Record<string, unknown>,
-): WritePlan {
+): Promise<WritePlan> {
   const newFields = inferColumnsFromValues(values, columns);
   // 手作業で作られたシートには、予約カラムが無いことがある
   const newReserved = Object.fromEntries(
@@ -220,12 +224,18 @@ function planWrite(
     ),
   );
   const added = { ...newFields, ...newReserved };
+  const current = { sheetName, columns, metadata };
+  const base =
+    Object.keys(added).length > 0
+      ? await skipUnnamedData(client, current)
+      : current;
   const header = {
-    columns: [...columns, ...Object.keys(added)],
+    columns: [...base.columns, ...Object.keys(added)],
     metadata: { ...metadata, ...added },
   };
   const cells = encodeRow(values, header.columns, header.metadata);
   return {
+    base,
     newFields,
     newReserved,
     header,
@@ -255,11 +265,10 @@ function assertUnique(
 
 async function extendHeader(
   client: SheetsClient,
-  header: SheetHeader,
-  { newFields, newReserved }: WritePlan,
+  { base, newFields, newReserved }: WritePlan,
   { allowAddColumn }: WriteOptions,
 ): Promise<SheetHeader> {
-  const extended = await addColumns(client, header, newFields, {
+  const extended = await addColumns(client, base, newFields, {
     allowAdd: allowAddColumn,
   });
   return addColumns(client, extended, newReserved, {
@@ -287,9 +296,12 @@ async function writeNewRow(
       throw error;
     }
     const { sheets } = await client.getSpreadsheetMeta();
-    const grid = sheets.find(({ title }) => title === sheetName);
+    // 値の読み書きと同じく、シート名の大文字小文字を区別せずに探す
+    const grid = sheets.find(
+      ({ title }) => title.toLowerCase() === sheetName.toLowerCase(),
+    );
     if (!grid || grid.rowCount >= rowNumber) throw error;
-    await client.ensureGridSize(sheetName, {
+    await client.ensureGridSize(grid.title, {
       minRows: rowNumber + ROW_GROWTH - 1,
     });
     await client.updateValues(range, [cells]);
