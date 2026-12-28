@@ -6,6 +6,7 @@ import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { createParseApi } from "../parse-api.ts";
+import { MAX_TRANSPORT_BYTES } from "./body-transport.ts";
 import type { ParseContext } from "./parse.ts";
 
 const APP_ID = crypto.randomUUID();
@@ -325,7 +326,7 @@ describe("本文に認証情報を含む形式", () => {
   it("ヘッダーと本文の両方にあればヘッダーを優先する", async () => {
     const { json } = await send(
       sdkPost(
-        { _ApplicationId: "wrong", _SessionToken: "body" },
+        { _ApplicationId: null, _SessionToken: "body" },
         { "X-Parse-Application-Id": APP_ID, "X-Parse-Session-Token": SESSION },
       ),
     );
@@ -355,6 +356,25 @@ describe("本文に認証情報を含む形式", () => {
       body,
     });
     expect(json).toMatchObject({ route: "POST", contentType: type, body });
+  });
+
+  it("上限を超える本文は、ヘッダーに App ID が無ければ 413 にする", async () => {
+    const { res, json } = await send(
+      sdkPost({ base64: "a".repeat(MAX_TRANSPORT_BYTES) }),
+    );
+    expect(res.status).toBe(413);
+    expect(json).toEqual({ code: 142, error: "Request body is too large." });
+  });
+
+  it("上限を超える本文も、ヘッダーに App ID があればそのまま渡す", async () => {
+    const body = `${"a".repeat(MAX_TRANSPORT_BYTES)}end`;
+    const { res, json } = await send({
+      method: "POST",
+      ...withHeaders({ "Content-Type": "text/plain" }),
+      body,
+    });
+    expect(res.status).toBe(200);
+    expect(json.body === body).toBe(true);
   });
 
   it("UTF-8 でないテキストのバイト列を保つ", async () => {

@@ -17,8 +17,9 @@ export const DEFAULT_PARSE_BASE_PATH = "/parse";
  * Parse 互換 API のルートを登録するアプリを組み立てる。
  * ルートのパスはベースパスを除いて書く（例: `/classes/:className`）。
  *
+ * 返り値に追加したルートは、すべて `parseAuth` による App ID の検証を受ける。
  * メールのリンク先（`/apps/:appId/*`）のようにヘッダーを送れないルートは、
- * `parseAuth` より前に登録すれば App ID の検証を受けない。
+ * この関数の中で `api.use(parseAuth)` より前に登録すること。
  */
 export function createParseApi() {
   const api = new OpenAPIHono<ParseEnv>({ defaultHook: handleValidation });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validationError } from "../errors/index.ts";
 import { BODY_CONTENT_TYPE_HEADER, PARSE_HEADERS } from "./parse-headers.ts";
 
 /** ヘッダーへ移す本文の項目。 */
@@ -41,6 +42,12 @@ const transportSchema = z.object({
   _method: z.enum(["GET", "POST", "PUT", "DELETE"]).optional(),
 } satisfies Record<HeaderField | "_method", z.ZodType>);
 
+/**
+ * 認証前にメモリへ読み込む本文の上限。Parse Server の `maxUploadSize` の
+ * 既定値（20 MB）に合わせている。
+ */
+export const MAX_TRANSPORT_BYTES = 20 * 1024 * 1024;
+
 const JSON_WHITESPACE = new Set([0x20, 0x09, 0x0a, 0x0d]);
 const OPEN_BRACE = 0x7b;
 
@@ -61,6 +68,34 @@ function parseJsonObject(
   }
 }
 
+/**
+ * 本文を `limit` バイトまで読み込む。超えた時点で読み込みを止め、
+ * 読み込み済みの分と残りをつないだストリームを返す。
+ */
+async function readUpTo(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<ArrayBuffer | ReadableStream<Uint8Array>> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(chunks).arrayBuffer();
+    chunks.push(value);
+    size += value.byteLength;
+    if (size > limit) break;
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = chunks.shift() ?? (await reader.read()).value;
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+}
+
 function mayCarryTransport(request: Request): boolean {
   if (request.method !== "POST") return false;
   const mediaType = request.headers.get("content-type")?.split(";")[0];
@@ -78,11 +113,22 @@ export async function normalizeBodyTransport(
   request: Request,
   url: URL,
 ): Promise<Request> {
-  if (!mayCarryTransport(request)) return new Request(url, request);
+  if (!request.body || !mayCarryTransport(request)) {
+    return new Request(url, request);
+  }
 
   const { headers: originalHeaders } = request;
-  const raw = await request.arrayBuffer();
-  const entries = Object.entries(parseJsonObject(raw) ?? {});
+  const raw = await readUpTo(
+    request.body as ReadableStream<Uint8Array>,
+    MAX_TRANSPORT_BYTES,
+  );
+  const tooLarge = raw instanceof ReadableStream;
+  // ヘッダーで認証するリクエスト（ファイルの送信など）は大きくてもそのまま渡す
+  if (tooLarge && !originalHeaders.has(PARSE_HEADERS.applicationId)) {
+    await raw.cancel();
+    throw validationError("Request body is too large.", 413);
+  }
+  const entries = Object.entries((!tooLarge && parseJsonObject(raw)) || {});
   const transport = entries.filter(([key]) => TRANSPORT_FIELDS.has(key));
   if (transport.length === 0) {
     return new Request(url, {
@@ -93,13 +139,20 @@ export async function normalizeBodyTransport(
   }
 
   const { _method: method = "POST", ...fields } = transportSchema.parse(
-    Object.fromEntries(transport),
+    // ヘッダーを優先する項目は、本文の値を検証せずに無視する
+    Object.fromEntries(
+      transport.filter(
+        ([key]) =>
+          !(key in FIELD_HEADERS) ||
+          !originalHeaders.has(FIELD_HEADERS[key as HeaderField]),
+      ),
+    ),
   );
   const headers = new Headers(originalHeaders);
   headers.delete("content-length");
   for (const [field, name] of Object.entries(FIELD_HEADERS)) {
     const value = fields[field as HeaderField];
-    if (value && !headers.has(name)) headers.set(name, value);
+    if (value) headers.set(name, value);
   }
 
   const data = entries.filter(([key]) => !TRANSPORT_FIELDS.has(key));
