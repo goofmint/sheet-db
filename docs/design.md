@@ -417,6 +417,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
 - `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
+メールの送信を依頼するエンドポイントと、メールのリンク先のページは次のように応答する。トークンの扱いは §6.3 を参照。
+
+- `/requestPasswordReset`: 200 で `{}` を返す。該当するユーザーがいなくても同じ応答とし、マスターキー付きの場合だけ 205 を返す。
+- `/verificationEmailRequest`: 200 で `{}` を返す。該当するユーザーがいなければ 205。確認済みなら送らずに 200。`verify_user_emails` が false なら、ユーザーを探さずに 119。
+- どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
+- `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
+- `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。項目の欠落と短すぎるパスワードは 400。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -716,6 +724,21 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
+
+リンクとメールの送信:
+
+- `public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。確認メールのトークンの有効期限も 1 時間とする。`app_name` が未設定なら、本文では `SheetDB` とする。
+- トークンの発行とメールの送信は、応答の後に `waitUntil` で行う。応答時間や送信の失敗から、登録の有無を推測されないようにするため。設定の不足や送信の失敗はログにだけ残す。
+- 新しいリンクを送るときは、同じユーザーと種別の古いトークンを失効させる。使えるのは最後に送ったリンクだけになる。
+- `POST /verificationEmailRequest` の 205 からは登録の有無が分かる。Parse との互換を優先し、サインアップの 203 でも同じことが分かるため許容する。避けたい場合は `verify_user_emails` を false にする（サインアップの 203 は残る）。
+
+リンク先のページ:
+
+- 新しいパスワードは 8 文字以上とする。トークンを消費する前に検証し、短ければ同じトークンでフォームを再表示する。サインアップには最小の長さを設けない（Parse 準拠）。
+- 再設定は、トークンの消費 → `_password_hash` の書き込み → 全セッションと残りのリセットトークンの失効、の順に行う。書き込みに失敗した場合もトークンは戻さず、メールの再送を求める。
+- `verify_user_emails` を false にした後も、送信済みの確認リンクは受け付ける。
+- トークンは宛先のアドレスを記録しない。`email` を変更する処理は、変更前のアドレスに送ったリンクを使えなくするため、そのユーザーの両種別のトークンを失効させること（T6-5）。
+- 差し込む値はすべてエスケープする。応答には `Content-Security-Policy`（スクリプトと外部リソース、フレームへの埋め込みを禁止）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer` を付け、トークンの漏えいを防ぐ。
 
 ```sql
 CREATE TABLE email_tokens (
