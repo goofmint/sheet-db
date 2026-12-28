@@ -1,4 +1,5 @@
 import { createMiddleware } from "hono/factory";
+import type { Principal } from "../acl/index.ts";
 import type { Session } from "../auth/index.ts";
 import { getConfig, getSecret } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
@@ -28,6 +29,8 @@ export interface ParseEnv extends AppEnv {
     parse: ParseContext;
     /** 検証済みのセッション。`resolveSession` / `requireSession` が設定する。 */
     session?: Session;
+    /** ACL を評価する主体。`principalFromContext` が設定する。 */
+    principal?: Promise<Principal>;
   };
 }
 
