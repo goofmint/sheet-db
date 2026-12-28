@@ -1,0 +1,456 @@
+# SheetDB 基本設計
+
+最終更新: 2026-12-28
+
+`docs/requirements.md` の要件を実現するための設計。要件 §12 の確定事項を反映している。
+
+## 1. アーキテクチャ
+
+```
+ Parse SDK / REST クライアント
+          │  X-Parse-Application-Id / X-Parse-Session-Token / X-Parse-Master-Key
+          ▼
+ ┌──────────────────────────── Cloudflare ────────────────────────────┐
+ │  Workers (Hono)                                                     │
+ │   ├ 認証ミドルウェア（セッション / マスターキー / Auth0 JWT）        │
+ │   ├ Parse 互換ルーター（/classes, /users, /login, /roles, /files…） │
+ │   ├ ACL 評価                                                         │
+ │   ├ キャッシュ層 ──────────────▶ D1（cache_sheets / cache_rows）     │
+ │   ├ シート書き込み ───▶ Durable Object（スプレッドシート単位で直列化）│
+ │   └ ファイル層 ──────────────▶ S3 互換（R2 含む）/ Google Drive       │
+ │  D1: configs / sessions / cache_*                                   │
+ │  Cron Trigger: 期限切れキャッシュの先回り更新（任意）                │
+ └──────────────┬──────────────────────────────────────────────────────┘
+                │ Google Sheets API v4（OAuth リフレッシュトークン）
+                ▼
+        Google スプレッドシート（正本）
+```
+
+- 正本（source of truth）は常に Google スプレッドシート。D1 は設定・セッション・キャッシュのみを持つ。
+- 1 デプロイ（Worker）= 1 スプレッドシート = 1 Parse アプリケーション（Application ID）。セルフホスト単一テナントのみを対象とし、D1 のテーブルに `app_id` は持たない（要件 §12 #12）。
+
+### 1.1 技術スタック
+
+| 領域 | 採用 |
+|---|---|
+| 言語 | TypeScript |
+| API | Hono（Workers）、`@hono/zod-openapi` でドキュメントと入力検証 |
+| DB | Cloudflare D1 + Drizzle ORM |
+| 書き込み直列化 | Durable Objects（スプレッドシート ID ごとに 1 インスタンス） |
+| ファイル | S3 互換ストレージ（R2 含む。`aws4fetch` で署名）/ Google Drive API |
+| メール | Cloudflare Email Service（パスワードリセット、メール確認） |
+| 暗号 | WebCrypto（PBKDF2-SHA256 によるパスワードハッシュ、AES-GCM による秘匿設定の暗号化） |
+| CLI | Node.js（`@sheetdb/cli`、`npx sheetdb init`） |
+| テスト | Vitest + `@cloudflare/vitest-pool-workers` |
+
+### 1.2 リポジトリ構成（案）
+
+```
+sheet-db/
+├ docs/                    要件・設計
+├ packages/
+│  ├ server/               Worker 本体（Hono）
+│  │  ├ src/
+│  │  │  ├ routes/         Parse 互換エンドポイント
+│  │  │  ├ middleware/     認証・エラー・CORS
+│  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
+│  │  │  ├ cache/          D1 キャッシュ、SWR
+│  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
+│  │  │  ├ query/          Parse where → SQL 変換
+│  │  │  ├ files/          S3 互換 / Google Drive ストレージ
+│  │  │  ├ schema/         2 行目メタデータの解析・検証・既定値適用
+│  │  │  ├ auth/           パスワード、セッション、Auth0
+│  │  │  ├ email/          メール送信（パスワードリセット、メール確認）
+│  │  │  └ setup/          CLI から呼ばれるセットアップ用エンドポイント
+│  │  ├ drizzle/           マイグレーション
+│  │  └ wrangler.toml
+│  ├ cli/                  セットアップウィザード
+│  └ shared/               型定義・定数（ACL カラム名、エラーコード）
+└ CLAUDE.md
+```
+
+Kagaribi は使わず、Hono + Wrangler 直の構成とする。旧 `app/`（Kagaribi 構成）は削除を確定する（要件 §12 #11）。
+
+## 2. スプレッドシートの構造
+
+### 2.1 行とカラム
+
+- 1 行目: カラム名。2 行目: カラムメタデータ（JSON）。3 行目以降: データ行。
+- 空欄行（全セルが空）は削除済みとして無視する。
+- 予約カラム（全シート共通、自動生成時に作成）:
+
+| カラム | 型 | 説明 |
+|---|---|---|
+| `objectId` | string | 10 文字の英数字。Parse と同形式 |
+| `createdAt` | ISO 8601 文字列 | 作成日時（UTC） |
+| `updatedAt` | ISO 8601 文字列 | 更新日時（UTC） |
+| `_public_read` | TRUE/FALSE | 誰でも読める |
+| `_public_update` | TRUE/FALSE | 誰でも更新できる |
+| `_public_delete` | TRUE/FALSE | 誰でも削除できる |
+| `_users_read` | JSON 配列 | 読めるユーザーの objectId |
+| `_users_update` | JSON 配列 | 更新できるユーザーの objectId |
+| `_users_delete` | JSON 配列 | 削除できるユーザーの objectId |
+| `_groups_read` | JSON 配列 | 読めるグループ名 |
+| `_groups_update` | JSON 配列 | 更新できるグループ名 |
+| `_groups_delete` | JSON 配列 | 削除できるグループ名 |
+
+ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作>`（要件 §12 #10）。
+
+- シート名の制約: 英数字とアンダースコア。`_` 始まりはシステム予約で API からは作成不可。
+- 新規フィールドを含む書き込みがあった場合、ヘッダー行にカラムを追加し、2 行目には値から推定した `{"type": ...}` を書き込む（Parse のスキーマレス挙動に合わせる）。設定 `allow_add_column_via_api` で禁止可能。
+
+### 2.1.1 カラムメタデータ（2 行目）
+
+各カラムの 2 行目セルに 1 つの JSON オブジェクトを置く。空セルは制約なし（型は値から推定）。
+
+```json
+{"type": "string", "required": true, "unique": true, "format": "^[a-z0-9_]+$"}
+{"type": "number", "min": 0, "max": 100, "default": 0}
+{"type": "geopoint", "required": true}
+```
+
+| キー | 意味 |
+|---|---|
+| `type` | `string` `number` `boolean` `date` `array` `object` `pointer` `file` `geopoint` |
+| `required` | 作成時に必須。更新で `Delete` 操作による削除を拒否 |
+| `unique` | シート内で一意（`cache_rows` に対する検索で判定。Durable Object 内で直列化） |
+| `default` | 作成時に値が無ければ適用 |
+| `min` / `max` | `number` は値の範囲、`string` は文字数、`array` は要素数 |
+| `format` | `string` に対する正規表現 |
+
+- 検証エラーは Parse の 111（IncorrectType）、142（ValidationError）相当で返す。
+- 予約カラムのメタデータは固定（`objectId`: `{"type":"string","required":true,"unique":true}`、`_public_read`: `{"type":"boolean","default":false}` など）。
+- メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
+
+### 2.2 値のエンコード
+
+セルは文字列・数値・真偽値しか持てないため、以下の規則で保存する。
+
+| JSON 値 | セル |
+|---|---|
+| string | そのまま |
+| number / boolean | ネイティブ値 |
+| null / undefined | 空セル |
+| `{__type: "Date", iso}` | ISO 8601 文字列 |
+| `{__type: "Pointer", className, objectId}` | JSON 文字列 |
+| `{__type: "File", name, url}` | JSON 文字列 |
+| `{__type: "GeoPoint", latitude, longitude}` | JSON 文字列 |
+| 配列 / オブジェクト | JSON 文字列 |
+
+読み出し時は 2 行目の `type` に従って復元する。`type` が無いカラムは、セルが `{` または `[` で始まり JSON としてパースできれば構造化値、ISO 8601 に一致すれば `Date`、それ以外は文字列・数値・真偽値のネイティブ値として扱う。
+
+### 2.3 `_Users`
+
+`objectId, username, email, emailVerified, _password_hash, authData, createdAt, updatedAt` + ACL カラム。
+
+- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式。レスポンスには含めない。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
+
+### 2.4 `_Groups`
+
+`objectId, name, users, groups, createdAt, updatedAt` + ACL カラム。
+
+- `name`: 一意。ACL の `_groups_*` から参照されるキー。
+- `users`: メンバーの objectId の JSON 配列。
+- `groups`: 子グループ名の JSON 配列（Parse の Role 継承に対応。初期は 1 段のみ解決）。
+
+### 2.5 `_Files`
+
+`objectId, name, originalName, url, size, contentType, storageKey, provider, createdAt, updatedAt` + ACL カラム。
+
+- `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
+- `originalName`: アップロード時のファイル名。
+- `url`: ストレージ直結の配信 URL。
+
+## 3. ACL
+
+### 3.1 Parse ACL とカラムの対応
+
+Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` / `delete` の 3 種類を持つ。
+
+```json
+{
+  "*":            { "read": true },
+  "u7Hk2mQp9a":   { "read": true, "write": true },
+  "role:editors": { "read": true, "write": true }
+}
+```
+
+上記は次のように保存する。
+
+| カラム | 値 |
+|---|---|
+| `_public_read` | TRUE |
+| `_public_update` / `_public_delete` | FALSE |
+| `_users_read` / `_users_update` / `_users_delete` | `["u7Hk2mQp9a"]` |
+| `_groups_read` / `_groups_update` / `_groups_delete` | `["editors"]` |
+
+- 書き込み: `write: true` → update と delete の両方に付与。
+- 読み出し: update と delete が両方あれば `write: true`。片方だけの場合（シート上で直接編集されたケース）は `write: false` とし、SheetDB 拡張として `update` / `delete` キーをそのまま返す。
+- `role:` プレフィックスは Parse 互換のため受け付け、内部では `_Groups.name` に対応させる。
+
+`"*"` の `write` も同様に `_public_update` と `_public_delete` の両方へ展開する。
+
+### 3.2 評価順序
+
+1. マスターキー付きなら許可。
+2. `_public_<op>` が TRUE なら許可。
+3. 認証済みユーザーが所属するグループ名が `_groups_<op>` に含まれれば許可。
+4. ユーザーの objectId が `_users_<op>` に含まれれば許可。
+5. それ以外は拒否（読み取りクエリでは結果から除外、単体取得・更新・削除では 101 を返す）。
+
+グループ所属は `_Groups` キャッシュから解決し、セッションごとにリクエスト内でメモ化する。
+
+### 3.3 新規オブジェクトの既定 ACL
+
+リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
+
+## 4. Parse 互換 API
+
+### 4.1 共通
+
+- ベースパスは設定可能（既定 `/parse`）。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
+- ヘッダー:
+  - `X-Parse-Application-Id`: 必須。設定値と一致しなければ 403。
+  - `X-Parse-REST-API-Key`: 任意（設定で必須化可能）。
+  - `X-Parse-Master-Key`: マスターキー。ACL バイパス。
+  - `X-Parse-Session-Token`: セッション。
+  - `X-Parse-Revocable-Session`: 受け付けるが常に revocable。
+- JavaScript SDK が本文に `_ApplicationId` などを含めて POST する形式（`_method` による上書き含む）にも対応する。
+- レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
+- エラーは `{"code": <number>, "error": "<message>"}`。
+
+### 4.2 エンドポイント
+
+| メソッド | パス | 内容 |
+|---|---|---|
+| POST | `/classes/:className` | 作成。`objectId`、`createdAt` を返す |
+| GET | `/classes/:className` | クエリ |
+| GET | `/classes/:className/:objectId` | 単体取得 |
+| PUT | `/classes/:className/:objectId` | 更新。`updatedAt` を返す |
+| DELETE | `/classes/:className/:objectId` | 削除（行を空欄化）。削除済み・存在しない場合は 101 |
+| POST | `/users` | サインアップ（`username` / `password` または `authData`） |
+| GET, POST | `/login` | ログイン。`sessionToken` を返す |
+| POST | `/logout` | セッション削除 |
+| POST | `/requestPasswordReset` | パスワードリセットメールの送信（`email`） |
+| POST | `/verificationEmailRequest` | メール確認メールの再送（`email`） |
+| GET, POST | `/apps/:appId/request_password_reset` | リセットリンク先のフォームと新パスワードの受け付け |
+| GET | `/apps/:appId/verify_email` | メール確認リンク先 |
+| GET | `/users/me` | セッションのユーザー |
+| GET, PUT, DELETE | `/users/:objectId` | ユーザー操作（`_Users` に対する ACL を適用） |
+| GET | `/users` | ユーザー一覧（クエリ） |
+| POST, GET | `/roles` | グループ作成・一覧（`_Groups`） |
+| GET, PUT, DELETE | `/roles/:objectId` | グループ操作 |
+| POST | `/files/:fileName` | アップロード。`{"name","url"}` を返す（`name` はハッシュ化後のファイル名、`url` はストレージ直結） |
+| DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
+| POST | `/batch` | 最大 50 リクエストの一括実行 |
+| GET | `/sessions/me` | 現在のセッション |
+| GET | `/health` | ヘルスチェック |
+| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+
+`/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
+`/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
+
+### 4.3 クエリ
+
+- `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
+- 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
+- 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
+- `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
+- `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
+- ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
+
+### 4.4 原子操作
+
+`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。
+
+### 4.5 エラーコード（抜粋）
+
+| code | 意味 |
+|---|---|
+| 1 | 内部エラー |
+| 101 | オブジェクトが存在しない / ログイン失敗 |
+| 102 | 不正なクエリ |
+| 103 | 不正なクラス名（`_` 始まりなど） |
+| 105 | 不正なキー名 |
+| 111 / 142 | 型不一致 / メタデータによる検証エラー |
+| 119 | 権限なし / 未対応操作 |
+| 141 | 設定によりシート作成が禁止されている |
+| 200 / 201 | username / password 未指定 |
+| 204 / 205 | email 未指定 / email に該当するユーザーなし |
+| 202 / 203 | username / email 重複 |
+| 206 / 209 | セッション未指定 / 無効 |
+
+## 5. キャッシュ
+
+### 5.1 D1 テーブル
+
+```sql
+CREATE TABLE cache_sheets (
+  sheet_name        TEXT PRIMARY KEY,
+  columns           TEXT NOT NULL,          -- ヘッダー行の JSON 配列
+  row_count         INTEGER NOT NULL,       -- 最終行番号（空欄行含む）
+  fetched_at        INTEGER NOT NULL,
+  expires_at        INTEGER NOT NULL,
+  refresh_started_at INTEGER                -- 二重更新防止
+);
+
+CREATE TABLE cache_rows (
+  sheet_name    TEXT NOT NULL,
+  object_id     TEXT NOT NULL,
+  row_number    INTEGER NOT NULL,
+  data          TEXT NOT NULL,              -- ACL 以外のフィールドの JSON
+  public_read   INTEGER NOT NULL DEFAULT 0,
+  public_update INTEGER NOT NULL DEFAULT 0,
+  public_delete INTEGER NOT NULL DEFAULT 0,
+  users_read    TEXT NOT NULL DEFAULT '[]',
+  users_update  TEXT NOT NULL DEFAULT '[]',
+  users_delete  TEXT NOT NULL DEFAULT '[]',
+  groups_read   TEXT NOT NULL DEFAULT '[]',
+  groups_update TEXT NOT NULL DEFAULT '[]',
+  groups_delete TEXT NOT NULL DEFAULT '[]',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (sheet_name, object_id)
+);
+CREATE INDEX cache_rows_sheet_row ON cache_rows (sheet_name, row_number);
+CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
+```
+
+行単位で保持することで、クエリを SQL で実行でき、書き込み時に該当行だけ差し替えられる。
+
+### 5.2 読み取りフロー（stale-while-revalidate）
+
+1. `cache_sheets` を引く。
+2. 無ければ同期で Sheets API から全行を取得し、`cache_rows` を置き換えてから応答する。
+3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
+4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす。
+
+TTL は設定 `cache_ttl_seconds`（既定 1800）。
+
+### 5.3 書き込みフロー
+
+1. ACL を評価（更新・削除は対象行の最新キャッシュ、キャッシュが無ければ同期取得）。
+2. Durable Object（スプレッドシート単位）へ処理を委譲し、同一シートへの書き込みを直列化する。
+3. 作成: `row_count + 1` の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
+4. 更新: 対象 `row_number` の該当セルのみ `values.batchUpdate`。新規カラムがあればヘッダー行を先に拡張。
+5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。
+6. Sheets API 成功後、`cache_rows` の該当行を即時反映して応答する。全体の再取得はしない。
+
+### 5.4 Sheets API のクォータ
+
+- 読み取りは TTL で、書き込みは 1 操作 1〜2 リクエストに抑える。
+- 429 / 5xx は指数バックオフで最大 3 回再試行し、それでも失敗すれば 1（内部エラー）を返す。
+
+## 6. 認証
+
+### 6.1 ID / パスワード
+
+- サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
+- ログイン: `_Users` キャッシュから `username` で検索、ハッシュ照合。失敗時は 101。
+- セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
+
+```sql
+CREATE TABLE sessions (
+  token          TEXT PRIMARY KEY,
+  user_object_id TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  expires_at     INTEGER NOT NULL
+);
+CREATE INDEX sessions_user ON sessions (user_object_id);
+```
+
+### 6.2 Auth0
+
+- クライアントは Auth0 SDK でログインし、ID トークンを `authData.auth0 = { id: "<sub>", id_token: "<jwt>" }` として `POST /users` に送る。
+- サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
+- Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
+
+### 6.3 パスワードリセット・メール確認
+
+- メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
+- `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
+- `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
+- サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
+- 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
+
+### 6.4 マスターキー
+
+`X-Parse-Master-Key` が設定値と一致すれば ACL を無視する。マスターキーは Workers Secret（`MASTER_KEY`）として保持し、比較はタイミング安全に行う。
+
+## 7. ファイル
+
+ストレージは `StorageProvider` インターフェース（`put` / `get` / `delete` / `publicUrl`）で抽象化し、設定 `storage_provider` で切り替える。
+
+- `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
+- `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
+
+共通の流れ:
+
+- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+- 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
+- `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
+- 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
+
+## 8. セットアップ
+
+### 8.1 CLI ウィザード（`npx sheetdb init`）
+
+1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
+2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
+3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
+4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。
+5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
+6. 任意: Auth0 ドメイン / クライアント ID。
+7. キャッシュ TTL、API からのシート作成可否などの既定設定。
+8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
+9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
+10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
+
+### 8.2 Google の Web 画面
+
+1. `/setup` はセットアップトークンが有効な間だけ応答する。
+2. Google OAuth 同意（スコープ: `https://www.googleapis.com/auth/drive.file`。Picker で選んだファイルにのみアクセスできる最小スコープ）。
+3. Google Picker でスプレッドシートを選択。
+4. リフレッシュトークンを AES-GCM で暗号化して D1 `configs` に保存。スプレッドシート ID も保存。
+5. Google Drive を選んだ場合は Picker で保存先フォルダを選択し、フォルダ ID を保存。
+6. `_Users` / `_Groups` / `_Files` が無ければヘッダー行とメタデータ行付きで作成。既にある場合は必須カラムのうち欠けているものをヘッダー行末尾に追加し、2 行目にメタデータを書き込む（既存の行は変更しない）。
+7. セットアップトークンを失効させ、完了を表示。
+
+### 8.3 設定（D1 `configs`）
+
+| key | 既定 | 説明 |
+|---|---|---|
+| `spreadsheet_id` | - | 対象スプレッドシート |
+| `google_refresh_token` | - | 暗号化済み |
+| `cache_ttl_seconds` | 1800 | キャッシュ TTL |
+| `allow_create_sheet_via_api` | true | API からのシート作成 |
+| `allow_add_column_via_api` | true | API からのカラム追加 |
+| `default_acl` | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠） |
+| `session_ttl_seconds` | 31536000 | セッション有効期間 |
+| `query_limit_max` | 1000 | `limit` の上限 |
+| `max_file_size_bytes` | 52428800 | ファイル上限 |
+| `storage_provider` | `s3` | `s3` / `google_drive` |
+| `s3_endpoint` / `s3_bucket` / `s3_region` | - | S3 互換接続先（R2 含む） |
+| `s3_public_base_url` | - | ストレージ直結の配信 URL のベース（R2 カスタムドメインなど） |
+| `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
+| `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
+| `google_drive_folder_id` | - | Drive 保存先フォルダ |
+| `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
+| `auth0_domain` / `auth0_client_id` | - | Auth0 |
+
+Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
+
+## 9. テスト方針
+
+- ユニット: ACL 変換・評価、2 行目メタデータの検証と既定値適用、値のエンコード、where → SQL 変換、位置情報クエリ、パスワードハッシュ、ファイル名のハッシュ化、メールトークン。
+- 統合: `@cloudflare/vitest-pool-workers` で D1 / R2 / Durable Object を含めて実行。Sheets API はテスト用スプレッドシートに対して実行する（CI では秘匿情報をシークレットで注入）。
+- 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
+
+## 10. 今後の拡張候補
+
+- `Relation` 型、全文検索（`$text`）
+- Cloud Functions 相当（Workers 上のフック）
+- LiveQuery 相当（Durable Objects + WebSocket）
+- `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）
