@@ -525,7 +525,10 @@ describe("PUT /users/:objectId", () => {
     [111, { username: 1 }],
     [111, { email: 1 }],
     [111, { score: "x" }],
+    [111, { emailVerified: "true" }],
+    [111, { emailVerified: { __op: "Delete" } }],
     [119, { emailVerified: true }],
+    [119, { emailVerified: null }],
     [125, { email: "not-an-address" }],
     [142, { ACL: { bad: { read: true } } }],
     [200, { username: "" }],
@@ -686,6 +689,13 @@ describe("メールアドレスの変更", () => {
       expect(mail).not.toHaveBeenCalled();
     },
   );
+
+  it("確認が必要なら、マスターキーで null を指定しても FALSE にする", async () => {
+    const mail = await enableVerification();
+    await put(ALICE, { email: address, emailVerified: null }, master);
+    expect(rowOf(3)).toMatchObject({ email: address, emailVerified: false });
+    expect(mail).toHaveBeenCalledOnce();
+  });
 
   it("マスターキーで確認済みにしたアドレスには送らない", async () => {
     const mail = await enableVerification();

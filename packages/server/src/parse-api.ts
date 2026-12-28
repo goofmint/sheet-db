@@ -13,6 +13,7 @@ import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { classes } from "./routes/classes.ts";
 import { usersCrud } from "./routes/users-crud.ts";
+import { users } from "./routes/users.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
@@ -48,6 +49,7 @@ export function createParseApi() {
   api.use(parseAuth);
   api.route("/", auth);
   api.route("/", usersCrud);
+  api.route("/", users);
   api.route("/", classes);
   return api;
 }

@@ -1,19 +1,14 @@
-import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
 import type { CacheContext } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
-import { sendVerificationEmail } from "../email/templates.ts";
+import { sendVerificationEmail } from "../email/verification.ts";
 // index.ts は送信用の cloudflare:email も読み込むため、必要なモジュールだけを読み込む
 import { revokeUserEmailTokens } from "../email/tokens.ts";
 import type { Bindings } from "../env.ts";
-import {
-  emailTaken,
-  logInternalError,
-  ParseError,
-  usernameTaken,
-} from "../errors/index.ts";
+import { logInternalError } from "../errors/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "./index.ts";
+import { toTakenError } from "./signup.ts";
 
 export interface UserChanges {
   /** 空でないこと。 */
@@ -24,7 +19,8 @@ export interface UserChanges {
   email?: string | null | undefined;
   /**
    * その他のフィールドと ACL カラム。原子操作も指定できる。
-   * クライアントが送った `_` 始まりのキーは事前に拒否すること。
+   * クライアントが送った `_` 始まりのキーと、真偽値でも `null` でもない `emailVerified` は
+   * 事前に拒否すること。
    */
   fields: Readonly<Record<string, unknown>>;
 }
@@ -32,19 +28,6 @@ export interface UserChanges {
 export interface UpdateUserOptions {
   /** パスワードを変更しても失効させないセッション。 */
   keepSessionToken?: string | undefined;
-}
-
-/** 書き込み時の一意制約の違反（142）を、`username` なら 202、`email` なら 203 にする。 */
-// TODO(T3-10): サインアップ（T6-3）の同じ変換と共通化する
-function toTakenError(error: unknown): unknown {
-  if (
-    error instanceof ParseError &&
-    error.code === PARSE_ERROR_CODES.ValidationError
-  ) {
-    if (error.message === "username must be unique.") return usernameTaken();
-    if (error.message === "email must be unique.") return emailTaken();
-  }
-  return error;
 }
 
 /** 変更後のアドレスに確認メールを送る。 */
@@ -107,9 +90,10 @@ export async function updateUser(
       {
         // 変更前のアドレスの確認結果を引き継がない。確認メールを送らないなら空欄にする
         ...(emailChanged && {
-          emailVerified: needsVerification ? false : { __op: "Delete" },
+          emailVerified: { __op: "Delete" },
         }),
         ...fields,
+        ...(needsVerification && { emailVerified: false }),
         ...(username !== undefined && { username }),
         ...(email !== undefined && { email }),
         ...(password !== undefined && {

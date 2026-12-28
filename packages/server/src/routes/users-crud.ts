@@ -42,9 +42,10 @@ import {
 import { assertSheetName } from "../sheets/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
 import { updateUser } from "../users/update.ts";
+import { assertNoReservedKeys } from "./classes.ts";
 
 // TODO(T3-10): classes.ts と重複する補助関数（sheetNameOf、fieldListSchema、
-// assertNoReservedKeys、operationResults）を共通のモジュールにまとめる
+// operationResults）を共通のモジュールにまとめる
 
 /** サブクエリのクラス名に対応するシート名を返す。使えない名前なら 103。 */
 function sheetNameOf(className: string): string {
@@ -195,6 +196,11 @@ const UpdateUserSchema = z
           "メールアドレス。空文字列、`null`、`Delete` 操作なら削除する",
         example: "alice@example.com",
       }),
+    // 原子操作を通すと、確認の要否の判定とずれる
+    emailVerified: z.boolean().nullish().openapi({
+      description:
+        "メールを確認済みか。`null` なら空欄にする。指定にはマスターキーが必要",
+    }),
   })
   .openapi({
     description:
@@ -382,10 +388,7 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
       objectId: bodyId,
       ...fields
     } = c.req.valid("json");
-    const reserved = Object.keys(fields).find((key) => key.startsWith("_"));
-    if (reserved !== undefined) {
-      throw invalidKeyName(`Invalid key name: ${reserved}`);
-    }
+    assertNoReservedKeys(fields);
     if (bodyId !== undefined && bodyId !== objectId) {
       throw invalidKeyName("objectId cannot be changed.");
     }
@@ -394,7 +397,7 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
       throw unsupportedService();
     }
     // 自分で確認済みにして、メールの確認を回避できないようにする
-    if (Object.hasOwn(fields, "emailVerified") && !isMaster) {
+    if (fields.emailVerified !== undefined && !isMaster) {
       throw operationForbidden(
         "Clients aren't allowed to manually update email verification.",
       );
