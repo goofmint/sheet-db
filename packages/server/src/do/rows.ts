@@ -1,0 +1,297 @@
+import type { ColumnMetadata } from "@sheetdb/shared";
+import {
+  fromValidationIssues,
+  objectNotFound,
+  validationError,
+} from "../errors/index.ts";
+import {
+  generateObjectId,
+  withCreateTimestamps,
+  withUpdateTimestamp,
+} from "../parse/index.ts";
+import {
+  RESERVED_COLUMN_METADATA,
+  validateObject,
+  type ValidationMode,
+} from "../schema/index.ts";
+import {
+  addColumns,
+  cellRef,
+  inferColumnsFromValues,
+  quoteSheetName,
+  rangeRef,
+  readSheet,
+  type SheetHeader,
+  type SheetRow,
+  SheetsApiError,
+  type SheetsClient,
+  type SheetSnapshot,
+} from "../sheets/index.ts";
+import {
+  type CellValue,
+  decodeRow,
+  encodeRow,
+  type ParseValue,
+} from "../sheets/values.ts";
+import { canonicalJson } from "../utils/canonical-json.ts";
+import { resolveOperations } from "./operations.ts";
+
+/** グリッドの行が足りないときに、まとめて用意する行数。 */
+const ROW_GROWTH = 1000;
+
+export interface WriteOptions {
+  /** 設定 `allow_add_column_via_api` の値。 */
+  allowAddColumn: boolean;
+}
+
+/** シートに反映済みの 1 行分の変更。 */
+export interface RowWrite {
+  operation: "create" | "update" | "delete";
+  sheetName: string;
+  objectId: string;
+  /** シート上の行番号（1 始まり）。 */
+  rowNumber: number;
+  /**
+   * 書き込み後の行全体（ACL カラムを含み、値の無いカラムは含まない）。
+   * シートから読み直したときと同じ形式。削除では空。
+   */
+  values: Record<string, ParseValue>;
+  /** 書き込み後の見出し。添字がシートの列番号に対応する。 */
+  columns: string[];
+  /** 書き込み後の最終行番号（空欄行を含む）。 */
+  rowCount: number;
+}
+
+/*
+ * 以下の関数は、シートの読み込みから書き込みまでの間に他の書き込みが入らないことを前提とする。
+ * `SheetWriter` の直列化の中だけで呼ぶ。
+ */
+
+/** 最終行の次の行にオブジェクトを書く。`objectId` と日時はここで決める。 */
+export async function insertRow(
+  client: SheetsClient,
+  sheetName: string,
+  input: Readonly<Record<string, unknown>>,
+  options: WriteOptions,
+): Promise<RowWrite> {
+  const snapshot = await readSheet(client, sheetName);
+  const ids = new Set(snapshot.rows.map((row) => row.objectId));
+  let objectId = generateObjectId();
+  while (ids.has(objectId)) objectId = generateObjectId();
+
+  const { createdAt, updatedAt, ...fields } = withCreateTimestamps(input);
+  const resolved = resolveOperations(fields, snapshot.columns);
+  const values = {
+    ...validate({ ...resolved, objectId }, snapshot, "create"),
+    createdAt,
+    updatedAt,
+  };
+  const plan = planWrite(snapshot, values);
+  assertUnique(snapshot, plan);
+
+  const { columns } = await extendHeader(client, snapshot, plan, options);
+  const rowNumber = snapshot.rowCount + 1;
+  await writeNewRow(client, sheetName, rowNumber, plan.cells);
+  return {
+    operation: "create",
+    sheetName,
+    objectId,
+    rowNumber,
+    values: plan.values,
+    columns,
+    rowCount: rowNumber,
+  };
+}
+
+/** `changes` のカラムのうち、値が変わるセルだけを書く。行が無ければ 101。 */
+export async function updateRow(
+  client: SheetsClient,
+  sheetName: string,
+  objectId: string,
+  changes: Readonly<Record<string, unknown>>,
+  options: WriteOptions,
+): Promise<RowWrite> {
+  const snapshot = await readSheet(client, sheetName);
+  const row = findRow(snapshot, objectId);
+  const { updatedAt, ...fields } = withUpdateTimestamp(changes);
+  const resolved = resolveOperations(fields, snapshot.columns, row);
+  const values = { ...validate(resolved, snapshot, "update"), updatedAt };
+  const plan = planWrite(snapshot, values);
+  assertUnique(snapshot, plan, row);
+
+  const { columns } = await extendHeader(client, snapshot, plan, options);
+  const before = encodeRow(row.values, columns, plan.header.metadata);
+  const broken = new Set(row.errors.map(({ column }) => column));
+  await client.batchUpdateValues(
+    columns.flatMap((column, index) => {
+      const cell = plan.cells[index] ?? "";
+      const changed =
+        Object.hasOwn(values, column) &&
+        (cell !== before[index] || broken.has(column));
+      return changed
+        ? [
+            {
+              range: cellRef(sheetName, index, row.rowNumber),
+              values: [[cell]],
+            },
+          ]
+        : [];
+    }),
+  );
+  return {
+    operation: "update",
+    sheetName,
+    objectId,
+    rowNumber: row.rowNumber,
+    values: Object.fromEntries([
+      ...Object.entries(row.values).filter(
+        ([column]) => !Object.hasOwn(values, column),
+      ),
+      ...Object.entries(plan.values),
+    ]),
+    columns,
+    rowCount: snapshot.rowCount,
+  };
+}
+
+/** 行番号を保つため、行を消さずに全セルを空にする。行が無ければ 101。 */
+export async function clearRow(
+  client: SheetsClient,
+  sheetName: string,
+  objectId: string,
+): Promise<RowWrite> {
+  const snapshot = await readSheet(client, sheetName);
+  const { rowNumber } = findRow(snapshot, objectId);
+  // カラム名の無い列に値が残ると空欄行にならないため、列を限定しない
+  await client.clearValues(
+    `${quoteSheetName(sheetName)}!${rowNumber}:${rowNumber}`,
+  );
+  return {
+    operation: "delete",
+    sheetName,
+    objectId,
+    rowNumber,
+    values: {},
+    columns: snapshot.columns,
+    rowCount: snapshot.rowCount,
+  };
+}
+
+function findRow(snapshot: SheetSnapshot, objectId: string): SheetRow {
+  const row = snapshot.rows.find(
+    (candidate) => candidate.objectId === objectId,
+  );
+  if (!row) throw objectNotFound();
+  return row;
+}
+
+function validate(
+  values: Record<string, unknown>,
+  { metadata }: SheetHeader,
+  mode: ValidationMode,
+): Record<string, unknown> {
+  const result = validateObject(values, metadata, { mode });
+  if (!result.ok) throw fromValidationIssues(result.errors);
+  return result.values;
+}
+
+interface WritePlan {
+  /** 追加するカラム。フィールド、予約カラムの順に右端へ並ぶ。 */
+  newFields: Record<string, ColumnMetadata>;
+  newReserved: Record<string, ColumnMetadata>;
+  /** カラムを追加した後の見出し。 */
+  header: Pick<SheetHeader, "columns" | "metadata">;
+  /** `header.columns` の並びのセル。 */
+  cells: CellValue[];
+  /** 書き込む値を、シートから読み直したときの形式にしたもの。 */
+  values: Record<string, ParseValue>;
+}
+
+/** 不正な値で見出しだけが書き換わらないよう、何も書く前に行全体を変換する。 */
+function planWrite(
+  { columns, metadata }: SheetHeader,
+  values: Record<string, unknown>,
+): WritePlan {
+  const newFields = inferColumnsFromValues(values, columns);
+  // 手作業で作られたシートには、予約カラムが無いことがある
+  const newReserved = Object.fromEntries(
+    Object.entries<ColumnMetadata>(RESERVED_COLUMN_METADATA).filter(
+      ([name]) => Object.hasOwn(values, name) && !columns.includes(name),
+    ),
+  );
+  const added = { ...newFields, ...newReserved };
+  const header = {
+    columns: [...columns, ...Object.keys(added)],
+    metadata: { ...metadata, ...added },
+  };
+  const cells = encodeRow(values, header.columns, header.metadata);
+  return {
+    newFields,
+    newReserved,
+    header,
+    cells,
+    values: decodeRow(cells, header.columns, header.metadata).values,
+  };
+}
+
+/** `unique` のカラムの値が、`self` 以外の行と重複していれば 142。値が無ければ重複とみなさない。 */
+function assertUnique(
+  { rows, metadata }: SheetSnapshot,
+  { values }: WritePlan,
+  self?: SheetRow,
+): void {
+  for (const [column, value] of Object.entries(values)) {
+    if (!Object.hasOwn(metadata, column) || !metadata[column]?.unique) continue;
+    const key = canonicalJson(value);
+    const duplicated = rows.some(
+      (row) =>
+        row !== self &&
+        Object.hasOwn(row.values, column) &&
+        canonicalJson(row.values[column]) === key,
+    );
+    if (duplicated) throw validationError(`${column} must be unique.`);
+  }
+}
+
+async function extendHeader(
+  client: SheetsClient,
+  header: SheetHeader,
+  { newFields, newReserved }: WritePlan,
+  { allowAddColumn }: WriteOptions,
+): Promise<SheetHeader> {
+  const extended = await addColumns(client, header, newFields, {
+    allowAdd: allowAddColumn,
+  });
+  return addColumns(client, extended, newReserved, {
+    allowAdd: true,
+    system: true,
+  });
+}
+
+/** 行を書く。グリッドの行が足りなければ、広げてから書き直す。 */
+async function writeNewRow(
+  client: SheetsClient,
+  sheetName: string,
+  rowNumber: number,
+  cells: CellValue[],
+): Promise<void> {
+  const range = rangeRef(sheetName, 0, rowNumber, cells.length - 1, rowNumber);
+  try {
+    await client.updateValues(range, [cells]);
+  } catch (error) {
+    // 毎回グリッドの大きさを調べるとクォータを使うため、拒否されたときだけ確かめる
+    if (
+      !(error instanceof SheetsApiError) ||
+      error.reason !== "invalid_request"
+    ) {
+      throw error;
+    }
+    const { sheets } = await client.getSpreadsheetMeta();
+    const grid = sheets.find(({ title }) => title === sheetName);
+    if (!grid || grid.rowCount >= rowNumber) throw error;
+    await client.ensureGridSize(sheetName, {
+      minRows: rowNumber + ROW_GROWTH - 1,
+    });
+    await client.updateValues(range, [cells]);
+  }
+}
