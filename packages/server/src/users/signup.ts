@@ -1,0 +1,118 @@
+import { PARSE_ERROR_CODES } from "@sheetdb/shared";
+import { mergeAclColumns, resolveCreateAcl } from "../acl/index.ts";
+import { createSession, hashPassword } from "../auth/index.ts";
+import type { CacheContext } from "../cache/index.ts";
+import { getConfig } from "../config/index.ts";
+import { getSheetWriter } from "../do/index.ts";
+import { sendVerificationEmail } from "../email/verification.ts";
+import type { Bindings } from "../env.ts";
+import {
+  emailTaken,
+  logInternalError,
+  ParseError,
+  usernameTaken,
+} from "../errors/index.ts";
+import { generateObjectId } from "../parse/index.ts";
+import { findUser, USERS_SHEET } from "./index.ts";
+
+export interface SignUpInput {
+  username: string;
+  /** 平文のパスワード。保存するのはハッシュだけ。 */
+  password: string;
+  /** 形式を検証済みのメールアドレス。 */
+  email?: string | undefined;
+  /** リクエストの `ACL`。無ければ undefined。 */
+  bodyAcl: unknown;
+  /** その他のフィールド。クライアントが送った `_` 始まりのキーは事前に拒否すること。 */
+  fields: Readonly<Record<string, unknown>>;
+}
+
+export interface SignUpResult {
+  objectId: string;
+  createdAt: unknown;
+  sessionToken: string;
+}
+
+/** 使用済みの `username` は 202、`email` は 203。 */
+async function assertAvailable(
+  ctx: CacheContext,
+  { username, email }: Pick<SignUpInput, "username" | "email">,
+): Promise<void> {
+  if (await findUser(ctx, { username })) throw usernameTaken();
+  if (email !== undefined && (await findUser(ctx, { email }))) {
+    throw emailTaken();
+  }
+}
+
+/**
+ * キャッシュの検索では見つからない重複（同時のサインアップやシートの直接編集）を、
+ * 書き込み時の一意制約の違反（142）から判別する。
+ */
+function toTakenError(error: unknown): unknown {
+  if (
+    error instanceof ParseError &&
+    error.code === PARSE_ERROR_CODES.ValidationError
+  ) {
+    if (error.message === "username must be unique.") return usernameTaken();
+    if (error.message === "email must be unique.") return emailTaken();
+  }
+  return error;
+}
+
+/** ユーザーを作成し、セッションを発行する（設計 §6.1）。必要なら確認メールを送る。 */
+export async function signUp(
+  ctx: CacheContext,
+  env: Bindings,
+  { username, password, email, bodyAcl, fields }: SignUpInput,
+): Promise<SignUpResult> {
+  const { db } = ctx;
+  const objectId = generateObjectId();
+  const acl = resolveCreateAcl({
+    bodyAcl,
+    sheetName: USERS_SHEET,
+    ownerObjectId: objectId,
+    // `_Users` では使わない
+    defaultAcl: {},
+  });
+  // 設定の誤りで行だけが残らないよう、書き込みの前に読む
+  const [allowAddColumn, ttlSeconds, verifyEmails, writer] = await Promise.all([
+    getConfig(db, env, "allow_add_column_via_api"),
+    getConfig(db, env, "session_ttl_seconds"),
+    getConfig(db, env, "verify_user_emails"),
+    getSheetWriter(env),
+  ]);
+  await assertAvailable(ctx, { username, email });
+
+  const needsVerification =
+    verifyEmails && email !== undefined && fields.emailVerified !== true;
+  const values = {
+    // 確認メールを送らないユーザーは空欄にし、ログインを妨げない
+    ...(needsVerification && { emailVerified: false }),
+    ...fields,
+    username,
+    ...(email !== undefined && { email }),
+    _password_hash: await hashPassword(password),
+  };
+  const write = await writer
+    .createRow(USERS_SHEET, mergeAclColumns(values, acl), {
+      allowAddColumn,
+      objectId,
+    })
+    .catch((error: unknown) => {
+      throw toTakenError(error);
+    });
+
+  const { token } = await createSession(db, {
+    userObjectId: objectId,
+    ttlSeconds,
+  });
+  if (needsVerification) {
+    // 行は作成済みなので、送信に失敗してもサインアップは成功とする
+    ctx.waitUntil(
+      sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
+        logInternalError,
+      ),
+    );
+  }
+  return { objectId, createdAt: write.values.createdAt, sessionToken: token };
+}

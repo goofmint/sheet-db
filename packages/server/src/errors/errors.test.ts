@@ -47,6 +47,7 @@ describe("ParseError とファクトリ", () => {
     [errors.invalidKeyName, 105, 400],
     [errors.incorrectType, 111, 400],
     [errors.operationForbidden, 119, 400],
+    [errors.invalidEmailAddress, 125, 400],
     [errors.sheetCreationDisabled, 141, 400],
     [errors.validationError, 142, 400],
     [errors.usernameMissing, 200, 400],

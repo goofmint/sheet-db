@@ -1,0 +1,119 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { emailAddressSchema } from "../email/mime.ts";
+import {
+  errorResponse,
+  handleValidation,
+  invalidEmailAddress,
+  invalidKeyName,
+  operationForbidden,
+  passwordMissing,
+  unsupportedService,
+  usernameMissing,
+} from "../errors/index.ts";
+import type { ParseEnv } from "../middleware/parse.ts";
+import { signUp } from "../users/signup.ts";
+import { cacheContextFromHono } from "./_context.ts";
+
+// 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
+const SignUpSchema = z
+  .looseObject({
+    username: z
+      .string()
+      .optional()
+      .openapi({ description: "ユーザー名（必須、一意）", example: "alice" }),
+    password: z
+      .string()
+      .optional()
+      .openapi({ description: "パスワード（必須）" }),
+    email: z.string().nullish().openapi({
+      description: "メールアドレス（任意、一意）",
+      example: "alice@example.com",
+    }),
+  })
+  .openapi({
+    description:
+      "`username`、`password` と、任意の `email`、`ACL`、その他のフィールド。`objectId`、`createdAt`、`updatedAt` は無視する",
+  });
+
+const SignedUpSchema = z.object({
+  objectId: z.string().openapi({ example: "Ed1nuqPvcm" }),
+  createdAt: z.string().openapi({ example: "2026-12-28T00:00:00.000Z" }),
+  sessionToken: z.string().openapi({
+    description: "セッショントークン",
+    example: "r:<token>",
+  }),
+});
+
+const signUpRoute = createRoute({
+  method: "post",
+  path: "/users",
+  summary: "サインアップ",
+  description:
+    "ユーザーを作成し、セッションを発行する。`ACL` を指定しても、本人の read / write は常に付与する。",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: SignUpSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description:
+        "作成したユーザーの ID と作成日時、発行したセッショントークン",
+      headers: z.object({
+        Location: z.string().openapi({
+          description: "作成したユーザーのパス",
+          example: "/parse/users/Ed1nuqPvcm",
+        }),
+      }),
+      content: { "application/json": { schema: SignedUpSchema } },
+    },
+    400: errorResponse(105, 111, 119, 125, 142, 200, 201, 202, 203, 252),
+    403: errorResponse(119),
+    415: errorResponse(142),
+    500: errorResponse(1),
+  },
+});
+
+/** `/users` 配下のルート。`/users/me` は auth.ts にある。 */
+export const users = new OpenAPIHono<ParseEnv>({
+  defaultHook: handleValidation,
+}).openapi(signUpRoute, async (c) => {
+  const {
+    username,
+    password,
+    email,
+    authData,
+    ACL: bodyAcl,
+    ...fields
+  } = c.req.valid("json");
+
+  // ACL カラムや `_password_hash` を、クライアントから直接書けないようにする
+  const reserved = Object.keys(fields).find((key) => key.startsWith("_"));
+  if (reserved !== undefined) {
+    throw invalidKeyName(`Invalid key name: ${reserved}`);
+  }
+  // TODO(T6-6): Auth0 の `authData` によるサインアップとログイン
+  if (authData !== undefined && authData !== null) throw unsupportedService();
+  if (!username) throw usernameMissing();
+  if (!password) throw passwordMissing();
+  if (email && !emailAddressSchema.safeParse(email).success) {
+    throw invalidEmailAddress();
+  }
+  // 自分で確認済みにして、メールの確認を回避できないようにする
+  if (Object.hasOwn(fields, "emailVerified") && !c.var.parse.isMaster) {
+    throw operationForbidden(
+      "Clients aren't allowed to manually update email verification.",
+    );
+  }
+
+  const created = await signUp(cacheContextFromHono(c), c.env, {
+    username,
+    password,
+    email: email || undefined,
+    bodyAcl,
+    fields,
+  });
+  c.header("Location", `/users/${created.objectId}`);
+  return c.json(SignedUpSchema.parse(created), 201);
+});
