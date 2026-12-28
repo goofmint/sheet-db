@@ -77,7 +77,7 @@ describe("ensureDefaultSheets", () => {
     });
     expect(cells("_Users")).toEqual([
       [...columns, "authData"],
-      [...metadata, '{"type":"object"}'],
+      [...metadata, '{"type":"object","unique":true}'],
       row,
     ]);
   });

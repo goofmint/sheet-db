@@ -11,7 +11,7 @@ export const DEFAULT_SHEETS = {
     email: { type: "string", unique: true },
     emailVerified: { type: "boolean" },
     _password_hash: { type: "string" },
-    authData: { type: "object" },
+    authData: { type: "object", unique: true },
   },
   _Groups: {
     name: { type: "string", required: true, unique: true },

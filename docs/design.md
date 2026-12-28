@@ -61,7 +61,7 @@ sheet-db/
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
-│  │  │  ├ files/          S3 互換 / Google Drive ストレージ
+│  │  │  ├ storage/        S3 互換 / Google Drive ストレージ
 │  │  │  ├ schema/         2 行目メタデータの解析・検証・既定値適用
 │  │  │  ├ auth/           パスワード、セッション、Auth0
 │  │  │  ├ email/          メール送信（パスワードリセット、メール確認）
@@ -204,12 +204,12 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `email` | `{"type":"string","unique":true}` |
 | `emailVerified` | `{"type":"boolean"}` |
 | `_password_hash` | `{"type":"string"}` |
-| `authData` | `{"type":"object"}` |
+| `authData` | `{"type":"object","unique":true}` |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
 - `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
 - `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
-- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。同じ `sub` のユーザーが重複しないよう、一意とする。以前の版で作ったシートの 2 行目に `"unique":true` が無ければ、手作業で加える（既存のメタデータは自動では変更しない。§2.1）。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
@@ -422,7 +422,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
 - `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
 - `emailVerified` には真偽値か `null`（指定なしと同じ）だけを受け付け、原子操作を含むその他の値は 111 とする。マスターキー付きの場合だけ指定でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
-- `authData` は、Auth0 連携（T6-6）を実装するまで 252 とする。
+- `authData.auth0` があれば、`username`、`password`、`email` を使わずに Auth0 で認証する（§6.2）。一致するユーザーがいれば、200 で本人向けのユーザー情報と `sessionToken` を返す。いなければ作成し、上の 201 の応答に `username` を加えて返す。空の `authData`（`{}`）と `null` は指定なしとして扱う。
 - セッショントークンが送られてきても検証しない。
 
 更新 `PUT /classes/:className/:objectId` は次のように処理する。
@@ -760,6 +760,31 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
 - Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
 
+設定:
+
+- `auth0_domain` はスキームやパスを含まないホスト名（例 `tenant.us.auth0.com`、カスタムドメインも可）、`auth0_client_id` はクライアントが使う Auth0 アプリケーションの Client ID とする。ID トークンの `aud` は Client ID なので、Auth0 の API（audience）の登録は不要。サーバーは Auth0 のコールバックを受けず、クライアントシークレットも使わない。
+- どちらか一方でも未設定なら 252。`auth0` 以外のプロバイダーが `authData` に含まれていても、無視せずに 252 とする。
+- 照合に使うのは `sub` だけで、発行元は保存しない。別のテナントに切り替えるときは、既存のユーザーの移行が必要になる。
+
+トークンの検証（`packages/server/src/auth/auth0.ts`）:
+
+- 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
+- `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
+- 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得（失敗を含む）から 30 秒未満なら取得しない。取得中の Promise はリクエスト間で共有できないため、同時に届いたリクエストはそれぞれ取得することがある。この間隔は有効な鍵を保持している間だけ適用し、鍵が無いか期限切れなら、一時的な障害から早く復旧できるようリクエストごとに取得を試みる。リダイレクトには従わない。
+- JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
+
+ログインと作成（`packages/server/src/users/auth0.ts`）:
+
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。
+- 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。マスターキー付きの `emailVerified` も使わない。確認メールは送らず、常にセッションを発行する。
+- ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
+- `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
+- `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
+
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
@@ -817,14 +842,25 @@ CREATE TABLE email_tokens (
 
 ## 7. ファイル
 
-ストレージは `StorageProvider` インターフェース（`put` / `get` / `delete` / `publicUrl`）で抽象化し、設定 `storage_provider` で切り替える。
+ストレージは `StorageProvider` インターフェース（`packages/server/src/storage/`）で抽象化し、設定 `storage_provider` で切り替える。
+
+| 操作 | 内容 |
+|---|---|
+| `put(key, body, { contentType, size })` | 本文（ストリームまたはバイト列）を保存し、配信 URL を `{ url }` で返す。`size` は本文の正確なバイト数 |
+| `delete(key)` | 削除する。既に存在しない場合も成功として扱う |
+| `publicUrl(key)` | 通信せずに配信 URL を組み立てる |
+
+- `key` はハッシュ名（`_Files` の `name` / `storageKey`）。配信はストレージ直結のみなので、本文を読み出す操作は持たない。
+- 失敗は `StorageError`（`code` で分類）で表す。設定の不足は `not_configured`。鍵・署名・ファイル名・保存先の生の応答はエラーに含めない。
+
+保存先:
 
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
 共通の流れ:
 
-- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
