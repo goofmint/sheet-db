@@ -108,6 +108,23 @@ describe("limit / skip / count", () => {
   });
 });
 
+it.each([{}, { title: { $regex: "^a" } }])(
+  "limit=0 で count が無ければ、検索せずに空の結果を返す: %j",
+  async (where) => {
+    const unused = createDb(env.DB);
+    const select = vi.spyOn(unused, "select");
+    const params = parseQueryParams({ limit: 0, where }, { limitMax: 4 });
+
+    expect(
+      await executeQuery(unused, "Todo", params, {
+        aclSql: undefined,
+        compiled: compileWhere(where),
+      }),
+    ).toEqual({ results: [] });
+    expect(select).not.toHaveBeenCalled();
+  },
+);
+
 describe("$regex（postFilter）", () => {
   const where = { title: { $regex: "^a" } };
 
@@ -149,7 +166,7 @@ describe("$nearSphere", () => {
 
   it.each<[string, Record<string, unknown>, string, number]>([
     ["近い順（同じ距離は行番号順）", {}, "rutp", 6],
-    ["order は無視する", { order: "-objectId" }, "rutp", 6],
+    ["order を距離順より優先する", { order: "-objectId" }, "utsr", 6],
     ["並べ替えた後に skip / limit を適用する", { skip: 2, limit: 3 }, "tpq", 6],
   ])("%s", async (_, raw, expected, count) => {
     const where = { at: { $nearSphere: geo(0, 0) } };
