@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+coverage/
+dist/
+.wrangler/
+
+# 既存ドキュメント・外部ツール設定は整形対象外
+docs/
+CLAUDE.md
+.coderabbit.yaml
+.claude/

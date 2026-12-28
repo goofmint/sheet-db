@@ -41,3 +41,6 @@ build/
 .shell
 .claude/
 .serena/
+
+# test
+coverage/

@@ -22,7 +22,7 @@
 
 基盤:
 
-- [ ] T0-5 pnpm ワークスペースを作成する（`packages/server`、`packages/cli`、`packages/shared`）。TypeScript、ESLint、Prettier、Vitest を共通設定で導入する。旧 `app/`（Kagaribi 構成）の削除をコミットする
+- [x] T0-5 pnpm ワークスペースを作成する（`packages/server`、`packages/cli`、`packages/shared`）。TypeScript、ESLint、Prettier、Vitest を共通設定で導入する。旧 `app/`（Kagaribi 構成）の削除をコミットする
 - [ ] T0-6 `packages/server` に Hono + Wrangler の最小 Worker を作り、`GET /health` が動く状態でデプロイできるようにする（設計 §1.2）
 - [ ] T0-7 D1 と Drizzle を導入し、`configs` / `sessions` / `email_tokens` / `cache_sheets` / `cache_rows` のマイグレーションを作成する（設計 §5.1 / §6.1 / §6.3 / §8.3）
 - [ ] T0-8 `@cloudflare/vitest-pool-workers` で D1 を含むテストが走る構成を作る。CI（GitHub Actions）で lint / typecheck / test を実行する
