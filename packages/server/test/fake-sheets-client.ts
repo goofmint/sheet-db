@@ -67,6 +67,9 @@ export function fakeClient(sheets: Record<string, FakeSheet> = {}) {
     getValues: vi.fn<SheetsClient["getValues"]>(async (range) =>
       get(nameOf(range)).cells.slice(0, 2),
     ),
+    batchGetValues: vi.fn<SheetsClient["batchGetValues"]>(async (ranges) =>
+      ranges.map((range) => trimmed(get(nameOf(range)).cells.slice(0, 2))),
+    ),
     getSheetValues: vi.fn<SheetsClient["getSheetValues"]>(async (name) =>
       trimmed(get(name).cells),
     ),
