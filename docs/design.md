@@ -388,7 +388,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 - `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
 - 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
-- 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
+- 位置情報: `$nearSphere`（`$maxDistance` / `$maxDistanceInRadians` / `$maxDistanceInMiles` / `$maxDistanceInKilometers`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、それ以外は SQL で候補を絞った後に Worker 内で判定・並べ替えを行う。
 - `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
   - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
@@ -407,6 +407,15 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
 - **`$within.$box`**: `[南西, 北東]` の 2 つの `GeoPoint` を指定し、境界を含む。`GeoPoint` でない値には一致しない。緯度 ±90、経度 ±180 を外れた値や、専用の列への指定は 102 とする。日付変更線はまたがない。南西の緯度・経度が北東より大きい範囲は、エラーにせず何にも一致しない。またぐ範囲は、経度 180 度で 2 つに分けて `$or` で指定する。
+- **`$nearSphere`**: 中心の `GeoPoint` からの距離で絞り込み、近い順に並べる。距離は、地球を球とみなしてハバーサイン公式で求める。半径は 6371 km、3958.8 マイルとする。`GeoPoint` の無い行には一致しない。
+  - 上限の単位は、`$maxDistance` と `$maxDistanceInRadians` がラジアン（中心角）、`$maxDistanceInMiles` がマイル、`$maxDistanceInKilometers` がキロメートル。境界を含む。負の値、2 つ以上の同時指定、`$nearSphere` の無い指定は 102 とする。
+  - 上限を省略すると、距離では絞り込まない。返す件数は他のクエリと同じく `limit`（既定 100）で決まる。
+  - `order` を同時に指定しても無視し、常に距離順とする。Parse Server の PostgreSQL 版と同じ動作で、MongoDB 版（`order` を優先）とは異なる。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
+  - 並び順を 1 つに決めるため、`where` 全体で 1 回だけ使える。`$and` の中には書けるが、`$or` / `$nor` の中では 102 とする。並べ替えの要らない絞り込みには `$geoWithin.$centerSphere` を使う。
+- **`$geoWithin.$centerSphere`**: `[中心, 半径（ラジアン）]`。境界を含む。並び順は変えない。
+- **`$geoWithin.$polygon`**: 3 つ以上の頂点の配列。辺と頂点を含む。始点を最後に繰り返しても、繰り返さなくてもよい。経度を x、緯度を y とする平面上の図形として判定するため、`$box` と同じく日付変更線をまたがない。またぐ範囲は 2 つに分けて `$or` で指定する。`Polygon` 型の値（`{"__type":"Polygon"}`）での指定は 102 とする。
+- **`$geoWithin` の座標**: `GeoPoint` のほか、SDK が送る `[経度, 緯度]` の配列も受け付ける。
+- **位置情報の候補の絞り込み**: 円と多角形は、SQL では図形を囲む緯度・経度の範囲で絞り、Worker が `$regex` と同じ `postFilter` で判定する。円の範囲が日付変更線をまたぐときは経度を 2 つに分け、極を含むときは経度で絞らない。計算誤差で縁の点を取りこぼさないよう、範囲は約 1 m 広げる。`$nor` の中では、範囲による近似が一致する行を落とすため、SQL では絞らない。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
 - **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
 

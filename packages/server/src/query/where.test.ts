@@ -5,7 +5,11 @@ import { queryCacheRows } from "../cache/index.ts";
 import { createDb } from "../db/index.ts";
 import { cacheRows } from "../db/schema.ts";
 import { ParseError } from "../errors/index.ts";
-import { compileWhere, UNSUPPORTED_WHERE_OPERATORS } from "./where.ts";
+import {
+  compileWhere,
+  sortByDistance,
+  UNSUPPORTED_WHERE_OPERATORS,
+} from "./where.ts";
 
 const db = createDb(env.DB);
 const date = (iso: string) => ({ __type: "Date", iso });
@@ -405,6 +409,309 @@ describe("$within.$box", () => {
   });
 });
 
+describe("$nearSphere と $geoWithin", () => {
+  const PLACES: Record<string, unknown> = {
+    a: geo(35.6812, 139.7671), // 東京
+    b: geo(34.7025, 135.4959), // 大阪（東京から約 403 km）
+    c: geo(43.0687, 141.3508), // 札幌（東京から約 832 km）
+    d: geo(0, 179.5),
+    e: geo(0, -179.5),
+    f: geo(89.5, 0),
+    g: geo(89.5, 180),
+    h: [geo(-35, -40), geo(35.6812, 139.8)],
+    // GeoPoint でない値と、値なし
+    i: { latitude: 35.6812, longitude: 139.7671 },
+    j: "35.6812,139.7671",
+    k: undefined,
+  };
+  const tokyo = geo(35.6812, 139.7671);
+  const sphere = (...value: unknown[]) => ({
+    at: { $geoWithin: { $centerSphere: value } },
+  });
+  const polygon = (...vertices: unknown[]) => ({
+    at: { $geoWithin: { $polygon: vertices } },
+  });
+
+  beforeAll(async () => {
+    for (const [index, [objectId, value]] of Object.entries(PLACES).entries()) {
+      await db.insert(cacheRows).values({
+        sheetName: "Geo",
+        objectId,
+        rowNumber: index + 3,
+        data: value === undefined ? {} : { at: value },
+        createdAt: at(0),
+        updatedAt: at(0),
+      });
+    }
+  });
+
+  async function search(where: unknown) {
+    const { sql: condition, postFilter } = compileWhere(where);
+    if (!postFilter) throw new Error("postFilter がありません");
+    const rows = await queryCacheRows(db, "Geo", { where: condition });
+    const all = await queryCacheRows(db, "Geo");
+    // SQL の候補が、JavaScript で一致する行を取りこぼさない
+    expect(ids(rows.filter(postFilter))).toBe(ids(all.filter(postFilter)));
+    return { candidates: ids(rows), found: ids(rows.filter(postFilter)) };
+  }
+
+  it.each<[string, unknown, string, string]>([
+    [
+      "上限なしは GeoPoint のある行すべて",
+      { at: { $nearSphere: tokyo } },
+      "abcdefgh",
+      "abcdefgh",
+    ],
+    [
+      "$maxDistanceInKilometers",
+      { at: { $nearSphere: tokyo, $maxDistanceInKilometers: 410 } },
+      "abh",
+      "abh",
+    ],
+    [
+      "$maxDistanceInMiles",
+      { at: { $nearSphere: tokyo, $maxDistanceInMiles: 240 } },
+      "abh",
+      "ah",
+    ],
+    [
+      "$maxDistance はラジアン",
+      { at: { $nearSphere: tokyo, $maxDistance: 410 / 6371 } },
+      "abh",
+      "abh",
+    ],
+    [
+      "$maxDistanceInRadians",
+      { at: { $maxDistanceInRadians: 390 / 6371, $nearSphere: tokyo } },
+      "abh",
+      "ah",
+    ],
+    [
+      "距離 0 は同じ地点だけ",
+      { at: { $nearSphere: tokyo, $maxDistance: 0 } },
+      "a",
+      "a",
+    ],
+    [
+      "日付変更線をまたぐ（東側の中心）",
+      { at: { $nearSphere: geo(0, 179.9), $maxDistanceInKilometers: 100 } },
+      "de",
+      "de",
+    ],
+    [
+      "日付変更線をまたぐ（西側の中心）",
+      sphere(geo(0, -179.9), 100 / 6371),
+      "de",
+      "de",
+    ],
+    ["極を含む", sphere(geo(89.9, 90), 0.02), "fg", "fg"],
+    [
+      "$centerSphere は [経度, 緯度] も受け付ける",
+      sphere([139.7671, 35.6812], 0.01),
+      "ah",
+      "ah",
+    ],
+    [
+      "他のフィールドとの AND",
+      { at: { $nearSphere: tokyo }, objectId: { $in: ["b", "k"] } },
+      "b",
+      "b",
+    ],
+    [
+      "$and の中の $nearSphere",
+      { $and: [{ at: { $nearSphere: tokyo } }] },
+      "abcdefgh",
+      "abcdefgh",
+    ],
+    [
+      "$polygon は外接する範囲から正確に絞る",
+      polygon(geo(34, 135), geo(36, 140), geo(34, 140)),
+      "abh",
+      "ah",
+    ],
+    [
+      "$polygon の内側",
+      polygon(geo(34, 135), geo(36, 135), geo(36, 140), geo(34, 140)),
+      "abh",
+      "abh",
+    ],
+    [
+      "$polygon は [経度, 緯度] も受け付ける",
+      polygon([135, 34], [136, 34], [136, 36]),
+      "b",
+      "b",
+    ],
+    [
+      "$polygon は日付変更線をまたがない",
+      polygon(geo(-1, 179), geo(1, 179), geo(1, -179), geo(-1, -179)),
+      "",
+      "",
+    ],
+    [
+      "$or",
+      { $or: [sphere(geo(0, 179.5), 0.001), { objectId: "k" }] },
+      "dk",
+      "dk",
+    ],
+    [
+      "$nor の中では SQL で絞らない",
+      { $nor: [sphere(tokyo, 390 / 6371)] },
+      "abcdefghijk",
+      "bcdefgijk",
+    ],
+    [
+      "二重否定では絞る",
+      { $nor: [{ $nor: [sphere(tokyo, 390 / 6371)] }] },
+      "abh",
+      "ah",
+    ],
+  ])("%s", async (_, where, candidates, found) => {
+    expect(await search(where)).toEqual({ candidates, found });
+  });
+
+  it("近い順に並べ、同じ距離なら元の順序を保つ", async () => {
+    const rows = await queryCacheRows(db, "Geo");
+    const near = compileWhere({ at: { $nearSphere: geo(0, 180) } });
+    if (!near.distanceSort) throw new Error("distanceSort がありません");
+    // d と e は等距離。h は最も近い要素で比べ、GeoPoint の無い行は末尾
+    expect(ids(sortByDistance(rows, near.distanceSort))).toBe("dehabcgfijk");
+    expect(ids(sortByDistance(rows.toReversed(), near.distanceSort))).toBe(
+      "edhabcgfkji",
+    );
+  });
+
+  it("$nearSphere が無ければ distanceSort を返さない", () => {
+    expect(compileWhere(sphere(tokyo, 1))).not.toHaveProperty("distanceSort");
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["中心が無い", { $nearSphere: null }, "Invalid value for $nearSphere: at"],
+    [
+      "中心が配列",
+      { $nearSphere: [139, 35] },
+      "Invalid value for $nearSphere: at",
+    ],
+    [
+      "緯度が範囲外",
+      { $nearSphere: geo(91, 0) },
+      "Invalid value for $nearSphere: at",
+    ],
+    [
+      "負の距離",
+      { $nearSphere: tokyo, $maxDistance: -1 },
+      "Invalid value for $maxDistance: at",
+    ],
+    [
+      "距離が文字列",
+      { $nearSphere: tokyo, $maxDistanceInMiles: "1" },
+      "Invalid value for $maxDistanceInMiles: at",
+    ],
+    [
+      "距離の中の演算子",
+      { $nearSphere: tokyo, $maxDistance: { $foo: 1 } },
+      "Unsupported query operator: $foo",
+    ],
+    [
+      "距離だけ",
+      { $maxDistanceInKilometers: 1 },
+      "$maxDistanceInKilometers requires $nearSphere: at",
+    ],
+    [
+      "複数の距離",
+      { $nearSphere: tokyo, $maxDistance: 1, $maxDistanceInMiles: 1 },
+      "Only one maximum distance can be specified: at",
+    ],
+    ["$geoWithin が空", { $geoWithin: {} }, "Invalid value for $geoWithin: at"],
+    [
+      "$geoWithin が配列",
+      { $geoWithin: [] },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "図形でないキー",
+      { $geoWithin: { constructor: [] } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "$geoWithin の $box",
+      { $geoWithin: { $box: [geo(0, 0), geo(1, 1)] } },
+      "Unsupported query operator: $box",
+    ],
+    [
+      "2 つの図形",
+      {
+        $geoWithin: {
+          $centerSphere: [tokyo, 1],
+          $polygon: [tokyo, tokyo, tokyo],
+        },
+      },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "頂点が 2 つ",
+      { $geoWithin: { $polygon: [geo(0, 0), geo(1, 1)] } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "頂点が不正",
+      { $geoWithin: { $polygon: [geo(0, 0), geo(1, 1), [0, 91]] } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "Polygon 型",
+      { $geoWithin: { $polygon: { __type: "Polygon", coordinates: [] } } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "半径が無い",
+      { $geoWithin: { $centerSphere: [tokyo] } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "半径が負",
+      { $geoWithin: { $centerSphere: [tokyo, -0.1] } },
+      "Invalid value for $geoWithin: at",
+    ],
+    [
+      "座標の中の演算子",
+      { $geoWithin: { $centerSphere: [{ ...tokyo, $foo: 1 }, 1] } },
+      "Unsupported query operator: $foo",
+    ],
+  ])("不正な値は 102: %s", (_, value, message) => {
+    expect(thrownBy({ at: value })).toMatchObject({ code: 102, message });
+  });
+
+  it.each<[string, unknown, string]>([
+    [
+      "$or の中",
+      { $or: [{ at: { $nearSphere: tokyo } }] },
+      "$nearSphere cannot be used inside $or or $nor: at",
+    ],
+    [
+      "$nor の中の $and",
+      { $nor: [{ $and: [{ at: { $nearSphere: tokyo } }] }] },
+      "$nearSphere cannot be used inside $or or $nor: at",
+    ],
+    [
+      "2 回",
+      { at: { $nearSphere: tokyo }, home: { $nearSphere: tokyo } },
+      "$nearSphere can be used only once.",
+    ],
+    [
+      "専用の列",
+      { createdAt: { $nearSphere: tokyo } },
+      "Invalid value for $nearSphere: createdAt",
+    ],
+    [
+      "専用の列の $geoWithin",
+      { objectId: { $geoWithin: { $centerSphere: [tokyo, 1] } } },
+      "Invalid value for $geoWithin: objectId",
+    ],
+  ])("使えない位置は 102: %s", (_, where, message) => {
+    expect(thrownBy(where)).toMatchObject({ code: 102, message });
+  });
+});
+
 describe("生成する SQL", () => {
   const elements = (path: string) =>
     `json_each(CASE json_type("cache_rows"."data", '${path}') WHEN 'array' THEN json_extract("cache_rows"."data", '${path}') ELSE json_array("cache_rows"."data" -> '${path}') END) AS e`;
@@ -428,6 +735,14 @@ describe("生成する SQL", () => {
       { at: box(geo(35, 139), geo(36, 140)) },
       `EXISTS (SELECT 1 FROM ${elements('$."at"')} WHERE CASE WHEN e.type = 'object' THEN json_extract(e.value, '$."__type"') = 'GeoPoint' AND json_extract(e.value, '$."latitude"') BETWEEN ? AND ? AND json_extract(e.value, '$."longitude"') BETWEEN ? AND ? ELSE 0 END)`,
       [35, 36, 139, 140],
+    ],
+    [
+      "日付変更線をまたぐ円は経度を 2 つに分ける",
+      { at: { $nearSphere: geo(0, 180), $maxDistance: Math.PI / 4 } },
+      `EXISTS (SELECT 1 FROM ${elements('$."at"')} WHERE CASE WHEN e.type = 'object' THEN json_extract(e.value, '$."__type"') = 'GeoPoint' AND json_extract(e.value, '$."latitude"') BETWEEN ? AND ? AND (json_extract(e.value, '$."longitude"') BETWEEN ? AND ? OR json_extract(e.value, '$."longitude"') BETWEEN ? AND ?) ELSE 0 END)`,
+      [-45, 45, 135, 180, -180, -135].map((degrees): unknown =>
+        Math.abs(degrees) === 180 ? degrees : expect.closeTo(degrees, 4),
+      ),
     ],
     [
       "$exists: false",
@@ -519,15 +834,9 @@ describe("不正な where は 102", () => {
         })),
       },
     ],
-    ...[
-      "$select",
-      "$dontSelect",
-      "$inQuery",
-      "$notInQuery",
-      "$nearSphere",
-      "$geoWithin",
-      "$unknown",
-    ].map((op): [string, unknown] => [op, { a: { [op]: {} } }]),
+    ...["$select", "$dontSelect", "$inQuery", "$notInQuery", "$unknown"].map(
+      (op): [string, unknown] => [op, { a: { [op]: {} } }],
+    ),
   ])("%s", (_, where) => {
     let error: unknown;
     try {
