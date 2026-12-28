@@ -1,5 +1,5 @@
 import { and, eq, getTableColumns, gte, ne, or, sql } from "drizzle-orm";
-import { splitAclColumns } from "../acl/index.ts";
+import { splitAclColumns } from "../acl/convert.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import type { Clock } from "../parse/index.ts";

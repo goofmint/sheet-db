@@ -12,7 +12,7 @@ import {
   toParseObject,
   userToParseObject,
 } from "../acl/index.ts";
-import { createCacheReader } from "../cache/index.ts";
+import { cacheContextFromHono, createCacheReader } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
@@ -27,7 +27,6 @@ import type { ParseEnv } from "../middleware/parse.ts";
 import { resolveSession } from "../middleware/session.ts";
 import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
-import { cacheContextFromHono } from "./_context.ts";
 
 const USERS_SHEET = "_Users";
 
@@ -104,7 +103,7 @@ const getObjectRoute = createRoute({
   path: "/classes/{className}/{objectId}",
   summary: "オブジェクトの単体取得",
   description:
-    "読み取り権限が無い場合も、存在しない場合と同じ 101 を返す。マスターキーは ACL をバイパスする。グループに与えた読み取り権限にはまだ対応していない。",
+    "読み取り権限が無い場合も、存在しない場合と同じ 101 を返す。マスターキーは ACL をバイパスする。",
   request: { params: ObjectParamsSchema, query: GetObjectQuerySchema },
   responses: {
     200: {
@@ -343,7 +342,6 @@ classes.openapi(getObjectRoute, async (c) => {
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   // 無効なセッションでは、オブジェクトの有無にかかわらず 209 を返す
-  // TODO(T4-3): resolveGroups を渡し、グループの権限を評価する
   const principal = await principalFromContext(c);
   const reader = createCacheReader(cacheContextFromHono(c));
   const row = await reader.getObject(sheetName, objectId);
