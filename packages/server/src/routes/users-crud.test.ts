@@ -314,28 +314,6 @@ describe("GET /users", () => {
     expect(namesOf(await get(path, master))).toHaveLength(3);
   });
 
-  it("サブクエリでは _Role と通常のクラスも使え、不正なクラス名は 103", async () => {
-    await ingestSheet(
-      fakeClient({ Todo: sheet([["objectId"]]) }).client,
-      db,
-      "Todo",
-      { ttlSeconds: 1800 },
-    );
-    const select = (className: string) =>
-      query({
-        where: JSON.stringify({
-          username: { $select: { query: { className }, key: "name" } },
-        }),
-      });
-    for (const className of ["_Role", "Todo"]) {
-      expect(await get(select(className))).toMatchObject({
-        status: 200,
-        body: { results: [] },
-      });
-    }
-    expect(await get(select("_Other"))).toMatchObject(failure(103));
-  });
-
   it.each([
     { where: '{"email":"bob@example.com"}' },
     { where: '{"$or":[{"authData.auth0.id":"sub"}]}' },
@@ -346,40 +324,6 @@ describe("GET /users", () => {
       expect(await get(query(params), headers)).toMatchObject(failure(102));
     }
     expect(await get(query(params), master)).toMatchObject({ status: 200 });
-  });
-
-  it.each([
-    { where: "{" },
-    { where: '{"_password_hash":{"$exists":true}}' },
-    { limit: "x" },
-    { distinct: "username" },
-  ])("不正なパラメータ %o は、マスターキーでも 102", async (params) => {
-    expect(await get(query(params), master)).toMatchObject(failure(102));
-  });
-
-  it("シートが無ければ空の一覧を返す", async () => {
-    await db.delete(cacheRows);
-    await db.delete(cacheSheets);
-    vi.mocked(globalThis.fetch).mockImplementation((input) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (url.startsWith("https://oauth2.googleapis.com/")) {
-        return Promise.resolve(
-          Response.json({ access_token: "test", expires_in: 3600 }),
-        );
-      }
-      return Promise.resolve(
-        url.includes("/values")
-          ? Response.json({ error: { code: 400 } }, { status: 400 })
-          : Response.json({ properties: { timeZone: "UTC" }, sheets: [] }),
-      );
-    });
-    await setConfig(db, env, "google_refresh_token", crypto.randomUUID());
-
-    expect(await get(query({ count: "1" }))).toEqual({
-      status: 200,
-      body: { results: [], count: 0 },
-    });
-    expect(await get("")).toEqual({ status: 200, body: { results: [] } });
   });
 });
 

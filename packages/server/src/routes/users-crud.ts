@@ -1,10 +1,8 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
-  aclReadFilterSql,
   aclToColumns,
   assertCan,
-  fromCacheRow,
   mergeAclColumns,
   normalizeAcl,
   type Principal,
@@ -13,8 +11,7 @@ import {
   userToParseObject,
 } from "../acl/index.ts";
 import { revokeUserSessions } from "../auth/index.ts";
-import { cacheContextFromHono, ensureSheetCache } from "../cache/index.ts";
-import { getConfig } from "../config/index.ts";
+import { cacheContextFromHono } from "../cache/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import { revokeUserEmailTokens } from "../email/tokens.ts";
@@ -32,40 +29,16 @@ import {
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { isValidObjectId } from "../parse/index.ts";
-import {
-  assertSearchableUserWhere,
-  compileWhere,
-  executeQuery,
-  parseQueryParams,
-  rewriteSubqueries,
-} from "../query/index.ts";
-import { assertSheetName } from "../sheets/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
 import { updateUser } from "../users/update.ts";
-import { assertNoReservedKeys } from "./classes.ts";
-
-// TODO(T3-10): classes.ts と重複する補助関数（sheetNameOf、fieldListSchema、
-// operationResults）を共通のモジュールにまとめる
-
-/** サブクエリのクラス名に対応するシート名を返す。使えない名前なら 103。 */
-function sheetNameOf(className: string): string {
-  if (className === "_User") return USERS_SHEET;
-  if (className === "_Role") return "_Groups";
-  assertSheetName(className);
-  return className;
-}
-
-/** カンマ区切りのフィールド名。空なら指定なしとして扱う。 */
-const fieldListSchema = z
-  .string()
-  .optional()
-  .transform((value) => {
-    const names = value
-      ?.split(",")
-      .map((name) => name.trim())
-      .filter((name) => name !== "");
-    return names?.length ? names : undefined;
-  });
+import {
+  assertNoReservedKeys,
+  fieldListSchema,
+  findObjects,
+  FindObjectsQuerySchema,
+  FindResultSchema,
+  operationResults,
+} from "./classes.ts";
 
 // 形式の誤りは 142 ではなく Parse と同じ 101 にするため、ハンドラで検証する
 const UserParamsSchema = z.object({
@@ -81,30 +54,6 @@ const GetUserQuerySchema = z.object({
   excludeKeys: fieldListSchema.openapi({
     type: "string",
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
-  }),
-});
-
-// 値の誤りは 142 ではなく 102 にするため、parseQueryParams() で検証する
-const ListUsersQuerySchema = z.looseObject({
-  where: z.string().optional().openapi({
-    description:
-      "検索条件（JSON）。`email` と `authData` はマスターキー付きの場合だけ使える",
-    example: '{"username":"alice"}',
-  }),
-  order: z.string().optional().openapi({
-    description: "並び順（カンマ区切り）。`-` を付けると降順",
-    example: "-createdAt",
-  }),
-  limit: z.string().optional().openapi({ example: "100" }),
-  skip: z.string().optional().openapi({ example: "0" }),
-  count: z.string().optional().openapi({
-    description: "`1` なら、条件に一致する件数も返す",
-  }),
-  keys: z.string().optional(),
-  excludeKeys: z.string().optional(),
-  // TODO(T5-4): Pointer の展開を実装する
-  include: z.string().optional().openapi({
-    description: "展開する Pointer（カンマ区切り）。未実装のため無視する",
   }),
 });
 
@@ -130,23 +79,18 @@ const listUsersRoute = createRoute({
   path: "/users",
   summary: "ユーザーの一覧",
   description:
-    "読み取り権限のあるユーザーだけを返す。マスターキーは ACL をバイパスする。",
-  request: { query: ListUsersQuerySchema },
+    "読み取り権限のあるユーザーだけを返す。マスターキーは ACL をバイパスする。`where` と `order` の `email` と `authData` は、マスターキー付きの場合だけ使える。",
+  request: { query: FindObjectsQuerySchema },
   responses: {
     200: {
       description: "条件に一致したユーザー",
       content: {
         "application/json": {
-          schema: z.object({
-            results: z.array(UserSchema),
-            count: z.int().optional().openapi({
-              description: "`skip` と `limit` を適用する前の件数",
-            }),
-          }),
+          schema: FindResultSchema,
         },
       },
     },
-    400: errorResponse(102, 103, 209),
+    400: errorResponse(102, 103, 111, 209),
     ...commonErrors,
   },
 });
@@ -317,51 +261,9 @@ function toAclColumns(input: unknown, objectId: string, isMaster: boolean) {
 export const usersCrud = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 })
-  .openapi(listUsersRoute, async (c) => {
-    // TODO(T3-10): T5-8 の findObjects(c, USERS_SHEET) に置き換える
-    const principal = await principalFromContext(c);
-    const ctx = cacheContextFromHono(c);
-    const limitMax = await getConfig(ctx.db, c.env, "query_limit_max");
-    const params = parseQueryParams(c.req.valid("query"), { limitMax });
-    if (!principal.isMaster) {
-      assertSearchableUserWhere(params.where);
-      // 並び順からも値を推測できるため、同じ制限をかける
-      assertSearchableUserWhere(
-        Object.fromEntries(params.order.map(({ field }) => [field.name, null])),
-      );
-    }
-
-    const aclSql = aclReadFilterSql(principal);
-    const compiled = compileWhere(
-      await rewriteSubqueries(params.where, {
-        cacheCtx: ctx,
-        sheetNameOf,
-        aclSqlFor: () => aclSql,
-        limitMax,
-      }),
-    );
-    if (!(await ensureSheetCache(ctx, USERS_SHEET))) {
-      return c.json({ results: [], ...(params.count && { count: 0 }) }, 200);
-    }
-    const { results, count } = await executeQuery(ctx.db, USERS_SHEET, params, {
-      aclSql,
-      compiled,
-    });
-    const { keys, excludeKeys } = params;
-    return c.json(
-      {
-        results: results.map((row) =>
-          userToParseObject(fromCacheRow(row), {
-            keys,
-            excludeKeys,
-            forOwner: isOwnerOrMaster(principal, row.objectId),
-          }),
-        ),
-        ...(count !== undefined && { count }),
-      },
-      200,
-    );
-  })
+  .openapi(listUsersRoute, async (c) =>
+    c.json(await findObjects(c, USERS_SHEET), 200),
+  )
   .openapi(getUserRoute, async (c) => {
     const { objectId } = c.req.valid("param");
     if (!isValidObjectId(objectId)) throw objectNotFound();
@@ -429,16 +331,9 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
       { keepSessionToken: isMaster ? undefined : c.var.parse.sessionToken },
     );
 
-    const operated = Object.entries(fields).filter(
-      ([name, value]) =>
-        typeof value === "object" &&
-        value !== null &&
-        "__op" in value &&
-        Object.hasOwn(written, name),
-    );
     return c.json(
       {
-        ...Object.fromEntries(operated.map(([name]) => [name, written[name]])),
+        ...operationResults(fields, written),
         updatedAt: String(written.updatedAt),
       },
       200,

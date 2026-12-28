@@ -463,7 +463,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ユーザーの一覧と、`/users/:objectId` は次のように処理する。ここに無い点は `/classes` の対応する操作と同じで、`_Users` の ACL を適用する。
 
-- 一覧 `GET /users`: §4.3 のクエリを受け付け、`{ results }`（`count` を指定すれば `count` も）を返す。`where` と `order` に `email` か `authData` を使うと、マスターキー以外では 102 とする（返さない値を、一致の有無や並び順から推測できないようにするため）。`_Users` シートが無ければ空の一覧を返す。`include` は Pointer の展開を実装するまで無視する。
+- 一覧 `GET /users`: `GET /classes/:className`（上記）と同じ処理で `_Users` を検索する。`where` と `order` の `email` と `authData` の制限、応答での除外も同じ。
 - 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。
 - 更新と削除は、本人のセッションかマスターキーを必要とする。それ以外は、ACL で許可されていても 206 とする（Parse 準拠）。行を探す前に判定し、ユーザーの有無を明かさない。本人でも、ACL の `update` / `delete` が無ければ 101 とする。
 - 更新 `PUT /users/:objectId`: `{ updatedAt }` と、原子操作を適用したフィールドの値を返す。`password`、`username`、`email` を変えたときの処理は §6.1 と §6.3 を参照。
