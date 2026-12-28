@@ -1,7 +1,11 @@
+import { z } from "zod";
+
 const ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const OBJECT_ID_LENGTH = 10;
-const OBJECT_ID_PATTERN = /^[A-Za-z0-9]{10}$/;
+
+/** `objectId` の形式（10 文字の英数字）を検証するスキーマ。 */
+export const objectIdSchema = z.string().regex(/^[A-Za-z0-9]{10}$/);
 
 /** 1 バイトに収まる 62 の最大の倍数。これ以上の値は剰余が偏るため棄却する。 */
 const REJECTION_THRESHOLD = 256 - (256 % ALPHABET.length);
@@ -39,5 +43,5 @@ export function generateObjectId(
 
 /** `objectId` の形式（10 文字の英数字）として正しいかを返す。 */
 export function isValidObjectId(value: string): boolean {
-  return OBJECT_ID_PATTERN.test(value);
+  return objectIdSchema.safeParse(value).success;
 }
