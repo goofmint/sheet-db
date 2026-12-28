@@ -179,7 +179,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 `objectId, username, email, emailVerified, _password_hash, authData, createdAt, updatedAt` + ACL カラム。
 
-- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式。レスポンスには含めない。
+- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。
 - `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
@@ -437,6 +437,14 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
 - ログイン: `_Users` キャッシュから `username` で検索、ハッシュ照合。失敗時は 101。
 - セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
+
+パスワードハッシュの形式:
+
+- `<salt>` は 16 バイトの乱数、`<hash>` は 32 バイトの導出値。どちらもパディングありの標準 Base64 で表す。パスワードは正規化せず UTF-8 のバイト列にする。
+- 生成時の反復回数は 100,000 回とする。要件の下限が 100,000 回で、Cloudflare Workers の PBKDF2 の上限も 100,000 回のため、それ以外は指定できない（ローカルの workerd は上限を強制しないので、超過はテストでは検出できない）。Workers の上限が上がれば、生成時の上限と既定値を引き上げる。
+- 照合は 1,000〜1,000,000 回の保存値を受け付ける。上限は、壊れた保存値による過大な計算を防ぐためのもの。ランタイムの上限を超える値（現在の Workers では 100,000 回超）は、パスワードの不一致と区別できるよう、照合失敗ではなく例外（`PasswordHashError`、API では内部エラー）にする。照合に成功し、反復回数が既定値未満なら再ハッシュが必要と判定する。
+- 形式が不正な保存値は、例外にせず照合失敗として扱う。
+- 空のパスワードはハッシュ化しない（201）。
 
 ```sql
 CREATE TABLE sessions (

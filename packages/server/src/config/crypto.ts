@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64Bytes, base64BytesOf, toBase64 } from "../encoding/base64.ts";
 import { ConfigError } from "./errors.ts";
 
 // 保存形式は設計 §8.3 を参照: v1:<IV の Base64>:<暗号文 + 認証タグの Base64>
@@ -7,21 +8,11 @@ const ALGORITHM = "AES-GCM";
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 
-function toBase64(bytes: Uint8Array): string {
-  return btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
-}
-
-const base64Bytes = z
-  .base64()
-  .transform((value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
-const bytesOf = (length: number) =>
-  base64Bytes.refine((bytes) => bytes.length === length);
-
-const keySchema = bytesOf(KEY_BYTES);
+const keySchema = base64BytesOf(KEY_BYTES);
 const payloadSchema = z
   .string()
   .transform((value) => value.split(":"))
-  .pipe(z.tuple([z.literal(VERSION), bytesOf(IV_BYTES), base64Bytes]));
+  .pipe(z.tuple([z.literal(VERSION), base64BytesOf(IV_BYTES), base64Bytes]));
 
 async function importKey(
   keyB64: string,
