@@ -362,7 +362,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
-`objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
+`objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。ただし、更新時の `objectId` がパスと異なる場合は 105 とする。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
 オブジェクトを返すエンドポイントは、`packages/server/src/acl/response.ts` の共通関数で行の値をレスポンスに変換する。
 
@@ -380,6 +380,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
 - グループ所属の解決（T4-3）を接続するまでは、`_groups_read` による許可は効かず 101 になる。
+
+更新 `PUT /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、本文のキー、行の有無、ACL の順に調べる。返すコードは単体取得と同じで、更新権限の不足も 101 とする。本文が JSON オブジェクトであることは、これらより先に調べる。
+- 権限はキャッシュの行で判定する。シートが未取得なら取り込んでから判定する。その後に行が削除されていた場合は、書き込み時に 101 となる。
+- `_` 始まりのキーは、マスターキー付きでも 105 とする。
+- `ACL` を送ると 9 カラムすべてを置き換える。変更に必要なのは更新権限だけとする（Parse 準拠）。省略時と `null` では変更しない。
+- 成功すると 200 で `{ updatedAt }` を返す。原子操作（`__op`）を指定したフィールドは、適用後の値も返す（Parse 準拠）。`Delete` したフィールドは含めない。読み取り権限が無くても、この値は返す。
+- 本文が `{}` なら `updatedAt` だけを更新する。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
