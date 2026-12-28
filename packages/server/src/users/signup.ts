@@ -98,9 +98,9 @@ export async function signUp(
   const needsVerification =
     verifyEmails && email !== undefined && fields.emailVerified !== true;
   const values = {
-    // 確認メールを送らないユーザーは空欄にし、ログインを妨げない
-    ...(needsVerification && { emailVerified: false }),
     ...fields,
+    // 確認メールを送らないユーザーは空欄にし、ログインを妨げない
+    ...(needsVerification && { emailVerified: fields.emailVerified ?? false }),
     username,
     ...(email !== undefined && { email }),
     _password_hash: await hashPassword(password),

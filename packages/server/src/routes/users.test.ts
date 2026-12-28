@@ -365,6 +365,21 @@ describe("メールの確認", () => {
     },
   );
 
+  it("マスターキーで emailVerified: null を送っても未確認として扱う", async () => {
+    await enable();
+    const send = spyOnSend();
+
+    const { status, body } = await signUp(
+      { ...alice, email, emailVerified: null },
+      master,
+    );
+
+    expect(status).toBe(201);
+    expect(body).not.toHaveProperty("sessionToken");
+    expect((await createdUser()).emailVerified).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("送信に失敗してもサインアップは成功し、宛先をログに出さない", async () => {
     await enable();
     spyOnSend().mockRejectedValue(new Error(`rejected: ${email}`));
