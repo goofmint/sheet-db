@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { cacheContextFromHono } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import {
   sendPasswordResetEmail,
@@ -14,7 +15,6 @@ import {
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { findUser } from "../users/index.ts";
-import { cacheContextFromHono } from "./_context.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 204 にするため、ハンドラで検証する
 const EmailRequestSchema = z.object({
