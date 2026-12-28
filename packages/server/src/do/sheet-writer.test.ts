@@ -6,6 +6,12 @@ import {
   fakeClient,
   sheet,
 } from "../../test/fake-sheets-client.ts";
+import {
+  dropSheetCache,
+  getCachedSheet,
+  getSheetRowsFromCache,
+  ingestSheet,
+} from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { configs } from "../db/schema.ts";
@@ -500,6 +506,29 @@ describe("afterWrite", () => {
       "end Posts!A7:F7",
       "cached 7",
     ]);
+  });
+
+  it("既定では、作成・更新・削除した行をキャッシュに反映する", async () => {
+    const { client } = setup();
+    const db = createDb(env.DB);
+    await ingestSheet(client, db, "Posts", {
+      ttlSeconds: 1800,
+      now: () => new Date(T0),
+    });
+    const writer = await getSheetWriter(env);
+
+    const created = await writer.createRow("Posts", { score: 3 }, DENY);
+    await writer.updateRow("Posts", ID1, { score: 2 }, DENY);
+    await writer.deleteRow("Posts", ID2);
+
+    const rows = await getSheetRowsFromCache(db, "Posts");
+    expect(rows.map((r) => [r.objectId, r.rowNumber, r.data.score])).toEqual([
+      [ID1, 3, 2],
+      [created.objectId, 6, 3],
+    ]);
+    expect(rows[0]?.data).toMatchObject({ email: "a@example.com" });
+    expect(await getCachedSheet(db, "Posts")).toMatchObject({ rowCount: 6 });
+    await dropSheetCache(db, "Posts");
   });
 
   it("失敗しても書き込みは成功とし、内容を含めずログに残す", async () => {
