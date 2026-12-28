@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { CliError } from "../errors.ts";
 import { configSchema, validate, type SheetDbConfig } from "./schema.ts";
 
@@ -44,7 +44,8 @@ export async function readConfig(
 }
 
 /**
- * 設定を検証して保存する。書き込みに失敗しても、既存のファイルは元のまま残る。
+ * 設定を検証して保存する。一時ファイルに書き終えてから反映するため、
+ * 途中で失敗・強制終了しても、保存先に不完全な内容は現れない。
  * `overwrite` が false のとき、ファイルが既にあればエラーにする。
  */
 export async function writeConfig(
@@ -58,27 +59,23 @@ export async function writeConfig(
   }
 
   const temporary = `${path}.${randomUUID()}.tmp`;
-  let reserved = false;
   try {
-    if (!overwrite) {
-      // 排他的に作成して、確認後に作られたファイルを上書きしないようにする
-      const handle = await open(path, "wx");
-      reserved = true;
-      await handle.close();
-    }
     await writeFile(temporary, `${JSON.stringify(result.value, null, 2)}\n`, {
       flag: "wx",
     });
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    if (reserved) {
-      await rm(path, { force: true });
+    if (overwrite) {
+      await rename(temporary, path);
+    } else {
+      // rename と違い、link は保存先が既にあると失敗する
+      await link(temporary, path);
     }
+  } catch (error) {
     throw new CliError(
       errorCode(error) === "EEXIST"
         ? `設定ファイルが既に存在します: ${path}`
         : `設定ファイルを保存できません（${errorCode(error)}）: ${path}`,
     );
+  } finally {
+    await rm(temporary, { force: true });
   }
 }

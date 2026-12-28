@@ -7,12 +7,16 @@ export function createFakePrompter(answers: (string | boolean)[]) {
   const messages: string[] = [];
   const rejected: string[] = [];
 
-  function next<T>(prompt: { message: string; initialValue?: unknown }): T {
-    questions.push(prompt);
+  function take<T>(prompt: { message: string }): T {
     if (queue.length === 0) {
       throw new Error(`回答が用意されていません: ${prompt.message}`);
     }
     return queue.shift() as T;
+  }
+
+  function next<T>(prompt: { message: string; initialValue?: unknown }): T {
+    questions.push(prompt);
+    return take(prompt);
   }
 
   const input: Prompter["text"] = (prompt) => {
@@ -23,7 +27,7 @@ export function createFakePrompter(answers: (string | boolean)[]) {
         return Promise.resolve(value);
       }
       rejected.push(reason);
-      value = queue.shift() as string;
+      value = take(prompt);
     }
   };
 
