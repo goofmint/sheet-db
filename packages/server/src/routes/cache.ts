@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
 import {
+  cacheContextFromHono,
   invalidateSheetCache,
   listSheetCacheStatus,
   warmSheetCaches,
@@ -10,7 +11,6 @@ import { errorResponse, handleValidation } from "../errors/index.ts";
 import { MASTER_KEY_SECURITY, requireMaster } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { assertSheetName } from "../sheets/index.ts";
-import { cacheContextFromHono } from "./_context.ts";
 
 /** Parse の組み込みクラスは、対応する既定シートとして扱う。 */
 const BUILT_IN_CLASSES: ReadonlyMap<string, string> = new Map([

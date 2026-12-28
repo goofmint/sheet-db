@@ -1,7 +1,8 @@
-import { asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { guard } from "./guard.ts";
+import { isIngested, NOT_INGESTED } from "./ingest.ts";
 import {
   type CacheContext,
   ensureSheetCache,
@@ -28,8 +29,7 @@ export async function listSheetCacheStatus(
     db
       .select()
       .from(cacheSheets)
-      // 0 は未取得を表す
-      .where(gt(cacheSheets.fetchedAt, 0))
+      .where(isIngested)
       .orderBy(asc(cacheSheets.sheetName)),
   );
   const abandonedAt =
@@ -47,31 +47,44 @@ export async function listSheetCacheStatus(
 
 /**
  * キャッシュを破棄し、破棄したシート名を名前順に返す。`sheetName` を省略すれば全シートが対象になる。
- * 1 つのバッチで行うため、行だけが残ることは無い。
+ *
+ * `cache_sheets` の行は消さずに「未取得」へ戻す。消すと `last_write_at` も失われ、
+ * 進行中の取得が書き込み前の内容を保存できてしまうため。
  */
 export async function invalidateSheetCache(
   db: Db,
   sheetName?: string,
+  now: Date = new Date(),
 ): Promise<string[]> {
   const all = sheetName === undefined;
+  // 破棄より前に始まった取得を、行の更新と同じ仕組みで古いとみなす。
+  // 同じ秒に始まる取り直しまで古いとみなさないよう、1 秒前とする
+  const staleUntil = Math.floor(now.getTime() / 1000) - 1;
   const [, dropped] = await guard(
     db.batch([
       db
         .delete(cacheRows)
         .where(all ? undefined : eq(cacheRows.sheetName, sheetName)),
       db
-        .delete(cacheSheets)
-        .where(all ? undefined : eq(cacheSheets.sheetName, sheetName))
-        .returning({
-          sheetName: cacheSheets.sheetName,
-          fetchedAt: cacheSheets.fetchedAt,
-        }),
+        .update(cacheSheets)
+        .set({
+          columns: [],
+          rowCount: 0,
+          fetchedAt: NOT_INGESTED,
+          expiresAt: NOT_INGESTED,
+          refreshStartedAt: null,
+          lastWriteAt: sql`max(coalesce(${cacheSheets.lastWriteAt}, 0), ${staleUntil})`,
+        })
+        .where(
+          and(
+            isIngested,
+            all ? undefined : eq(cacheSheets.sheetName, sheetName),
+          ),
+        )
+        .returning({ sheetName: cacheSheets.sheetName }),
     ]),
   );
-  return dropped
-    .filter(({ fetchedAt }) => fetchedAt > 0)
-    .map((sheet) => sheet.sheetName)
-    .sort();
+  return dropped.map((sheet) => sheet.sheetName).sort();
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   queryCacheRows,
   REFRESH_TIMEOUT_SECONDS,
 } from "./read.ts";
+import { deleteCacheRow, upsertCacheRow } from "./row.ts";
 
 const db = createDb(env.DB);
 const START = Date.parse("2026-12-28T00:00:00Z") / 1000;
@@ -147,6 +148,39 @@ describe("キャッシュが無いとき", () => {
   });
 });
 
+describe("最初の取得中に行が更新されたとき", () => {
+  it("読めた内容を期限切れとして保存し、次の読み取りで取得し直す", async () => {
+    const t = setup();
+    t.client.getSheetValues.mockImplementationOnce(async () => {
+      const old = grid("a", "b");
+      t.advance(1);
+      expect(
+        await deleteCacheRow(db, "Todo", id(2), { now: t.ctx.now?.() }),
+      ).toEqual({ applied: false });
+      return old;
+    });
+
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      fresh: false,
+      refreshing: false,
+    });
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual([
+      "a",
+      "b",
+    ]);
+
+    t.setTitles("a");
+    t.advance(1);
+    await t.reader.getSheet("Todo");
+    await t.settle();
+
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      fresh: true,
+    });
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual(["a"]);
+  });
+});
+
 describe("期限内のとき", () => {
   it("Sheets クライアントを作らずに返す", async () => {
     const t = setup();
@@ -259,6 +293,41 @@ describe("期限切れのとき", () => {
     expect(log).toHaveBeenCalledExactlyOnceWith(
       `キャッシュの再取得に失敗しました (${kind})`,
     );
+  });
+
+  it("再取得の読み込み中に行が更新されたら置き換えず、次の読み取りで取得し直す", async () => {
+    const t = await expired();
+    t.client.getSheetValues.mockImplementationOnce(async () => {
+      // 読み取った後に、シートとキャッシュの行が更新された
+      const old = grid("a", "b");
+      t.advance(1);
+      await upsertCacheRow(
+        db,
+        "Todo",
+        { objectId: id(1), rowNumber: 3, values: { title: "written" } },
+        { now: t.ctx.now?.() },
+      );
+      return old;
+    });
+
+    await t.reader.getSheet("Todo");
+    await t.settle();
+
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual([
+      "written",
+      "b",
+    ]);
+    t.setTitles("written", "b2");
+    t.advance(1);
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      fresh: false,
+      refreshing: true,
+    });
+    await t.settle();
+    expect(titlesOf(await getSheetRowsFromCache(db, "Todo"))).toEqual([
+      "written",
+      "b2",
+    ]);
   });
 
   it("シートが無くなっていれば、キャッシュを削除する", async () => {

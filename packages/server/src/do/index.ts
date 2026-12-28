@@ -1,5 +1,9 @@
 export { getSheetWriter, type SheetWriterClient } from "./client.ts";
-export { type RowWrite, type WriteOptions } from "./rows.ts";
+export {
+  type CreateOptions,
+  type RowWrite,
+  type WriteOptions,
+} from "./rows.ts";
 export {
   setSheetWriterDependencies,
   SheetWriter,

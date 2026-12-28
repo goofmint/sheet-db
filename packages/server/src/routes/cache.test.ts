@@ -8,6 +8,7 @@ import { createApp } from "../app.ts";
 import {
   getCachedSheet,
   getSheetRowsFromCache,
+  listSheetCacheStatus,
   replaceSheetCache,
 } from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
@@ -83,7 +84,7 @@ const invalidate = (body?: unknown) =>
   });
 
 const cachedNames = async () =>
-  (await db.select().from(cacheSheets)).map((sheet) => sheet.sheetName).sort();
+  (await listSheetCacheStatus(db)).map((sheet) => sheet.sheetName).sort();
 
 /** 指定したシートだけを持つスプレッドシートに接続する。 */
 async function connect(...sheetNames: string[]) {
