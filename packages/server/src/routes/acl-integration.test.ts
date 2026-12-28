@@ -15,7 +15,6 @@ import {
   vi,
 } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
-import { groupSeeder } from "../../test/seed-groups.ts";
 import { principalFromContext } from "../acl/index.ts";
 import { createApp } from "../app.ts";
 import { createSession, hashPassword } from "../auth/index.ts";
@@ -43,7 +42,6 @@ const env: Bindings = {
   GOOGLE_CLIENT_SECRET: crypto.randomUUID(),
 };
 const db = createDb(testEnv.DB);
-const seedGroups = groupSeeder(db);
 
 const TIME = "2026-01-01T00:00:00.000Z";
 const NOW = new Date("2026-12-28T00:00:00.000Z");
@@ -153,6 +151,7 @@ beforeEach(async () => {
         ),
       ),
     ]),
+    _Groups: sheet(),
     _Users: sheet([
       ["objectId", "createdAt", "updatedAt", "username", "_password_hash"],
       [],
@@ -213,6 +212,24 @@ async function headersFor(principal: PrincipalName): Promise<Headers> {
     now: () => NOW,
   });
   return { "X-Parse-Session-Token": token };
+}
+
+/** `_Groups` シートを書き換え、本番と同じくセルの JSON を解析して取り込む。 */
+async function seedGroups(groups: typeof GROUPS) {
+  const cells = fake.cells("_Groups");
+  cells.splice(
+    0,
+    cells.length,
+    ["objectId", "name", "users", "groups"],
+    ["", '{"type":"string"}', '{"type":"array"}', '{"type":"array"}'],
+    ...groups.map(({ name, users, groups: children }, i) => [
+      `group${String(i).padStart(5, "0")}`,
+      name,
+      JSON.stringify(users),
+      JSON.stringify(children),
+    ]),
+  );
+  await ingestSheet(fake.client, db, "_Groups", { ttlSeconds: 1800 });
 }
 
 const snapshot = () => structuredClone(fake.cells("Todo"));
