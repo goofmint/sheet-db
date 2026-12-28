@@ -1,7 +1,11 @@
 import { and, asc, gt, lte } from "drizzle-orm";
 import { cacheSheets } from "../db/schema.ts";
 import { guard } from "./guard.ts";
-import { type CacheContext, startSheetRefresh } from "./read.ts";
+import {
+  type CacheContext,
+  logRefreshFailure,
+  startSheetRefresh,
+} from "./read.ts";
 
 export interface PrefetchOptions {
   /** 期限までの残りがこの秒数以下のシートを対象にする。Cron の間隔以上にする。 */
@@ -13,7 +17,7 @@ export interface PrefetchOptions {
 export interface PrefetchResult {
   /** 再取得を始めたシート。 */
   started: string[];
-  /** 対象だが、再取得中か上限に達したため始めなかったシート。 */
+  /** 対象だが、再取得中、上限到達、D1 の失敗のいずれかで始めなかったシート。 */
   skipped: string[];
 }
 
@@ -45,9 +49,15 @@ export async function prefetchExpiringSheets(
 
   const result: PrefetchResult = { started: [], skipped: [] };
   for (const cached of expiring) {
-    const started =
-      result.started.length < maxSheets &&
-      (await startSheetRefresh(ctx, cached));
+    let started = false;
+    if (result.started.length < maxSheets) {
+      try {
+        started = await startSheetRefresh(ctx, cached);
+      } catch (error) {
+        // 1 枚の失敗で残りのシートを止めない
+        logRefreshFailure(error);
+      }
+    }
     (started ? result.started : result.skipped).push(cached.sheetName);
   }
   return result;

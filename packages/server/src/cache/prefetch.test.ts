@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { createDb } from "../db/index.ts";
@@ -159,6 +160,29 @@ describe("prefetchExpiringSheets", () => {
 
     expect(results.flatMap(({ started }) => started)).toEqual(["A"]);
     expect(t.client.getSheetValues).toHaveBeenCalledTimes(1);
+  });
+
+  it("1 枚の再取得を始められなくても、残りのシートを続ける", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const t = await setup({ A: { expiresIn: 0 }, B: { expiresIn: 1 } });
+    await db.run(sql`
+      CREATE TRIGGER reject_a BEFORE UPDATE ON cache_sheets
+      WHEN OLD.sheet_name = 'A' BEGIN SELECT RAISE(ABORT, 'rejected'); END
+    `);
+    try {
+      expect(await prefetchExpiringSheets(t.ctx)).toEqual({
+        started: ["B"],
+        skipped: ["A"],
+      });
+      await t.settle();
+    } finally {
+      await db.run(sql`DROP TRIGGER reject_a`);
+    }
+
+    expect(log.mock.calls).toEqual([
+      ["キャッシュの再取得に失敗しました (CacheStoreError)"],
+    ]);
+    log.mockRestore();
   });
 
   it("1 枚の取得に失敗しても、その内容を残して他のシートを更新する", async () => {
