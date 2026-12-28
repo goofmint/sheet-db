@@ -60,11 +60,18 @@ export async function invalidateSheetCache(
   // 破棄より前に始まった取得を、行の更新と同じ仕組みで古いとみなす。
   // 同じ秒に始まる取り直しまで古いとみなさないよう、1 秒前とする
   const staleUntil = Math.floor(now.getTime() / 1000) - 1;
-  const [, dropped] = await guard(
+  const [, , dropped] = await guard(
     db.batch([
       db
         .delete(cacheRows)
         .where(all ? undefined : eq(cacheRows.sheetName, sheetName)),
+      // 続けて破棄した場合にも効くよう、未取得のシートも対象にする
+      db
+        .update(cacheSheets)
+        .set({
+          lastWriteAt: sql`max(coalesce(${cacheSheets.lastWriteAt}, 0), ${staleUntil})`,
+        })
+        .where(all ? undefined : eq(cacheSheets.sheetName, sheetName)),
       db
         .update(cacheSheets)
         .set({
@@ -73,7 +80,6 @@ export async function invalidateSheetCache(
           fetchedAt: NOT_INGESTED,
           expiresAt: NOT_INGESTED,
           refreshStartedAt: null,
-          lastWriteAt: sql`max(coalesce(${cacheSheets.lastWriteAt}, 0), ${staleUntil})`,
         })
         .where(
           and(

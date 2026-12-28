@@ -63,6 +63,19 @@ it("破棄より前に始まった取得は、期限切れとして保存する"
   });
 });
 
+it("続けて破棄した場合も、2 回目より前に始まった取得は期限切れとする", async () => {
+  await ingest(0);
+  await invalidateSheetCache(db, "Todo", at(10));
+
+  await ingest(11, async () => {
+    expect(await invalidateSheetCache(db, "Todo", at(12))).toEqual([]);
+  });
+
+  expect(await getCachedSheet(db, "Todo")).toMatchObject({
+    expiresAt: START + 11,
+  });
+});
+
 it("破棄しても、行の更新より前に始まった取得を期限内とみなさない", async () => {
   await ingest(0);
 
