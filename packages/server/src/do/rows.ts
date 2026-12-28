@@ -87,9 +87,11 @@ export async function insertRow(
   input: Readonly<Record<string, unknown>>,
   options: CreateOptions,
 ): Promise<RowWrite> {
-  const snapshot =
-    (await readSheetIfExists(client, sheetName)) ??
-    (await createMissingSheet(client, sheetName, input, options));
+  let snapshot = await readSheetIfExists(client, sheetName);
+  // 見出しを書く前に失敗した作成の続きも、作成として扱う
+  if (!snapshot || (options.allowCreateSheet && isBlank(snapshot))) {
+    snapshot = await createMissingSheet(client, sheetName, input, options);
+  }
   const ids = new Set(snapshot.rows.map((row) => row.objectId));
   if (options.objectId !== undefined && ids.has(options.objectId)) {
     throw validationError("objectId must be unique.");
@@ -217,6 +219,11 @@ async function readSheetIfExists(
     if (sheets.some(({ title }) => title.toLowerCase() === name)) throw error;
     return undefined;
   }
+}
+
+/** 見出しもデータも無いシートか。`rowCount` は見出しの 2 行を含む。 */
+function isBlank({ columns, rowCount }: SheetSnapshot): boolean {
+  return rowCount <= 2 && columns.every((column) => column === "");
 }
 
 /** `input` のフィールドをカラムに持つシートを作る。書けない値なら、作らずにエラーにする。 */

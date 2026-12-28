@@ -264,6 +264,19 @@ describe("シートの作成", () => {
     ]);
   });
 
+  it("見出しの書き込みに失敗しても、再試行で完成する", async () => {
+    await setConfig(db, env, "allow_add_column_via_api", false);
+    vi.spyOn(console, "error").mockReturnValue();
+    fake.client.updateValues.mockRejectedValueOnce(new Error("failed"));
+
+    expect(await post("Fresh", { name: "a" })).toMatchObject({ status: 500 });
+    expect(fake.cells("Fresh")).toEqual([]);
+
+    expect(await post("Fresh", { name: "a" })).toMatchObject({ status: 201 });
+    expect(fake.cells("Fresh")[0]).toEqual([...RESERVED_COLUMNS, "name"]);
+    expect(rowOf("Fresh", 3).name).toBe("a");
+  });
+
   it("設定で禁止されていれば 141", async () => {
     await setConfig(db, env, "allow_create_sheet_via_api", false);
 
