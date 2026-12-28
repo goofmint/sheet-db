@@ -354,7 +354,8 @@ function columnType(
   return Object.hasOwn(metadata, column) ? metadata[column]?.type : undefined;
 }
 
-function withColumn<T>(column: string, convert: () => T): T {
+/** `convert` が投げる ValueCodecError に、カラム名を付ける。 */
+export function withColumn<T>(column: string, convert: () => T): T {
   try {
     return convert();
   } catch (error) {

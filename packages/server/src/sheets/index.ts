@@ -23,3 +23,12 @@ export {
   type SkippedRow,
   type SkippedRowReason,
 } from "./reader.ts";
+export {
+  addColumns,
+  type AddColumnsOptions,
+  assertColumnName,
+  assertSheetName,
+  createSheet,
+  type CreateSheetOptions,
+  inferColumnsFromValues,
+} from "./schema-writer.ts";
