@@ -1,18 +1,23 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import {
+  aclToColumns,
   assertCan,
   fromCacheRow,
+  mergeAclColumns,
+  normalizeAcl,
   principalFromContext,
   splitAclColumns,
   toParseObject,
   userToParseObject,
 } from "../acl/index.ts";
 import { createCacheReader } from "../cache/index.ts";
+import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
   invalidClassName,
+  invalidKeyName,
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
@@ -107,6 +112,44 @@ const getObjectRoute = createRoute({
   },
 });
 
+const UpdateObjectSchema = z.record(z.string(), z.unknown()).openapi({
+  description:
+    "変更するフィールドと、任意の `ACL`。原子操作（`__op`）も指定できる。`createdAt` と `updatedAt` は無視する",
+  example: { playerName: "Sean", score: { __op: "Increment", amount: 1 } },
+});
+
+const UpdatedObjectSchema = z
+  .object({
+    updatedAt: z.string().openapi({ example: "2026-12-28T00:00:00.000Z" }),
+  })
+  .catchall(z.unknown());
+
+const updateObjectRoute = createRoute({
+  method: "put",
+  path: "/classes/{className}/{objectId}",
+  summary: "オブジェクトの更新",
+  description:
+    "送ったフィールドだけを変更する。更新権限が無い場合も、存在しない場合と同じ 101 を返す。マスターキーは ACL をバイパスする。",
+  request: {
+    params: ObjectParamsSchema,
+    body: {
+      required: true,
+      content: { "application/json": { schema: UpdateObjectSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "更新日時と、原子操作を適用したフィールドの新しい値",
+      content: { "application/json": { schema: UpdatedObjectSchema } },
+    },
+    400: errorResponse(103, 105, 111, 119, 142, 209),
+    403: errorResponse(119),
+    404: errorResponse(101),
+    415: errorResponse(142),
+    500: errorResponse(1),
+  },
+});
+
 const deleteObjectRoute = createRoute({
   method: "delete",
   path: "/classes/{className}/{objectId}",
@@ -126,10 +169,72 @@ const deleteObjectRoute = createRoute({
   },
 });
 
+/** ACL カラムや `_password_hash` を、クライアントから直接書けないようにする。 */
+function assertNoReservedKeys(fields: Readonly<Record<string, unknown>>): void {
+  const name = Object.keys(fields).find((key) => key.startsWith("_"));
+  if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
+}
+
+/** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
+function operationResults(
+  fields: Readonly<Record<string, unknown>>,
+  written: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(written).filter(([name]) => {
+      const sent = Object.hasOwn(fields, name) ? fields[name] : undefined;
+      return typeof sent === "object" && sent !== null && "__op" in sent;
+    }),
+  );
+}
+
 /** `/classes` 配下のルート。 */
 export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
-}).openapi(getObjectRoute, async (c) => {
+});
+
+classes.openapi(updateObjectRoute, async (c) => {
+  const { className, objectId } = c.req.valid("param");
+  const sheetName = sheetNameOf(className);
+  // TODO(T3-10): `_User` と `_Role` は、`/users` と `/roles` の更新処理に渡す
+  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  if (!isValidObjectId(objectId)) throw objectNotFound();
+  const principal = await principalFromContext(c);
+
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
+  assertNoReservedKeys(fields);
+  if (bodyId !== undefined && bodyId !== objectId) {
+    throw invalidKeyName("objectId cannot be changed.");
+  }
+
+  const context = cacheContextFromHono(c);
+  const row = await createCacheReader(context).getObject(sheetName, objectId);
+  if (!row) throw objectNotFound();
+  assertCan(splitAclColumns(fromCacheRow(row)).acl, "update", principal);
+
+  // 作成時と同じく、null は指定なしとして扱う
+  const changes =
+    bodyAcl === undefined || bodyAcl === null
+      ? fields
+      : mergeAclColumns(fields, aclToColumns(normalizeAcl(bodyAcl)));
+  const [allowAddColumn, writer] = await Promise.all([
+    getConfig(context.db, c.env, "allow_add_column_via_api"),
+    getSheetWriter(c.env),
+  ]);
+  const { values } = await writer.updateRow(sheetName, objectId, changes, {
+    allowAddColumn,
+  });
+
+  return c.json(
+    UpdatedObjectSchema.parse({
+      ...operationResults(fields, values),
+      updatedAt: values.updatedAt,
+    }),
+    200,
+  );
+});
+
+classes.openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
   const { keys, excludeKeys } = c.req.valid("query");
   const sheetName = sheetNameOf(className);
