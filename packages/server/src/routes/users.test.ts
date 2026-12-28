@@ -261,14 +261,17 @@ describe("メールの確認", () => {
   };
   const spyOnSend = () => vi.spyOn(NoopEmailProvider.prototype, "send");
 
-  it("有効なら未確認として作成し、確認メールを送る", async () => {
+  it("有効なら未確認として作成し、セッションを発行せずに確認メールを送る", async () => {
     await enable();
     const send = spyOnSend();
 
     const { status, body } = await signUp({ ...alice, email });
 
     expect(status).toBe(201);
-    expect((await createdUser()).emailVerified).toBe(false);
+    const { objectId, createdAt, emailVerified } = await createdUser();
+    expect(emailVerified).toBe(false);
+    expect(body).toEqual({ objectId, createdAt });
+    expect(await db.select().from(sessions)).toEqual([]);
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![0].to).toBe(email);
     const [token] = await db.select().from(emailTokens);
@@ -282,44 +285,35 @@ describe("メールの確認", () => {
   it.each([
     ["設定が無効", false, { email }],
     ["email が無い", true, {}],
-  ])("%sなら emailVerified を空欄にし、送らない", async (_, on, extra) => {
-    if (on) await enable();
-    const send = spyOnSend();
+  ])(
+    "%sなら emailVerified を空欄にし、送らずにセッションを発行する",
+    async (_, on, extra) => {
+      if (on) await enable();
+      const send = spyOnSend();
 
-    expect((await signUp({ ...alice, ...extra })).status).toBe(201);
+      const { status, body } = await signUp({ ...alice, ...extra });
 
-    expect(await createdUser()).not.toHaveProperty("emailVerified");
-    expect(send).not.toHaveBeenCalled();
-  });
+      expect(status).toBe(201);
+      expect(body.sessionToken).toMatch(/^r:/);
+
+      expect(await createdUser()).not.toHaveProperty("emailVerified");
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("マスターキーで確認済みとして作成すれば送らない", async () => {
     await enable();
     const send = spyOnSend();
 
-    const { status } = await signUp(
+    const { status, body } = await signUp(
       { ...alice, email, emailVerified: true },
       master,
     );
 
     expect(status).toBe(201);
+    expect(body.sessionToken).toMatch(/^r:/);
     expect((await createdUser()).emailVerified).toBe(true);
     expect(send).not.toHaveBeenCalled();
-  });
-
-  it("セッションの発行に失敗しても、確認メールは送る", async () => {
-    await enable();
-    // 現在時刻を足すと範囲外になり、発行時に拒否される値
-    await setConfig(db, env, "session_ttl_seconds", Number.MAX_SAFE_INTEGER);
-    const send = spyOnSend();
-    vi.spyOn(console, "error").mockReturnValue();
-
-    expect(await signUp({ ...alice, email })).toMatchObject({
-      status: 500,
-      body: { code: 1 },
-    });
-
-    expect(await rows()).toHaveLength(1);
-    expect(send).toHaveBeenCalledOnce();
   });
 
   it("送信に失敗してもサインアップは成功し、宛先をログに出さない", async () => {

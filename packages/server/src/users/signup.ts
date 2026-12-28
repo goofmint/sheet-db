@@ -30,7 +30,8 @@ export interface SignUpInput {
 export interface SignUpResult {
   objectId: string;
   createdAt: unknown;
-  sessionToken: string;
+  /** メールの確認が必要なユーザーには発行しない。 */
+  sessionToken?: string;
 }
 
 /** 使用済みの `username` は 202、`email` は 203。 */
@@ -59,7 +60,10 @@ function toTakenError(error: unknown): unknown {
   return error;
 }
 
-/** ユーザーを作成し、セッションを発行する（設計 §6.1）。必要なら確認メールを送る。 */
+/**
+ * ユーザーを作成する（設計 §6.1）。メールの確認が必要なら確認メールを送り、
+ * 不要ならセッションを発行する。
+ */
 export async function signUp(
   ctx: CacheContext,
   env: Bindings,
@@ -102,18 +106,21 @@ export async function signUp(
       throw toTakenError(error);
     });
 
+  const created = { objectId, createdAt: write.values.createdAt };
   if (needsVerification) {
-    // 行は作成済みなので、送信に失敗してもサインアップは成功とする。
-    // セッションの発行に失敗しても確認してログインできるよう、発行より先に始める
+    // 行は作成済みなので、送信に失敗してもサインアップは成功とする
     ctx.waitUntil(
       sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
         logInternalError,
       ),
     );
+    // ログインを 205 で拒否する相手に、セッションを渡さない
+    return created;
   }
+
   const { token } = await createSession(db, {
     userObjectId: objectId,
     ttlSeconds,
   });
-  return { objectId, createdAt: write.values.createdAt, sessionToken: token };
+  return { ...created, sessionToken: token };
 }

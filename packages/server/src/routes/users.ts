@@ -38,8 +38,8 @@ const SignUpSchema = z
 const SignedUpSchema = z.object({
   objectId: z.string().openapi({ example: "Ed1nuqPvcm" }),
   createdAt: z.string().openapi({ example: "2026-12-28T00:00:00.000Z" }),
-  sessionToken: z.string().openapi({
-    description: "セッショントークン",
+  sessionToken: z.string().optional().openapi({
+    description: "セッショントークン。メールの確認が必要なユーザーには返さない",
     example: "r:<token>",
   }),
 });
@@ -49,7 +49,7 @@ const signUpRoute = createRoute({
   path: "/users",
   summary: "サインアップ",
   description:
-    "ユーザーを作成し、セッションを発行する。`ACL` を指定しても、本人の read / write は常に付与する。",
+    "ユーザーを作成し、セッションを発行する。メールの確認が必要なユーザーには発行せず、`sessionToken` を返さない。`ACL` を指定しても、本人の read / write は常に付与する。",
   request: {
     body: {
       required: true,
@@ -59,7 +59,7 @@ const signUpRoute = createRoute({
   responses: {
     201: {
       description:
-        "作成したユーザーの ID と作成日時、発行したセッショントークン",
+        "作成したユーザーの ID と作成日時、発行したセッショントークン（メールの確認が不要な場合）",
       headers: z.object({
         Location: z.string().openapi({
           description: "作成したユーザーのパス",
