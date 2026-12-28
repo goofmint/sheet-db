@@ -47,7 +47,7 @@ async function seed(sheetName: string, rows: Rows) {
   await db.insert(cacheSheets).values({
     sheetName,
     columns: [],
-    fetchedAt: 0,
+    fetchedAt: 1,
     expiresAt: 9_999_999_999,
     rowCount: 100,
   });
