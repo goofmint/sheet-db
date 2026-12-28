@@ -656,6 +656,13 @@ describe("メールアドレスの変更", () => {
     expect(rowOf(3)).toMatchObject({ email: address, emailVerified: true });
   });
 
+  it("アドレスを指定して確認済みにすると、同時に変更された別のアドレスには付けない", async () => {
+    const email = "alice@example.com";
+    fake.cells("_Users")[2]![COLUMNS.indexOf("email")] = address;
+    await put(ALICE, { email, emailVerified: true }, master);
+    expect(rowOf(3)).toMatchObject({ email, emailVerified: true });
+  });
+
   it("確認が無効なら、emailVerified を空欄にしてメールを送らない", async () => {
     const mail = vi.spyOn(NoopEmailProvider.prototype, "send");
     await put(ALICE, { email: address }, await login(ALICE));

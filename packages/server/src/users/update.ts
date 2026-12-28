@@ -78,8 +78,10 @@ export async function updateUser(
         ...fields,
         ...(needsVerification && { emailVerified: false }),
         ...(username !== undefined && { username }),
-        // 変わらないなら書かない。同時に変更された別のアドレスを、確認状況を残したまま戻さないため
-        ...(emailChanged && { email }),
+        // 変わらないなら書かない。同時に変更された別のアドレスを、確認状況を残したまま戻さないため。
+        // 確認済みにするなら、別のアドレスが確認済みにならないよう、必ず組で書く
+        ...((emailChanged ||
+          (email !== undefined && fields.emailVerified === true)) && { email }),
         ...(passwordHash !== undefined && { _password_hash: passwordHash }),
       },
       { allowAddColumn },

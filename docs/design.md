@@ -827,7 +827,7 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
 - `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
-  - 前と同じ値なら何もせず、`email` も書き込まない（同時に変更された別のアドレスを戻さないため）。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
+  - 前と同じ値なら何もせず、`email` も書き込まない（同時に変更された別のアドレスを戻さないため）。ただし、マスターキーで `emailVerified` の TRUE を同時に指定した場合は、別のアドレスが確認済みにならないよう、必ず組で書き込む。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
   - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで TRUE を同時に指定すれば、確認済みとして保存し、メールを送らない。
   - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
 - サインアップの確認メールは、行を作成した後に `waitUntil` で送る。`public_url` の未設定や送信の失敗はログに残すだけで、サインアップは成功として応答する。ユーザーは `POST /verificationEmailRequest` で再送できる。
