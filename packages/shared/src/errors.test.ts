@@ -14,6 +14,7 @@ describe("PARSE_ERROR_CODES", () => {
       InvalidQuery: 102,
       InvalidClassName: 103,
       InvalidKeyName: 105,
+      InvalidJson: 107,
       IncorrectType: 111,
       OperationForbidden: 119,
       InvalidEmailAddress: 125,

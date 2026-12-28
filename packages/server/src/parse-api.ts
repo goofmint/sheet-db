@@ -8,9 +8,10 @@ import {
 } from "./errors/index.ts";
 import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
-import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
+import { BASE_PATH_HEADER, PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
+import { createBatch } from "./routes/batch.ts";
 import { classes } from "./routes/classes.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
@@ -53,11 +54,19 @@ export function createParseApi() {
   api.route("/", email);
   api.route("/", users);
   api.route("/", classes);
+  api.route(
+    "/",
+    createBatch((request, c) =>
+      api.fetch(request, c.env, executionContextOf(c)),
+    ),
+  );
   return api;
 }
 
 /** Workers 以外（テストなど）では実行コンテキストが無く、参照すると例外になる。 */
-function executionContextOf(c: Context<AppEnv>): ExecutionContext | undefined {
+function executionContextOf<E extends AppEnv>(
+  c: Context<E>,
+): ExecutionContext | undefined {
   try {
     return c.executionCtx;
   } catch {
@@ -82,6 +91,7 @@ export function mountParseApi(
     const url = new URL(c.req.url);
     url.pathname = url.pathname.slice(basePath.length) || "/";
     const request = await normalizeBodyTransport(c.req.raw, url);
+    request.headers.set(BASE_PATH_HEADER, basePath);
     const response = await api.fetch(request, c.env, executionContextOf(c));
     const location = response.headers.get("location");
     if (location?.startsWith("/")) {

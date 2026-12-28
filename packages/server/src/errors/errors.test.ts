@@ -45,6 +45,7 @@ describe("ParseError とファクトリ", () => {
     [errors.invalidQuery, 102, 400],
     [errors.invalidClassName, 103, 400],
     [errors.invalidKeyName, 105, 400],
+    [errors.invalidJson, 107, 400],
     [errors.incorrectType, 111, 400],
     [errors.operationForbidden, 119, 400],
     [errors.invalidEmailAddress, 125, 400],

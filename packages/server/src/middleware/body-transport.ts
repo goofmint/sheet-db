@@ -105,6 +105,25 @@ function mayCarryTransport(request: Request): boolean {
 }
 
 /**
+ * 本文の項目をクエリパラメータに移した URL を返す。文字列以外は JSON 文字列にし、
+ * 同名のパラメータが URL にあれば URL を優先する。
+ */
+export function withQueryParams(
+  url: URL,
+  data: Iterable<[string, unknown]>,
+): URL {
+  const target = new URL(url);
+  for (const [key, value] of data) {
+    if (url.searchParams.has(key)) continue;
+    target.searchParams.set(
+      key,
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  }
+  return target;
+}
+
+/**
  * Parse SDK が本文に `_ApplicationId` や `_method` を含めて POST する形式を、
  * ヘッダーと本来のメソッドを使う通常のリクエストに直す（設計 §4.1）。
  * 該当しないリクエストの本文は変更しない。`url` は転送先の URL。
@@ -158,15 +177,7 @@ export async function normalizeBodyTransport(
   const data = entries.filter(([key]) => !TRANSPORT_FIELDS.has(key));
   if (method === "GET" || method === "DELETE") {
     headers.delete("content-type");
-    const target = new URL(url);
-    for (const [key, value] of data) {
-      if (url.searchParams.has(key)) continue;
-      target.searchParams.set(
-        key,
-        typeof value === "string" ? value : JSON.stringify(value),
-      );
-    }
-    return new Request(target, { method, headers });
+    return new Request(withQueryParams(url, data), { method, headers });
   }
 
   headers.set("content-type", "application/json");
