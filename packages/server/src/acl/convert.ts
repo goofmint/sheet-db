@@ -7,7 +7,7 @@ import {
   type ParseAclEntry,
 } from "@sheetdb/shared";
 import { z } from "zod";
-import { fromZodError } from "../errors/index.ts";
+import { fromZodError, validationError } from "../errors/index.ts";
 import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
 
 /** シートの ACL 9 カラムの値（設計 §2.1）。配列は重複なし・コード単位順。 */
@@ -22,15 +22,15 @@ const roleKeySchema = z.string().regex(/^role:[0-9A-Za-z_\- ]+$/);
 
 const flag = z.boolean().exactOptional();
 
+const INVALID_KEY_MESSAGE = 'ACL key must be "*", an objectId or "role:<name>"';
+
 /** クライアントが送る Parse 形式 ACL のスキーマ（設計 §3.1）。 */
 export const parseAclSchema = z.record(
   z.union([z.literal(PUBLIC_KEY), objectIdSchema, roleKeySchema]),
   z.strictObject({ read: flag, write: flag, update: flag, delete: flag }),
   {
     error: ({ code }) =>
-      code === "invalid_key"
-        ? 'ACL key must be "*", an objectId or "role:<name>"'
-        : undefined,
+      code === "invalid_key" ? INVALID_KEY_MESSAGE : undefined,
   },
 );
 
@@ -91,6 +91,7 @@ function toEntry(
  *
  * `objectId` の形式でない `_users_*` の値は無視する。シートに直接書かれた `*` や
  * `role:x` を、全員やグループへの許可として返さないため。
+ * グループ名は、実際に効く権限を隠さないよう、入力で使えない文字を含んでも出力する。
  */
 export function columnsToAcl(columns: {
   readonly [K in keyof AclColumns]?: Readonly<AclColumns[K]> | undefined;
@@ -127,6 +128,14 @@ export function columnsToAcl(columns: {
  * 不正な入力は `ParseError`（型の不一致は 111、それ以外は 142）を投げる。
  */
 export function normalizeAcl(input: unknown): ParseAcl {
+  // z.record は `__proto__` をエラーにせず取り除くため、先に調べる。
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    Object.hasOwn(input, "__proto__")
+  ) {
+    throw validationError(`__proto__: ${INVALID_KEY_MESSAGE}.`);
+  }
   const result = parseAclSchema.safeParse(input);
   if (!result.success) throw fromZodError(result.error);
   return columnsToAcl(aclToColumns(result.data));

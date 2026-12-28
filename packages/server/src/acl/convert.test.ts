@@ -149,6 +149,14 @@ describe("columnsToAcl", () => {
   });
 });
 
+describe("シートに直接書かれたグループ名", () => {
+  it("入力で使えない名前でも権限を隠さずに返す", () => {
+    expect(columnsToAcl({ _groups_read: ["編集者"] })).toEqual({
+      "role:編集者": { read: true },
+    });
+  });
+});
+
 describe("往復変換", () => {
   const flags = [true, false];
   const combinations = flags.flatMap((read) =>
@@ -221,9 +229,9 @@ describe("normalizeAcl", () => {
     );
   });
 
-  it("__proto__ キーは無視し、権限を与えない", () => {
+  it("__proto__ キーも 142", () => {
     const input: unknown = JSON.parse('{"__proto__":{"read":true}}');
-    expect(normalizeAcl(input)).toEqual({});
+    expect(errorCode(input)).toBe(142);
   });
 
   it("未知の権限名は 142", () => {
