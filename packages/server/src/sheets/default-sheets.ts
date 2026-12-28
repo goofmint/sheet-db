@@ -53,7 +53,7 @@ export interface EnsureDefaultSheetsOptions {
 }
 
 /**
- * 既定シートが無ければ作り、あれば不足しているカラムだけを右端に追加する。
+ * 既定シートが無ければ作り、あれば不足しているカラムだけを、見出しとデータの右端に追加する。
  * 既存のカラム、メタデータ、データ行は変更しない。
  * 途中で失敗したらエラーをそのまま投げる。再実行すれば続きから補完する。
  * 追加位置は直前に読んだ見出しから決めるため、同時に実行しない。
@@ -89,16 +89,44 @@ async function ensureSheet(
         allowCreate: true,
         system: true,
       });
-  const { columns: after } = await addColumns(
-    client,
-    header,
-    { ...RESERVED_COLUMN_METADATA, ...columns },
-    { allowAdd: true, system: true },
+  const required = { ...RESERVED_COLUMN_METADATA, ...columns };
+  const complete = Object.keys(required).every((name) =>
+    header.columns.includes(name),
   );
+  const { columns: after } = complete
+    ? header
+    : await addColumns(
+        client,
+        await skipUnnamedData(client, header),
+        required,
+        {
+          allowAdd: true,
+          system: true,
+        },
+      );
   const known = new Set(before.columns);
   return {
     sheetName,
     created: !exists,
     addedColumns: after.filter((column) => column !== "" && !known.has(column)),
+  };
+}
+
+/**
+ * 見出しより右にもデータがあれば、その列を名前の無い列として見出しに含める。
+ * 既存のセルが、追加したカラム（`objectId` など）の値として読まれるのを防ぐ。
+ */
+async function skipUnnamedData(
+  client: SheetsClient,
+  header: SheetHeader,
+): Promise<SheetHeader> {
+  const grid = await client.getSheetValues(header.sheetName, {
+    formulas: true,
+  });
+  const width = grid.reduce((max, row) => Math.max(max, row.length), 0);
+  const unnamed = Math.max(0, width - header.columns.length);
+  return {
+    ...header,
+    columns: [...header.columns, ...Array<string>(unnamed).fill("")],
   };
 }

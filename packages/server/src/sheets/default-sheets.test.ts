@@ -9,7 +9,7 @@ import {
   isDefaultSheet,
 } from "./default-sheets.ts";
 import { SheetsApiError } from "./errors.ts";
-import { readHeader } from "./reader.ts";
+import { readHeader, readSheet } from "./reader.ts";
 
 const allColumns = (name: keyof typeof DEFAULT_SHEETS) => [
   ...RESERVED_COLUMNS,
@@ -90,6 +90,20 @@ describe("ensureDefaultSheets", () => {
     const added = [...RESERVED_COLUMNS, "users", "groups"];
     expect(groups?.addedColumns).toEqual(added);
     expect(cells("_Groups")[0]).toEqual(["name", "", "メモ", ...added]);
+  });
+
+  it("見出しの外にあるデータを、追加したカラムの値にしない", async () => {
+    const { client, cells } = fakeClient({
+      _Groups: sheet([["name"], [], ["team", "abcdefghij"]], 2),
+    });
+    await ensureDefaultSheets(client);
+    expect(cells("_Groups")[0]?.slice(0, 3)).toEqual(["name", "", "objectId"]);
+    expect(cells("_Groups")[2]).toEqual(["team", "abcdefghij"]);
+    expect(await readSheet(client, "_Groups")).toMatchObject({
+      rows: [],
+      skipped: [{ rowNumber: 3, reason: "missing_object_id" }],
+    });
+    expect(await ensureDefaultSheets(client)).toEqual(unchanged);
   });
 
   it("空の既存シートには見出しを書く", async () => {
