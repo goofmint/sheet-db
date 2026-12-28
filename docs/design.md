@@ -277,6 +277,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 配列カラムは重複を除き、文字コード順に並べて保存する。
 - 欠けている、または型の合わない ACL カラムは権限なしとして扱う。`_users_*` に objectId の形式でない値（`*` や `role:x` など）があっても、`ACL` には含めない。
 - `_groups_*` に入力で使えない文字を含むグループ名があっても、評価では有効なので `ACL` に含めて返す。その `ACL` をそのまま送り返すと 142 になる。
+- レスポンスでは ACL カラムを `ACL` に置き換える。権限が 1 つも無い行は `ACL: {}` を返す。シートに `ACL` という名前のカラムがあっても、その値は返さない。
 
 ### 3.2 評価順序
 
@@ -353,6 +354,15 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
+
+オブジェクトを返すエンドポイントは、`packages/server/src/acl/response.ts` の共通関数で行の値をレスポンスに変換する。
+
+- `_` 始まりのカラムは、`_password_hash` や未知のものも含めてすべて除く。マスターキーでも、`keys` で指定しても返さない。対象は最上位のカラムだけで、値の中の `__type` などは残す。
+- `objectId`、`createdAt`、`updatedAt`、`ACL` は、`keys` / `excludeKeys` の指定にかかわらず返す（Parse 準拠）。日時は ISO 8601 文字列で返す。
+- `keys` と `excludeKeys` の両方に含まれるフィールドは返さない。
+- `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
+- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
+- `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
