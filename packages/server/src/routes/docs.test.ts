@@ -87,6 +87,21 @@ describe("GET /openapi.json", () => {
     ]);
   });
 
+  it("require_rest_api_key が true なら、REST API キーも必須と示す", async () => {
+    await setConfig(createDb(env.DB), env, "require_rest_api_key", true);
+    const { paths } = await fetchDocument();
+
+    expect(paths?.["/health"]?.get?.security).toEqual([]);
+    expect(paths?.["/users/me"]?.get?.security).toEqual([
+      { applicationId: [], restApiKey: [], sessionToken: [] },
+    ]);
+    expect(paths?.["/classes/{className}"]?.get?.security).toEqual([
+      { applicationId: [], restApiKey: [] },
+      { applicationId: [], restApiKey: [], sessionToken: [] },
+      { applicationId: [], restApiKey: [], masterKey: [] },
+    ]);
+  });
+
   it("追加したルートの指定を残し、未知のパスは Other に分類する", async () => {
     const parseApi = createParseApi();
     const responses = {

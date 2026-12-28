@@ -23,9 +23,9 @@ type SecurityRequirement = Record<string, string[]>;
 
 /** セキュリティの指定が無いルートの既定。セッションとマスターキーは任意。 */
 const DEFAULT_SECURITY: SecurityRequirement[] = [
-  { [APPLICATION_ID_SECURITY]: [] },
-  { [APPLICATION_ID_SECURITY]: [], [SESSION_TOKEN_SECURITY]: [] },
-  { [APPLICATION_ID_SECURITY]: [], [MASTER_KEY_SECURITY]: [] },
+  {},
+  { [SESSION_TOKEN_SECURITY]: [] },
+  { [MASTER_KEY_SECURITY]: [] },
 ];
 
 /** パスの先頭の要素から決めるタグ。ここに無いパスは `Other` にまとめる。 */
@@ -54,16 +54,25 @@ const firstSegment = (path: string) => path.split("/")[1] ?? "";
 const isPublicPath = (path: string) =>
   ["health", "apps"].includes(firstSegment(path));
 
+/** 各ルートは固有の要件だけを書くため、`parseAuth` が全ルートに課す要件を足す。 */
 function securityFor(
   path: string,
-  declared: SecurityRequirement[] | undefined,
+  declared: SecurityRequirement[] = DEFAULT_SECURITY,
+  requireRestApiKey: boolean,
 ): SecurityRequirement[] {
   if (isPublicPath(path)) return [];
-  // 各ルートは固有の要件だけを書くため、共通で必須の App ID を足す
-  return (
-    declared?.map((item) => ({ [APPLICATION_ID_SECURITY]: [], ...item })) ??
-    DEFAULT_SECURITY
-  );
+  return declared.map((item) => ({
+    [APPLICATION_ID_SECURITY]: [],
+    ...(requireRestApiKey && { [REST_API_KEY_SECURITY]: [] }),
+    ...item,
+  }));
+}
+
+export interface OpenApiDocumentOptions {
+  /** Parse 互換 API の URL、またはベースパス */
+  serverUrl: string;
+  /** 設定 `require_rest_api_key` */
+  requireRestApiKey: boolean;
 }
 
 /**
@@ -73,7 +82,7 @@ function securityFor(
  */
 export function buildOpenApiDocument(
   parseApi: OpenAPIHono<ParseEnv>,
-  serverUrl: string,
+  { serverUrl, requireRestApiKey }: OpenApiDocumentOptions,
 ) {
   // 文書の生成だけに使い、リクエストは処理しない
   const source = new OpenAPIHono<AppEnv>();
@@ -118,7 +127,11 @@ export function buildOpenApiDocument(
       const operation = item[method];
       if (!operation) continue;
       operation.tags ??= [TAGS[firstSegment(path)] ?? "Other"];
-      operation.security = securityFor(path, operation.security);
+      operation.security = securityFor(
+        path,
+        operation.security,
+        requireRestApiKey,
+      );
     }
   }
   // `/health` だけはベースパスの外にある

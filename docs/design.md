@@ -474,7 +474,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
 
 - `/openapi.json` には実装済みのルートだけを載せる。パスはベースパスを含まず、`servers` に設定 `public_url` を入れる。未設定なら、同じホストのベースパス（`/parse`）とする。`/health` の `servers` は `/` とする。
-- 認証のヘッダー（`X-Parse-Application-Id`、`X-Parse-Session-Token`、`X-Parse-Master-Key`、`X-Parse-REST-API-Key`）はセキュリティスキームとして定義する。ルートの `security` には固有の要件（マスターキー必須、セッション必須）だけを書き、App ID は生成時に加える。
+- 認証のヘッダー（`X-Parse-Application-Id`、`X-Parse-Session-Token`、`X-Parse-Master-Key`、`X-Parse-REST-API-Key`）はセキュリティスキームとして定義する。ルートの `security` には固有の要件（マスターキー必須、セッション必須）だけを書き、App ID と、`require_rest_api_key` が true の場合の REST API キーは生成時に加える。
 - タグは、ルートに指定が無ければパスの先頭の要素から決める（`packages/server/src/openapi.ts`）。新しい種類のパスを追加したら、対応表にも加える。
 - `/docs` は Scalar で表示する。画面のスクリプトは jsDelivr からバージョンを固定して読み込むため、閲覧にはインターネット接続が必要になる。画面で入力したキーを外部のサービスに送らないよう、テレメトリーと AI 機能は無効にし、プロキシも設定しない。
 - 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。

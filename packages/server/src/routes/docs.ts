@@ -21,13 +21,15 @@ export const SCALAR_CDN_URL =
 export function createDocs(parseApi: OpenAPIHono<ParseEnv>, basePath: string) {
   return new Hono<AppEnv>()
     .get("/openapi.json", async (c) => {
-      const publicUrl = await getConfig(
-        createDb(c.env.DB),
-        c.env,
-        "public_url",
-      );
+      const db = createDb(c.env.DB);
+      const [publicUrl, requireRestApiKey] = await Promise.all([
+        getConfig(db, c.env, "public_url"),
+        getConfig(db, c.env, "require_rest_api_key"),
+      ]);
       const serverUrl = publicUrl?.replace(/\/+$/, "") || basePath || "/";
-      return c.json(buildOpenApiDocument(parseApi, serverUrl));
+      return c.json(
+        buildOpenApiDocument(parseApi, { serverUrl, requireRestApiKey }),
+      );
     })
     .get(
       "/docs",
