@@ -119,7 +119,12 @@ function apply(
     if (typeof before !== "number") {
       throw incorrectType(`${column} must be a number to increment.`);
     }
-    return before + operation.amount;
+    const sum = before + operation.amount;
+    // `type` の無いカラムでは、有限でない値が `max` の違反（142）と判定されてしまう
+    if (!Number.isFinite(sum)) {
+      throw incorrectType(`${column}: result must be a finite number.`);
+    }
+    return sum;
   }
 
   if (before !== undefined && !Array.isArray(before)) {

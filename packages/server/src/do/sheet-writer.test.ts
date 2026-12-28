@@ -451,6 +451,24 @@ describe("updateRow", () => {
     expect(posts()[2]?.[4]).toBe(5);
   });
 
+  it("型の無いカラムでも、有限でない結果は max の違反より先に 111 にする", async () => {
+    const target = posts();
+    target.cells[1]![4] = '{"max":10}';
+    target.cells[2]![4] = 1e308;
+    setup(target);
+    const writer = await getSheetWriter(env);
+    const increment = (amount: number) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: { __op: "Increment", amount } },
+        DENY,
+      );
+
+    await expect(increment(1e308)).rejects.toMatchObject({ code: 111 });
+    await expect(increment(1)).rejects.toMatchObject({ code: 142 });
+  });
+
   it("同時の配列の操作をどちらも反映する", async () => {
     const { posts } = setup();
     const writer = await getSheetWriter(env);

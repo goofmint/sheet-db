@@ -81,6 +81,16 @@ describe("resolveOperations", () => {
     expect(increment(0.1, 0.2)).toBe(0.1 + 0.2);
   });
 
+  it.each([1, -1])("Increment の結果が有限でなければ 111", (sign) => {
+    expect(() =>
+      resolveOperations(
+        { n: { __op: "Increment", amount: sign * 1e308 } },
+        ["n"],
+        { values: { n: sign * 1e308 }, errors: [] },
+      ),
+    ).toThrow(expect.objectContaining({ code: 111 }));
+  });
+
   it("Pointer は className と objectId で比較する", () => {
     const pointer = (objectId: string, className = "Post") => ({
       __type: "Pointer",
