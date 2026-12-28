@@ -1,11 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CloudflareEmailProvider,
-  createEmailProviderFromEnv,
-  EmailDisabledError,
-  EmailSendError,
-  NoopEmailProvider,
-} from "./index.ts";
+import type { EmailSendError as EmailSendErrorType } from "./index.ts";
 
 // 組み立てた本文を検証できるよう、引数を保持するだけの型に置き換える
 vi.mock("cloudflare:email", () => ({
@@ -17,6 +11,17 @@ vi.mock("cloudflare:email", () => ({
     ) {}
   },
 }));
+
+// Worker 本体（src/index.ts）の起動時に本物の cloudflare:email で読み込まれているため、
+// 置き換えた型が使われるように読み直す
+vi.resetModules();
+const {
+  CloudflareEmailProvider,
+  createEmailProviderFromEnv,
+  EmailDisabledError,
+  EmailSendError,
+  NoopEmailProvider,
+} = await import("./index.ts");
 
 const message = {
   to: "user@example.net",
@@ -77,7 +82,7 @@ describe("CloudflareEmailProvider", () => {
     const error = await catchError(provider.send(message));
 
     expect(error).toBeInstanceOf(EmailSendError);
-    expect((error as EmailSendError).code).toBe(code);
+    expect((error as EmailSendErrorType).code).toBe(code);
     expect((error as Error).message).not.toContain("user@example.net");
     expect((error as Error).cause).toBeUndefined();
   });

@@ -16,6 +16,7 @@ describe("PARSE_ERROR_CODES", () => {
       InvalidKeyName: 105,
       IncorrectType: 111,
       OperationForbidden: 119,
+      InvalidEmailAddress: 125,
       SheetCreationDisabled: 141,
       ValidationError: 142,
       UsernameMissing: 200,

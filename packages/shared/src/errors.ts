@@ -9,6 +9,7 @@ export const PARSE_ERROR_CODES = {
   IncorrectType: 111,
   /** 権限なしのほか、未対応の操作にも使う。 */
   OperationForbidden: 119,
+  InvalidEmailAddress: 125,
   /** Parse では Cloud Code の失敗（ScriptFailed）。SheetDB では設定によるシート作成の禁止を表す。 */
   SheetCreationDisabled: 141,
   ValidationError: 142,
@@ -34,6 +35,7 @@ export const PARSE_ERROR_MESSAGES = {
   105: "Invalid key name.",
   111: "Incorrect type.",
   119: "Operation forbidden.",
+  125: "Email address format is invalid.",
   141: "Sheet creation via API is disabled.",
   142: "Validation failed.",
   200: "Username is required.",

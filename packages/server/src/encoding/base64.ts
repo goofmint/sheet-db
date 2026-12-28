@@ -21,3 +21,13 @@ export const base64Bytes = z
 /** デコード後の長さが `length` バイトの標準 Base64 だけを受け付けるスキーマ。 */
 export const base64BytesOf = (length: number) =>
   base64Bytes.refine((bytes) => bytes.length === length);
+
+/** base64url（パディングなし）をバイト列にするスキーマ。 */
+export const base64UrlBytes = z
+  .base64url()
+  .transform((value) =>
+    Uint8Array.from(
+      atob(value.replaceAll("-", "+").replaceAll("_", "/")),
+      (c) => c.charCodeAt(0),
+    ),
+  );
