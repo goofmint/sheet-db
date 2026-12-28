@@ -290,6 +290,13 @@ describe("GET /_sheetdb/cache/status", () => {
     });
   });
 
+  it("未取得（fetched_at が 0）のシートは、状態にも破棄の結果にも含めない", async () => {
+    await db.update(cacheSheets).set({ fetchedAt: 0 });
+
+    expect((await status()).body).toEqual({ results: [] });
+    expect((await invalidate({})).body).toEqual({ invalidated: [] });
+  });
+
   it("キャッシュが無ければ空", async () => {
     await db.delete(cacheSheets);
 

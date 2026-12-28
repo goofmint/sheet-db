@@ -11,6 +11,7 @@ import { parseCors } from "./middleware/cors.ts";
 import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { auth } from "./routes/auth.ts";
 import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 
@@ -40,6 +41,7 @@ export function createParseApi() {
     },
   );
   api.use(parseAuth);
+  api.route("/", auth);
   api.route("/", classes);
   api.route("/", cache);
   return api;

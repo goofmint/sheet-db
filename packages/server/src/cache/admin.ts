@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, gt } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { guard } from "./guard.ts";
@@ -25,7 +25,12 @@ export async function listSheetCacheStatus(
   now: Date = new Date(),
 ): Promise<SheetCacheStatus[]> {
   const sheets = await guard(
-    db.select().from(cacheSheets).orderBy(asc(cacheSheets.sheetName)),
+    db
+      .select()
+      .from(cacheSheets)
+      // 0 は未取得を表す
+      .where(gt(cacheSheets.fetchedAt, 0))
+      .orderBy(asc(cacheSheets.sheetName)),
   );
   const abandonedAt =
     Math.floor(now.getTime() / 1000) - REFRESH_TIMEOUT_SECONDS;
@@ -57,10 +62,16 @@ export async function invalidateSheetCache(
       db
         .delete(cacheSheets)
         .where(all ? undefined : eq(cacheSheets.sheetName, sheetName))
-        .returning({ sheetName: cacheSheets.sheetName }),
+        .returning({
+          sheetName: cacheSheets.sheetName,
+          fetchedAt: cacheSheets.fetchedAt,
+        }),
     ]),
   );
-  return dropped.map((sheet) => sheet.sheetName).sort();
+  return dropped
+    .filter(({ fetchedAt }) => fetchedAt > 0)
+    .map((sheet) => sheet.sheetName)
+    .sort();
 }
 
 /**
