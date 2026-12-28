@@ -370,8 +370,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `objectId`、`createdAt`、`updatedAt`、`ACL` は、`keys` / `excludeKeys` の指定にかかわらず返す（Parse 準拠）。日時は ISO 8601 文字列で返す。
 - `keys` と `excludeKeys` の両方に含まれるフィールドは返さない。
 - `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
-- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
-- `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
+- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`email` と `authData` は本人とマスターキーにだけ返す（Parse Server の `protectedFields` の既定に準拠）。
 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
@@ -391,6 +390,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 成功すると 200 で `{ updatedAt }` を返す。原子操作（`__op`）を指定したフィールドは、適用後の値も返す（Parse 準拠）。`Delete` したフィールドは含めない。読み取り権限が無くても、この値は返す。
 - 本文が `{}` なら `updatedAt` だけを更新する。
 - `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
+
+ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
+
+- `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
+- `/logout`: 送られたトークンのセッションだけを失効させ、`{}` を返す。
+- `/users/me`: 本人向けのユーザー情報に、送られたトークンを `sessionToken` として加えて返す（Parse 準拠）。本人の行なので ACL は評価しない。ユーザーが `_Users` に存在しなければ 209。
+- `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
+- `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -433,7 +440,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 サブクエリの展開は `packages/server/src/query/subqueries.ts` の `rewriteSubqueries()` に集約し、結果を `compileWhere()` に渡す。次の取り決めに従う。
 
 - **形式**: `$inQuery` / `$notInQuery` は `{ className, where }`、`$select` / `$dontSelect` は `{ query: { className, where }, key }`。後者の `where` は省略でき、全行を対象にする。`limit` や `order` などほかのキーは、Parse Server と同じく無視する。`objectId` などの専用の列に `$inQuery` / `$notInQuery` は使えない（102）。
-- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。`authData` は本人以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。`email` は行を読める相手への応答に含まれる（§4.2）が、アドレスを手掛かりにしたユーザーの検索を防ぐために、検索での利用だけを制限する。
+- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。どちらも本人とマスターキー以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。
 - **存在しないクラス**: 空の結果として扱う。`$in` は何にも一致せず、`$nin` はすべてに一致する。使えないクラス名は 103 とする。
 - **`$select` の値**: 重複を除く。`key` は `a.b` の形でオブジェクトの中も指せる。値の無い行、`null`、比較できない値（配列、オブジェクト、`File`、`GeoPoint` と、比べる専用の列に合わない型）は候補から除く。`null` を含めると、`$dontSelect` が値の無い行をすべて除いてしまうため。`createdAt` / `updatedAt` は `Date` として比べる。
 - **併用**: 同じフィールドに `$in` と `$inQuery` / `$select` を書くと、Parse Server と同じく候補を 1 つの一覧にまとめる（どれかに一致すればよい）。両方を満たす条件は `$and` で書く。`$nin` 側も同様にまとめる。
@@ -625,7 +632,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 ### 6.1 ID / パスワード
 
 - サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
-- ログイン: `_Users` キャッシュから `username` で検索、ハッシュ照合。失敗時は 101。
+- ログイン: `_Users` キャッシュから `username` または `email` で検索、ハッシュ照合。失敗時は 101。
 - セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
 
 パスワードハッシュの形式:
@@ -636,6 +643,14 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - 形式が不正な保存値は、例外にせず照合失敗として扱う。
 - 空のパスワードはハッシュ化しない（201）。
 
+ログインの照合:
+
+- `username` と `email` は大文字と小文字を区別し、完全一致で検索する。両方が送られたら、両方に一致するユーザーだけを対象とする。どちらも無いか空なら 200、`password` が無いか空なら 201。
+- シートの直接編集で値が重複していれば、行番号の小さい行を使う。
+- ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
+- 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- ログイン時の再ハッシュは行わない。
+
 セッションの扱い:
 
 - トークンは `r:` に、32 バイトの乱数をパディングなしの base64url（43 文字）で表した値を続けたもの（`^r:[A-Za-z0-9_-]{43}$`）。形式が違うトークンは D1 を参照せずに無効とする。
@@ -643,7 +658,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - `expires_at` が現在時刻以前なら無効とする。期限切れの行は検証時に削除し、残りは一括削除（Cron 用）で消す。
 - 失効は行の削除で行い、該当する行が無くてもエラーにしない。検証は毎回 D1 を参照する。
 - トークンが送られてきて無効または期限切れなら 209、セッションが必須の操作でトークンが無ければ 206 を返す。検証は、セッションを使うルートだけが行う（古いトークンを持つクライアントもログインできるようにするため）。
-- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。
+- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。例外は、トークンで対象を決める `/logout`、`/users/me`、`/sessions/me`（§4.2）。
 
 ```sql
 CREATE TABLE sessions (

@@ -274,6 +274,11 @@ describe("ACL", () => {
   });
 
   it("送られた ACL で、すべての ACL カラムを置き換える", async () => {
+    fake.cells("Todo")[2] = COLUMNS.map((column) => {
+      if (/^_(users|groups)_/.test(column)) return '["old0000001"]';
+      return rowOf(3)[column] ?? "";
+    });
+
     const { status, body } = await put(`Todo/${OPEN}`, {
       ACL: { [ALICE]: { read: true, write: true } },
     });
@@ -284,9 +289,13 @@ describe("ACL", () => {
       title: "a",
       _public_read: false,
       _public_update: false,
+      _public_delete: false,
       _users_read: `["${ALICE}"]`,
       _users_update: `["${ALICE}"]`,
       _users_delete: `["${ALICE}"]`,
+      _groups_read: "[]",
+      _groups_update: "[]",
+      _groups_delete: "[]",
     });
     expect(rowOf(1)).not.toHaveProperty("ACL");
   });
