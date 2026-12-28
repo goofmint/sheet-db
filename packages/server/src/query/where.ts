@@ -474,15 +474,11 @@ function valuesOf<K extends keyof ValueByKind>(
   operands: readonly Operand[],
   kind: K,
 ): ValueByKind[K][] {
-  return operands
-    .filter(
-      (
-        operand,
-      ): operand is Extract<Operand, { kind: K }> & {
-        value: ValueByKind[K];
-      } => operand.kind === kind,
-    )
-    .map(({ value }) => value);
+  return operands.flatMap((operand) =>
+    "value" in operand && operand.kind === kind
+      ? [operand.value as ValueByKind[K]]
+      : [],
+  );
 }
 
 const join = (parts: SQL[], separator: string) =>
