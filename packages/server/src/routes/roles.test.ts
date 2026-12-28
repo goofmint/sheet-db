@@ -197,6 +197,20 @@ describe("POST /roles", () => {
     });
   });
 
+  it("objectId はマスターキー付きの場合だけ指定できる", async () => {
+    const body = { objectId: "custom0001", name: "writers", ACL };
+
+    expect(await call("POST", "", { body })).toMatchObject({
+      status: 400,
+      body: { code: 105 },
+    });
+    expectNoWrites();
+    expect(await call("POST", "", { body, headers: master })).toMatchObject({
+      status: 201,
+      body: { objectId: "custom0001" },
+    });
+  });
+
   it("ACL が無ければ 142。マスターキーでは公開の読み取りだけを許可する", async () => {
     for (const body of [{ name: "writers" }, { name: "writers", ACL: null }]) {
       expect(await call("POST", "", { body })).toMatchObject({
@@ -500,6 +514,32 @@ describe("PUT /roles/:objectId", () => {
       ).toMatchObject(NOT_FOUND);
     }
     expectNoWrites();
+  });
+
+  it("追加したメンバーは、次のリクエストからグループの権限を得る", async () => {
+    await call("PUT", `/${HIDDEN}`, {
+      body: { ACL: { "role:staff": { read: true } } },
+      headers: master,
+    });
+    expect(
+      await call("GET", `/${HIDDEN}`, { headers: await login(BOB) }),
+    ).toMatchObject(NOT_FOUND);
+
+    await call("PUT", `/${STAFF}`, {
+      body: { users: { __op: "AddRelation", objects: [user(BOB)] } },
+      headers: master,
+    });
+    expect(
+      await call("GET", `/${HIDDEN}`, { headers: await login(BOB) }),
+    ).toMatchObject({ status: 200, body: { name: "hidden" } });
+  });
+
+  it("パスと異なる objectId は 105。同じなら無視する", async () => {
+    const put = (objectId: string) =>
+      call("PUT", `/${EDITORS}`, { body: { objectId }, headers: master });
+
+    expect(await put(STAFF)).toMatchObject({ body: { code: 105 } });
+    expect((await put(EDITORS)).status).toBe(200);
   });
 
   it("予約キーは 105", async () => {

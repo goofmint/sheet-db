@@ -13,6 +13,7 @@ import {
   type ToParseObjectOptions,
 } from "../acl/index.ts";
 import {
+  cacheContextFromHono,
   type CacheContext,
   type CacheRow,
   createCacheReader,
@@ -23,7 +24,6 @@ import { getSheetWriter } from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
-  invalidKeyName,
   objectNotFound,
   validationError,
 } from "../errors/index.ts";
@@ -44,7 +44,11 @@ import {
   rewriteRoleWhere,
   roleToParseObject,
 } from "../roles/index.ts";
-import { cacheContextFromHono } from "./_context.ts";
+import {
+  assertNoReservedKeys,
+  assertSameObjectId,
+  parseCustomObjectId,
+} from "./_fields.ts";
 
 // 形式の誤りは 142 ではなく Parse と同じ 101 にするため、ハンドラで検証する
 const RoleParamsSchema = z.object({
@@ -145,6 +149,12 @@ const createRoleRoute = createRoute({
   responses: {
     201: {
       description: "作成したグループの ID と作成日時",
+      headers: z.object({
+        Location: z.string().openapi({
+          description: "作成したグループのパス",
+          example: "/parse/roles/Ed1nuqPvcm",
+        }),
+      }),
       content: { "application/json": { schema: CreatedRoleSchema } },
     },
     400: errorResponse(105, 111, 119, 142, 209),
@@ -243,12 +253,6 @@ const deleteRoleRoute = createRoute({
 const toResponse = (row: CacheRow, options: ToParseObjectOptions) =>
   roleToParseObject(row, options) as z.output<typeof RoleSchema>;
 
-/** ACL カラムなどの予約カラムを、クライアントから直接書けないようにする。 */
-function assertNoReservedKeys(fields: Readonly<Record<string, unknown>>): void {
-  const name = Object.keys(fields).find((key) => key.startsWith("_"));
-  if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
-}
-
 /** 権限のある行を返す。形式の誤った objectId、行が無い場合、権限が無い場合はすべて 101。 */
 async function requireRole(
   c: Context<ParseEnv>,
@@ -290,8 +294,12 @@ export const roles = new OpenAPIHono<ParseEnv>({
 
 roles.openapi(createRoleRoute, async (c) => {
   const principal = await principalFromContext(c);
-  const { ACL: bodyAcl, ...fields } = c.req.valid("json");
+  const { ACL: bodyAcl, objectId, ...fields } = c.req.valid("json");
   assertNoReservedKeys(fields);
+  const customId =
+    objectId === undefined
+      ? undefined
+      : parseCustomObjectId(objectId, principal.isMaster);
   if (!principal.isMaster && (bodyAcl === undefined || bodyAcl === null)) {
     throw validationError("ACL is required.");
   }
@@ -310,8 +318,9 @@ roles.openapi(createRoleRoute, async (c) => {
   const created = await writer.createRow(
     GROUPS_SHEET,
     mergeAclColumns(values, acl),
-    { allowAddColumn },
+    { allowAddColumn, ...(customId !== undefined && { objectId: customId }) },
   );
+  c.header("Location", `/roles/${created.objectId}`);
   return c.json(
     CreatedRoleSchema.parse({
       objectId: created.objectId,
@@ -364,9 +373,12 @@ roles.openapi(getRoleRoute, async (c) => {
 
 roles.openapi(updateRoleRoute, async (c) => {
   const { objectId } = c.req.valid("param");
-  const { ACL: bodyAcl, ...fields } = c.req.valid("json");
-  const { ctx, principal } = await requireRole(c, objectId, "update");
+  if (!isValidObjectId(objectId)) throw objectNotFound();
+  await principalFromContext(c);
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
   assertNoReservedKeys(fields);
+  assertSameObjectId(bodyId, objectId);
+  const { ctx, principal } = await requireRole(c, objectId, "update");
 
   const values = await normalizeRoleFields(ctx, principal, fields);
   // 作成時と同じく、null は指定なしとして扱う
