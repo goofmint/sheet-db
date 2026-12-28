@@ -185,17 +185,39 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - **`__type` 付きの値**: `Pointer` / `File` / `GeoPoint` は上表の項目だけを保存する。`File` の `url` は省略できる（Parse の REST 形式に合わせる）。`GeoPoint` は緯度 ±90、経度 ±180 の範囲とする。日時は UTC に変換した年が 4 桁に収まるものだけを受け付ける。未知の `__type` は通常のオブジェクトとして扱う。配列・オブジェクトの中の値にも同じ検証と正規化を適用し、中の `null` はそのまま残す。入れ子は最上位を除いて 100 段までとする。
 - **変換できないセル**: 1 セルの不備でシート全体を読めなくしないため、行の読み出しは該当カラムを除いた値と、エラーになったカラムの一覧を返す。エラーにセルの内容は含めない。
 
+既定シート（§2.3〜§2.5）の定義と準備は `packages/server/src/sheets/default-sheets.ts` に集約し、次の取り決めに従う。
+
+- **カラムの順序**: 新しく作るシートは §2.1 の順に予約カラムを置き、その右に各節の表の順で固有カラムを並べる。カラムは名前で識別するため、既存のシートの順序は問わない。
+- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを右端に追加する。見出しより右にもデータがあれば、そのデータが追加したカラムの値として読まれないよう、さらに右に追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
+- **見出しの無い既存のシート**: 完全に空なら見出しを書き、データだけがあれば 142 とする（§2.1）。
+- **API の設定との関係**: `allow_create_sheet_via_api` と `allow_add_column_via_api` は適用しない。
+- **途中で失敗したとき**: 処理済みのシートは戻さずにエラーを返す。再実行すると不足分だけを補完し、揃っていれば何も書き込まない。
+
 ### 2.3 `_Users`
 
 `objectId, username, email, emailVerified, _password_hash, authData, createdAt, updatedAt` + ACL カラム。
 
-- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。
+| カラム | メタデータ |
+|---|---|
+| `username` | `{"type":"string","required":true,"unique":true}` |
+| `email` | `{"type":"string","unique":true}` |
+| `emailVerified` | `{"type":"boolean","default":false}` |
+| `_password_hash` | `{"type":"string"}` |
+| `authData` | `{"type":"object"}` |
+
+- `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
+- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
 - `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
 
 `objectId, name, users, groups, createdAt, updatedAt` + ACL カラム。
+
+| カラム | メタデータ |
+|---|---|
+| `name` | `{"type":"string","required":true,"unique":true}` |
+| `users` `groups` | `{"type":"array","default":[]}` |
 
 - `name`: 一意。ACL の `_groups_*` から参照されるキー。
 - `users`: メンバーの objectId の JSON 配列。
@@ -204,6 +226,15 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 ### 2.5 `_Files`
 
 `objectId, name, originalName, url, size, contentType, storageKey, provider, createdAt, updatedAt` + ACL カラム。
+
+| カラム | メタデータ |
+|---|---|
+| `name` | `{"type":"string","required":true,"unique":true}` |
+| `originalName` | `{"type":"string"}` |
+| `url` | `{"type":"string","required":true}` |
+| `size` | `{"type":"number"}` |
+| `contentType` | `{"type":"string"}` |
+| `storageKey` `provider` | `{"type":"string","required":true}` |
 
 - `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
 - `originalName`: アップロード時のファイル名。
@@ -277,7 +308,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。
-  - `X-Parse-Master-Key`: マスターキー。ACL バイパス。
+  - `X-Parse-Master-Key`: 任意。Secret `MASTER_KEY` と一致すれば ACL をバイパスし、不一致は 403（code 119）。詳細は §6.4。
   - `X-Parse-Session-Token`: セッション。
   - `X-Parse-Revocable-Session`: 受け付けるが常に revocable。
 - キーの比較はすべてタイミング安全に行う。
@@ -382,6 +413,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
 
 - `X-Parse-Application-Id` の不一致など、認証前の拒否: 119 を 403 で返す（§4.1）。
+- マスターキー必須の操作にマスターキーが無い場合: 119 を 403 で返す（§6.4）。
 - 未定義のルート: 119 を 404 で返す。
 
 #### 例外の変換
@@ -530,6 +562,14 @@ CREATE TABLE email_tokens (
 ### 6.4 マスターキー
 
 `X-Parse-Master-Key` が設定値と一致すれば ACL を無視する。マスターキーは Workers Secret（`MASTER_KEY`）として保持し、比較はタイミング安全に行う。
+
+- 検証は Parse 共通ミドルウェアが、App ID と REST API キーの検証の後に行う。JavaScript SDK が本文で送る `_MasterKey` も同じ扱いとする（§4.1）。
+- ヘッダーが無い、または空なら、マスターキーなしの通常のリクエストとして扱う。
+- 送られてきたキーが一致しなければ、ルートや ACL に関係なく 403（code 119、`unauthorized`）で拒否する。権限なしのまま続行すると、キーの設定誤りが結果の欠落や 101 として現れ、原因に気付けないため。
+- キーが送られてきたのに `MASTER_KEY` が未設定または空なら、一致とはみなさず設定エラー（code 1、HTTP 500、固定メッセージ）とする。ログには Secret 名だけを残す。キーを伴わないリクエストは影響を受けない。
+- マスターキー必須の操作（スキーマ、ファイル削除、キャッシュ無効化など）にキーが無ければ、403（code 119、`master key required`）を返す。
+- 送られてきたキーと設定値は、レスポンス、ログ、ルートに渡すリクエスト情報（`c.var.parse`）のいずれにも含めない。
+- OpenAPI ではセキュリティスキーム `masterKey`（`X-Parse-Master-Key` の `apiKey`）として定義し、マスターキー必須のルートに指定する。
 
 ## 7. ファイル
 
