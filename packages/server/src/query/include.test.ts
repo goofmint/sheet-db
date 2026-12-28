@@ -12,7 +12,7 @@ import { invalidClassName } from "../errors/index.ts";
 import { SheetsApiError } from "../sheets/index.ts";
 import {
   includePointers,
-  MAX_INCLUDE_OBJECTS,
+  MAX_INCLUDE_CHARS,
   MAX_INCLUDE_SHEETS,
 } from "./include.ts";
 
@@ -296,23 +296,46 @@ describe("シートの種類の上限", () => {
   });
 });
 
-describe("展開の数の上限", () => {
-  it("浅い段から順に数え、超えた分は Pointer のまま残す", async () => {
+describe("応答の大きさの上限", () => {
+  const sizeOf = (value: unknown) => JSON.stringify(value).length;
+
+  it("未展開の Pointer 配列も数え、超えた分は Pointer のまま残す", async () => {
     const self = pointer("Loop", "x");
-    const size = 100;
-    await seed("Loop", { x: { items: Array(size).fill(self) } });
+    const count = 700;
+    await seed("Loop", { x: { items: Array(count).fill(self) } });
 
     const result = await include({ root: self }, ["root.items.items"]);
 
-    const { items } = result.root as { items: { items: unknown[] }[] };
-    expect(items).toHaveLength(size);
-    expect(items.every((item) => "ACL" in item)).toBe(true);
-    const leaves = items.flatMap((item) => item.items);
-    const expanded = MAX_INCLUDE_OBJECTS - 1 - size;
-    expect(leaves[expanded - 1]).toMatchObject({ __type: "Object" });
-    expect(leaves.slice(expanded)).toEqual(
-      Array(size * size - expanded).fill(self),
+    const { items } = result.root as { items: { __type: string }[] };
+    const expanded = items.filter(({ __type }) => __type === "Object").length;
+    expect(expanded).toBeGreaterThan(0);
+    expect(expanded).toBeLessThan(count);
+    expect(items.slice(expanded)).toEqual(Array(count - expanded).fill(self));
+    // __type と className の分だけ、展開した行ごとに少し増える
+    expect(sizeOf(result)).toBeLessThan(MAX_INCLUDE_CHARS * 1.1);
+  });
+
+  it("残りに収まらない参照先があっても、収まるものは展開する", async () => {
+    const text = "a".repeat(MAX_INCLUDE_CHARS / 20);
+    const ids = Array.from({ length: 20 }, (_, i) => `big${String(i)}`);
+    await seed("Big", Object.fromEntries(ids.map((id) => [id, { text }])));
+
+    const result = await include(
+      {
+        items: [
+          ...ids.map((id) => pointer("Big", id)),
+          pointer("Country", "jp"),
+        ],
+      },
+      ["items"],
     );
+
+    const items = result.items as { __type: string }[];
+    expect(items.map(({ __type }) => __type)).toEqual([
+      ...Array<string>(19).fill("Object"),
+      "Pointer",
+      "Object",
+    ]);
   });
 });
 

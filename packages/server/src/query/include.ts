@@ -25,10 +25,11 @@ export const MAX_INCLUDE_DEPTH = 3;
  */
 export const MAX_INCLUDE_SHEETS = 10;
 /**
- * 1 回の呼び出しで展開する Pointer の数の上限。同じ参照先も展開するたびに複製するため、
- * Pointer の配列を重ねると、少ない行からでも応答が際限なく大きくなるのを防ぐ。
+ * 1 回の呼び出しで展開して加える JSON の文字数の上限。同じ参照先も展開するたびに
+ * 応答に含まれるため、Pointer の配列を重ねると、少ない行からでも応答が Workers の
+ * メモリ（128 MB）を超えるのを防ぐ。
  */
-export const MAX_INCLUDE_OBJECTS = 5000;
+export const MAX_INCLUDE_CHARS = 10_000_000;
 /** 1 文で検索する objectId の数。D1 のバインド変数の上限（100 個）に収める。 */
 const MAX_IDS_PER_QUERY = 90;
 
@@ -43,6 +44,13 @@ export interface IncludeContext {
 }
 
 type ParseObject = Record<string, unknown>;
+
+/** 展開に使う参照先。 */
+interface Target {
+  object: ParseObject;
+  /** JSON にしたときの文字数。 */
+  chars: number;
+}
 
 /** 展開するフィールドの木。`a.b` は `a` の下に `b` を持つ。 */
 type IncludeTree = Map<string, IncludeTree>;
@@ -106,8 +114,8 @@ async function loadObjects(
   { cacheCtx, principal }: IncludeContext,
   sheetName: string,
   objectIds: readonly string[],
-): Promise<Map<string, ParseObject>> {
-  const objects = new Map<string, ParseObject>();
+): Promise<Map<string, Target>> {
+  const objects = new Map<string, Target>();
   if (!(await ensureSheetCache(cacheCtx, sheetName))) return objects;
 
   for (let i = 0; i < objectIds.length; i += MAX_IDS_PER_QUERY) {
@@ -119,15 +127,14 @@ async function loadObjects(
       const { objectId } = row;
       const values = fromCacheRow(row);
       if (!canRead(splitAclColumns(values).acl, principal)) continue;
-      objects.set(
-        objectId,
+      const object =
         sheetName === USERS_SHEET
           ? userToParseObject(values, {
               forOwner:
                 principal.isMaster || principal.userObjectId === objectId,
             })
-          : toParseObject(values),
-      );
+          : toParseObject(values);
+      objects.set(objectId, { object, chars: JSON.stringify(object).length });
     }
   }
   return objects;
@@ -141,7 +148,7 @@ async function loadPointers(
   ctx: IncludeContext,
   pointers: readonly Pointer[],
   sheets: Set<string>,
-): Promise<(pointer: Pointer) => ParseObject | undefined> {
+): Promise<(pointer: Pointer) => Target | undefined> {
   const idsByClass = new Map<string, Set<string>>();
   for (const { className, objectId } of pointers) {
     const ids = idsByClass.get(className) ?? new Set();
@@ -188,7 +195,7 @@ function sheetNameOrUndefined(
  * `include` で指定された Pointer を、参照先のオブジェクトに置き換える（設計 §4.3）。
  * `objects` は `toParseObject()` などで変換した後のもので、直接書き換える。
  *
- * 参照先が無いか読み取れないとき、シートか展開の数が上限を超えるときは Pointer のまま残す。
+ * 参照先が無いか読み取れないとき、シートの数か応答の大きさが上限を超えるときは Pointer のまま残す。
  * パスが不正なら 102。
  */
 export async function includePointers(
@@ -198,11 +205,11 @@ export async function includePointers(
 ): Promise<void> {
   const tree = parseInclude(include);
   const sheets = new Set<string>();
-  let remaining = MAX_INCLUDE_OBJECTS;
+  let remaining = MAX_INCLUDE_CHARS;
   let fields = objects.flatMap((object) => pointerFields(object, tree));
 
   // 1 段ごとにまとめて読む。段数はパスの深さで決まるため、循環する参照でも終わる
-  while (fields.length > 0 && remaining > 0) {
+  while (fields.length > 0) {
     const find = await loadPointers(
       ctx,
       fields.flatMap(({ object, name }) => pointersIn(object[name])),
@@ -213,11 +220,11 @@ export async function includePointers(
       const expand = (value: unknown): unknown => {
         const pointer = asPointer(value);
         const target = pointer && find(pointer);
-        if (!target || remaining === 0) return value;
-        remaining -= 1;
+        if (!target || target.chars > remaining) return value;
+        remaining -= target.chars;
         // 同じ参照先でも、さらに展開するフィールドはパスごとに違うため複製する
         const expanded = {
-          ...target,
+          ...target.object,
           __type: "Object",
           className: pointer.className,
         };
