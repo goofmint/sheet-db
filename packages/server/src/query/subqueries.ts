@@ -75,7 +75,7 @@ export async function rewriteSubqueries(
   return new SubqueryRewriter(ctx).rewrite(where, 0);
 }
 
-/** `_Users` のうち、マスターキー以外の検索では使えないフィールド。`email` は応答には含まれる。 */
+/** `_Users` のうち、マスターキー以外の検索では使えないフィールド。本人以外への応答にも含めない。 */
 const UNSEARCHABLE_USER_FIELDS: ReadonlySet<string> = new Set([
   "email",
   "authData",
@@ -89,7 +89,7 @@ function assertSearchableUserField(name: string): void {
 
 /**
  * `_Users` を検索する `where` に、`email` か `authData` があれば 102 とする。マスターキー以外の検索で使う。
- * `authData` は一致の有無から値を推測でき、`email` はアドレスからユーザーを探せてしまうため。
+ * どちらも本人以外には返さない値で、一致の有無から推測できてしまうため。
  */
 export function assertSearchableUserWhere(where: unknown): void {
   const pending = [where];

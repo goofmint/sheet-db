@@ -370,8 +370,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `objectId`、`createdAt`、`updatedAt`、`ACL` は、`keys` / `excludeKeys` の指定にかかわらず返す（Parse 準拠）。日時は ISO 8601 文字列で返す。
 - `keys` と `excludeKeys` の両方に含まれるフィールドは返さない。
 - `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
-- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
-- `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
+- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`email` と `authData` は本人とマスターキーにだけ返す（Parse Server の `protectedFields` の既定に準拠）。
 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
@@ -380,6 +379,23 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
 - グループ所属の解決（T4-3）を接続するまでは、`_groups_read` による許可は効かず 101 になる。
+
+削除 `DELETE /classes/:className/:objectId` は次のように処理する。
+
+- 成功すると 200 で空のオブジェクト `{}` を返す（Parse 準拠）。
+- 調べる順序とエラーは単体取得と同じで、権限は `delete` で判定する。権限の不足は 101 とし、行の有無を明かさない。読み取り権限の有無は問わない。
+- ACL はキャッシュの行で判定し（§5.3）、行の有無は書き込みの直列化の中でシートを読んで確かめ直す。キャッシュに残っていてもシートで空欄になっていれば 101 とするため、同時の DELETE で成功するのは 1 件だけになる。
+- 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
+- 単体取得と同じく、グループ所属の解決（T4-3）を接続するまでは、`_groups_delete` による許可は効かず 101 になる。
+
+ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
+
+- `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
+- `/logout`: 送られたトークンのセッションだけを失効させ、`{}` を返す。
+- `/users/me`: 本人向けのユーザー情報に、送られたトークンを `sessionToken` として加えて返す（Parse 準拠）。本人の行なので ACL は評価しない。ユーザーが `_Users` に存在しなければ 209。
+- `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
+- `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -422,7 +438,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 サブクエリの展開は `packages/server/src/query/subqueries.ts` の `rewriteSubqueries()` に集約し、結果を `compileWhere()` に渡す。次の取り決めに従う。
 
 - **形式**: `$inQuery` / `$notInQuery` は `{ className, where }`、`$select` / `$dontSelect` は `{ query: { className, where }, key }`。後者の `where` は省略でき、全行を対象にする。`limit` や `order` などほかのキーは、Parse Server と同じく無視する。`objectId` などの専用の列に `$inQuery` / `$notInQuery` は使えない（102）。
-- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。`authData` は本人以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。`email` は行を読める相手への応答に含まれる（§4.2）が、アドレスを手掛かりにしたユーザーの検索を防ぐために、検索での利用だけを制限する。
+- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。どちらも本人とマスターキー以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。
 - **存在しないクラス**: 空の結果として扱う。`$in` は何にも一致せず、`$nin` はすべてに一致する。使えないクラス名は 103 とする。
 - **`$select` の値**: 重複を除く。`key` は `a.b` の形でオブジェクトの中も指せる。値の無い行、`null`、比較できない値（配列、オブジェクト、`File`、`GeoPoint` と、比べる専用の列に合わない型）は候補から除く。`null` を含めると、`$dontSelect` が値の無い行をすべて除いてしまうため。`createdAt` / `updatedAt` は `Date` として比べる。
 - **併用**: 同じフィールドに `$in` と `$inQuery` / `$select` を書くと、Parse Server と同じく候補を 1 つの一覧にまとめる（どれかに一致すればよい）。両方を満たす条件は `$and` で書く。`$nin` 側も同様にまとめる。
@@ -543,7 +559,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 1. `cache_sheets` を引く。
 2. 無ければ同期で Sheets API から全行を取得し、`cache_rows` を置き換えてから応答する。
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
-4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす。
+4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす（後述）。
 
 TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
@@ -558,6 +574,15 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - **行の並び**: 指定が無ければ行番号順とする。指定された並び順で同順になる行も行番号順とし、ページ分割の結果を安定させる。
 - **メタデータ**: 2 行目の型・制約はキャッシュしない。必要な処理（書き込み）はシートから読む。
 - **再取得の見送り**: 読み込み中の書き込みにより置き換えを見送ったとき（§5.3）は、失敗と違って `refresh_started_at` を消し、期限切れのまま次の読み取りで再取得する。
+
+Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts` と `packages/server/src/scheduled.ts` に実装し、次の取り決めに従う。
+
+- **有効化**: 既定では無効。`packages/server/wrangler.toml` の `[triggers]` のコメントを外してデプロイすると有効になる。設定キー（§8.3）は設けず、Cron Trigger の有無だけで切り替える。無効に戻すときは `crons = []` としてデプロイする（項目を消すだけでは登録済みの Cron が残る）。
+- **対象**: 取得済みのシートのうち、`expires_at` まで 300 秒以内のもの。期限切れも含む。期限の早い順に、1 回につき 10 枚まで再取得を始め、残りは次回に回す。Cron の間隔を 5 分より長くすると、対象になる前に期限が切れるシートが出る。
+- **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
+- **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。期限の 300 秒前から対象になるため、1 枚あたりの読み取りの間隔は、おおむね TTL から 300 秒を引いた時間を Cron の間隔の倍数に切り上げたものになる。5 分間隔の Cron なら、TTL 1800 秒で 25〜30 分に 1 回、TTL 600 秒で 5〜10 分に 1 回（TTL ごとに最大で約 2 回）。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
+- **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
+- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す。
 
 ### 5.3 書き込みフロー
 
@@ -614,7 +639,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 ### 6.1 ID / パスワード
 
 - サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
-- ログイン: `_Users` キャッシュから `username` で検索、ハッシュ照合。失敗時は 101。
+- ログイン: `_Users` キャッシュから `username` または `email` で検索、ハッシュ照合。失敗時は 101。
 - セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
 
 パスワードハッシュの形式:
@@ -625,6 +650,14 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - 形式が不正な保存値は、例外にせず照合失敗として扱う。
 - 空のパスワードはハッシュ化しない（201）。
 
+ログインの照合:
+
+- `username` と `email` は大文字と小文字を区別し、完全一致で検索する。両方が送られたら、両方に一致するユーザーだけを対象とする。どちらも無いか空なら 200、`password` が無いか空なら 201。
+- シートの直接編集で値が重複していれば、行番号の小さい行を使う。
+- ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
+- 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- ログイン時の再ハッシュは行わない。
+
 セッションの扱い:
 
 - トークンは `r:` に、32 バイトの乱数をパディングなしの base64url（43 文字）で表した値を続けたもの（`^r:[A-Za-z0-9_-]{43}$`）。形式が違うトークンは D1 を参照せずに無効とする。
@@ -632,7 +665,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - `expires_at` が現在時刻以前なら無効とする。期限切れの行は検証時に削除し、残りは一括削除（Cron 用）で消す。
 - 失効は行の削除で行い、該当する行が無くてもエラーにしない。検証は毎回 D1 を参照する。
 - トークンが送られてきて無効または期限切れなら 209、セッションが必須の操作でトークンが無ければ 206 を返す。検証は、セッションを使うルートだけが行う（古いトークンを持つクライアントもログインできるようにするため）。
-- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。
+- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。例外は、トークンで対象を決める `/logout`、`/users/me`、`/sessions/me`（§4.2）。
 
 ```sql
 CREATE TABLE sessions (
@@ -757,6 +790,8 @@ CREATE TABLE configs (
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
+
+キャッシュの先回り更新（§5.2）には設定キーが無く、`wrangler.toml` の Cron Trigger の有無で切り替える。
 
 #### 値の保存形式
 

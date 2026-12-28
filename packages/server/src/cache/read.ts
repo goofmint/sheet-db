@@ -154,7 +154,7 @@ async function ingestIfExists(
 }
 
 /** 再取得の失敗を記録する。メッセージはシートの内容を含みうるため、種類だけを残す。 */
-function logRefreshFailure(error: unknown): void {
+export function logRefreshFailure(error: unknown): void {
   const kind =
     error instanceof SheetsApiError
       ? `${error.name}: ${error.reason}`
