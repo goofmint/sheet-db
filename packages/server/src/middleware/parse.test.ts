@@ -16,6 +16,7 @@ const SESSION = `r:${crypto.randomUUID()}`;
 
 const env: Bindings = {
   DB: testEnv.DB,
+  SHEET_WRITER: testEnv.SHEET_WRITER,
   APPLICATION_ID: APP_ID,
   REST_API_KEY: REST_KEY,
   MASTER_KEY,
@@ -173,7 +174,7 @@ describe("App ID", () => {
   it("Secret が未設定なら内部エラーにする", async () => {
     const { res, json } = await send(withHeaders(), {
       path: "/parse/echo",
-      bindings: { DB: testEnv.DB },
+      bindings: { DB: testEnv.DB, SHEET_WRITER: testEnv.SHEET_WRITER },
     });
     expect(res.status).toBe(500);
     expect(json).toEqual({ code: 1, error: "Internal server error." });
@@ -405,7 +406,11 @@ it("秘匿情報をエラーレスポンスにもログにも出さない", asyn
     send(sdkPost({ _RestAPIKey: REST_KEY, _method: sent })),
     send(withHeaders({ "X-Parse-REST-API-Key": sent }), {
       path: "/parse/echo",
-      bindings: { DB: testEnv.DB, APPLICATION_ID: APP_ID },
+      bindings: {
+        DB: testEnv.DB,
+        SHEET_WRITER: testEnv.SHEET_WRITER,
+        APPLICATION_ID: APP_ID,
+      },
     }),
   ]);
 

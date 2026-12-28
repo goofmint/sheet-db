@@ -10,6 +10,7 @@ import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { classes } from "./routes/classes.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
@@ -43,6 +44,7 @@ export function createParseApi() {
     },
   );
   api.use(parseAuth);
+  api.route("/", classes);
   return api;
 }
 

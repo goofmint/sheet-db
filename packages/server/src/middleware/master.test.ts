@@ -7,8 +7,17 @@ import { requireMaster } from "./master.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
-const env: Bindings = { DB: testEnv.DB, APPLICATION_ID: APP_ID, MASTER_KEY };
-const withoutSecret: Bindings = { DB: testEnv.DB, APPLICATION_ID: APP_ID };
+const env: Bindings = {
+  DB: testEnv.DB,
+  SHEET_WRITER: testEnv.SHEET_WRITER,
+  APPLICATION_ID: APP_ID,
+  MASTER_KEY,
+};
+const withoutSecret: Bindings = {
+  DB: testEnv.DB,
+  SHEET_WRITER: testEnv.SHEET_WRITER,
+  APPLICATION_ID: APP_ID,
+};
 
 const UNAUTHORIZED = {
   status: 403,

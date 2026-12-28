@@ -49,6 +49,18 @@ const MAX_BOUND_PARAMS = 80;
 const COMPARISONS = { $lt: "<", $lte: "<=", $gt: ">", $gte: ">=" } as const;
 type Comparison = keyof typeof COMPARISONS;
 
+/** Parse にはあるが SheetDB では対応しない演算子と、102 で返すメッセージ。 */
+export const UNSUPPORTED_WHERE_OPERATORS = {
+  $relatedTo:
+    "$relatedTo is not supported (Relation is planned for a later phase).",
+  $text:
+    "$text is not supported (full-text search is planned for a later phase).",
+  $containedBy: "$containedBy is not supported.",
+  $geoIntersects:
+    "$geoIntersects is not supported (there is no Polygon column type).",
+  $eq: "$eq is not supported (specify the value directly instead).",
+} as const;
+
 /** `data` ではなく専用の列を持つフィールド。どの列も NOT NULL。 */
 export const REAL_COLUMNS = {
   objectId: cacheRows.objectId,
@@ -169,6 +181,8 @@ class WhereParser {
     this.#countUp();
     const list = z.array(z.unknown()).min(1).safeParse(input);
     if (!list.success) {
+      // 配列の中には正しい演算子が入るため、配列でないときだけ調べる
+      if (!Array.isArray(input)) rejectOperators(input);
       throw invalidQuery(`${operator} must be a non-empty array.`);
     }
     const children = list.data.map((child) => {
@@ -235,6 +249,7 @@ class WhereParser {
         });
       }
       case "$exists": {
+        rejectOperators(value);
         const exists = z.boolean().safeParse(value);
         if (!exists.success) throw invalidValue(field, operator);
         const condition: Condition = { kind: "exists", field };
@@ -246,6 +261,7 @@ class WhereParser {
   }
 
   #regex(field: Field, pattern: unknown, options: unknown): Condition {
+    rejectOperators([pattern, options]);
     const parsed = z
       .tuple([z.string(), z.string().optional()])
       .safeParse([pattern, options]);
@@ -278,6 +294,7 @@ export function parseField(name: string): Field {
 }
 
 function parseOperand(field: Field, input: unknown, operator = "="): Operand {
+  rejectOperators(input);
   const parsed = operandSchema.safeParse(input);
   if (!parsed.success) throw invalidValue(field, operator);
   const operand = parsed.data;
@@ -298,9 +315,25 @@ function parseOperands(
 ): Operand[] {
   const list = z.array(z.unknown()).safeParse(input);
   if (!list.success) {
+    rejectOperators(input);
     throw invalidQuery(`${operator} must be an array: ${field.name}`);
   }
   return list.data.map((value) => parseOperand(field, value, operator));
+}
+
+/**
+ * 値の中にある `$` 始まりのキーを拒否する。`Pointer` などに紛れた演算子を黙って無視しないため。
+ * 深い入れ子でもスタックを使い切らないよう、再帰は使わない。
+ */
+function rejectOperators(input: unknown): void {
+  const pending = [input];
+  for (const value of pending) {
+    if (typeof value !== "object" || value === null) continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (key.startsWith("$")) throw unsupported(key);
+      pending.push(child);
+    }
+  }
 }
 
 const equals = (field: Field, operand: Operand): Condition => ({
@@ -311,7 +344,13 @@ const equals = (field: Field, operand: Operand): Condition => ({
 const not = (child: Condition): Condition => ({ kind: "not", child });
 
 const unsupported = (operator: string) =>
-  invalidQuery(`Unsupported query operator: ${operator}`);
+  invalidQuery(
+    Object.hasOwn(UNSUPPORTED_WHERE_OPERATORS, operator)
+      ? UNSUPPORTED_WHERE_OPERATORS[
+          operator as keyof typeof UNSUPPORTED_WHERE_OPERATORS
+        ]
+      : `Unsupported query operator: ${operator}`,
+  );
 const invalidValue = (field: Field, operator: string) =>
   invalidQuery(
     operator === "="

@@ -56,6 +56,7 @@ sheet-db/
 │  │  │  ├ errors/         Parse 形式のエラー、例外の変換、OpenAPI のエラースキーマ
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
+│  │  │  ├ do/             シートへの書き込みを直列化する Durable Object
 │  │  │  ├ db/             D1 スキーマ（Drizzle）と接続
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
@@ -133,7 +134,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 |---|---|
 | `type` | `string` `number` `boolean` `date` `array` `object` `pointer` `file` `geopoint` |
 | `required` | 作成時に必須。更新で `Delete` 操作による削除を拒否 |
-| `unique` | シート内で一意（`cache_rows` に対する検索で判定。Durable Object 内で直列化） |
+| `unique` | シート内で一意（Durable Object 内で、シートの最新の内容に対して判定。§5.3） |
 | `default` | 作成時に値が無ければ適用 |
 | `min` / `max` | `number` は値の範囲、`string` は文字数、`array` は要素数 |
 | `format` | `string` に対する正規表現 |
@@ -301,6 +302,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
 
+適用の細則:
+
+- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない。空の `{}` は、マスターキー以外に権限の無い行になる。
+- `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
+- 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
+- `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
+
 ## 4. Parse 互換 API
 
 ### 4.1 共通
@@ -364,6 +373,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
 - `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
 
+単体取得 `GET /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
+- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
+- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+- グループ所属の解決（T4-3）を接続するまでは、`_groups_read` による許可は効かず 101 になる。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -373,7 +390,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
 - 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
 - `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
-- `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
+- 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$containedBy`: 対応しない。
+  - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
+  - `$eq`: 対応しない。値を直接指定する。
 - ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
@@ -386,7 +407,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
-- **エラー**: 不正な形式と未対応の演算子は 102 とする。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+- **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
 
 `where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
 
@@ -520,10 +541,25 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
 1. ACL を評価（更新・削除は対象行の最新キャッシュ、キャッシュが無ければ同期取得）。
 2. Durable Object（スプレッドシート単位）へ処理を委譲し、同一シートへの書き込みを直列化する。
-3. 作成: `row_count + 1` の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
+3. 作成: シートの最終行番号（空欄行を含む）+ 1 の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
 4. 更新: 対象 `row_number` の該当セルのみ `values.batchUpdate`。新規カラムがあればヘッダー行を先に拡張。
 5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。
 6. Sheets API 成功後、`cache_rows` の該当行を即時反映して応答する。全体の再取得はしない。
+
+行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。
+
+- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。
+- **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
+- **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
+- **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。
+- **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。
+- **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
+- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
+- **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
+- **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
+- **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
+- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
+- ACL の評価とシートの作成は行わない。
 
 ### 5.4 Sheets API のクォータ
 
@@ -732,7 +768,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 ## 10. 今後の拡張候補
 
-- `Relation` 型、全文検索（`$text`）
+- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
 - Cloud Functions 相当（Workers 上のフック）
 - LiveQuery 相当（Durable Objects + WebSocket）
 - `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）

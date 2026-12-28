@@ -1,4 +1,5 @@
 import type { SecretName } from "@sheetdb/shared";
+import type { SheetWriter } from "./do/index.ts";
 
 /**
  * Workers Secret（設計 §8.3）。セットアップ前や使わない機能の分は未設定に
@@ -10,6 +11,8 @@ export type SecretBindings = Partial<Record<SecretName, string>>;
 export interface Bindings extends SecretBindings {
   /** 設定・セッション・キャッシュを保存する D1 */
   DB: D1Database;
+  /** シートへの書き込みを直列化する Durable Object。`getSheetWriter()` から使う */
+  SHEET_WRITER: DurableObjectNamespace<SheetWriter>;
   /** Cloudflare Email Service の送信バインディング。無ければメールは配送されない */
   EMAIL?: SendEmail;
 }

@@ -53,9 +53,9 @@
 - [x] T3-1 Parse 互換の共通ミドルウェアを実装する（`X-Parse-Application-Id` 検証、`X-Parse-REST-API-Key` の任意必須化、本文中の `_ApplicationId` / `_method` 形式への対応、CORS。設計 §4.1）
 - [x] T3-2 Parse 形式のエラーレスポンスとエラーコード表を実装する（設計 §4.5）
 - [x] T3-3 `objectId` 生成（10 文字英数字）と `createdAt` / `updatedAt` の付与を実装する
-- [ ] T3-4 スプレッドシート単位の Durable Object（書き込み直列化）を実装する。`row_count + 1` への明示的な行書き込み、`unique` 判定、原子操作の読み書きをこの中で行う（設計 §5.3）
+- [x] T3-4 スプレッドシート単位の Durable Object（書き込み直列化）を実装する。`row_count + 1` への明示的な行書き込み、`unique` 判定、原子操作の読み書きをこの中で行う（設計 §5.3）
 - [ ] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
-- [ ] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
+- [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
 - [ ] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
 - [ ] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [ ] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
@@ -67,7 +67,7 @@
 - [x] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
 - [ ] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
 - [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
-- [ ] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
+- [x] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
 - [x] T4-6 マスターキーの検証（タイミング安全な比較）と ACL バイパスを実装する（設計 §6.4）
 - [x] T4-7 レスポンスから `_` 始まりカラムと `_password_hash` を除外し、`ACL` オブジェクトとして返す処理を実装する
 
@@ -79,7 +79,7 @@
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
 - [ ] T5-5 GeoPoint 用の緯度・経度列（JSON 仮想列）を `cache_rows` に追加し、`$within.$box` を SQL 範囲条件で実装する
 - [ ] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
-- [ ] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
+- [x] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
 - [ ] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
 
 ## フェーズ 6: 認証・ユーザー・グループ
