@@ -45,6 +45,7 @@ describe("DB スキーマ", () => {
         "fetched_at",
         "expires_at",
         "refresh_started_at",
+        "last_write_at",
       ],
     ],
     [
@@ -73,7 +74,7 @@ describe("DB スキーマ", () => {
     expect(columnNames(table)).toEqual(columns);
   });
 
-  it("NULL を許すのは cache_sheets.refresh_started_at だけ", () => {
+  it("NULL を許すのは cache_sheets の再取得と書き込みの時刻だけ", () => {
     const tables: SQLiteTable[] = [
       configs,
       sessions,
@@ -86,7 +87,7 @@ describe("DB スキーマ", () => {
       .filter((c) => !c.notNull)
       .map((c) => c.name);
 
-    expect(nullable).toEqual(["refresh_started_at"]);
+    expect(nullable).toEqual(["refresh_started_at", "last_write_at"]);
   });
 
   it("cache_rows の主キーは sheet_name と object_id の複合キー", () => {

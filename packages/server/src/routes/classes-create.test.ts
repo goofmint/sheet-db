@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { createApp } from "../app.ts";
 import { createSession } from "../auth/index.ts";
+import { dropSheetCache, ingestSheet } from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { configs, sessions } from "../db/schema.ts";
@@ -148,6 +149,22 @@ describe("POST /classes/:className", () => {
     expect(status).toBe(201);
     expect(body.createdAt).not.toBe(old);
     expect(rowOf("Todo", 4).updatedAt).toBe(body.createdAt);
+  });
+
+  it("作成直後の行を、キャッシュから取得できる", async () => {
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+    });
+    await ingestSheet(fake.client, db, "Todo", { ttlSeconds: 1800 });
+
+    const { location } = await post("Todo", { title: "a" });
+
+    expect(
+      await send(String(location), {
+        headers: { "X-Parse-Application-Id": APP_ID },
+      }),
+    ).toMatchObject({ status: 200, body: { title: "a", score: 5 } });
+    await dropSheetCache(db, "Todo");
   });
 
   it("有効なセッションでも作成できる", async () => {
