@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../db/index.ts";
 import { cacheRows } from "../db/schema.ts";
 import { ParseError } from "../errors/index.ts";
-import { compileWhere } from "./where.ts";
+import { compileWhere, UNSUPPORTED_WHERE_OPERATORS } from "./where.ts";
 
 const db = createDb(env.DB);
 const date = (iso: string) => ({ __type: "Date", iso });
@@ -370,8 +370,6 @@ describe("不正な where は 102", () => {
       },
     ],
     ...[
-      "$relatedTo",
-      "$text",
       "$select",
       "$dontSelect",
       "$inQuery",
@@ -381,7 +379,6 @@ describe("不正な where は 102", () => {
       "$geoWithin",
       "$unknown",
     ].map((op): [string, unknown] => [op, { a: { [op]: {} } }]),
-    ["最上位の $relatedTo", { $relatedTo: {} }],
   ])("%s", (_, where) => {
     let error: unknown;
     try {
@@ -394,11 +391,78 @@ describe("不正な where は 102", () => {
   });
 
   it("未対応の演算子の名前だけを伝え、値は含めない", () => {
-    expect(() => compileWhere({ a: { $text: "secret" } })).toThrow(
-      /^Unsupported query operator: \$text$/,
+    expect(() => compileWhere({ a: { $unknown: "secret" } })).toThrow(
+      /^Unsupported query operator: \$unknown$/,
     );
     expect(() => compileWhere({ a: { $lt: ["secret"] } })).toThrow(
       /^Invalid value for \$lt: a$/,
     );
+  });
+});
+
+describe("対応しない演算子は 102", () => {
+  const thrownBy = (where: unknown): unknown => {
+    try {
+      compileWhere(where);
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  it("一覧とメッセージ", () => {
+    expect(UNSUPPORTED_WHERE_OPERATORS).toEqual({
+      $relatedTo:
+        "$relatedTo is not supported (Relation is planned for a later phase).",
+      $text:
+        "$text is not supported (full-text search is planned for a later phase).",
+      $containedBy: "$containedBy is not supported.",
+      $geoIntersects:
+        "$geoIntersects is not supported (there is no Polygon column type).",
+      $eq: "$eq is not supported (specify the value directly instead).",
+    });
+  });
+
+  describe.each([
+    ...Object.entries(UNSUPPORTED_WHERE_OPERATORS),
+    ["$unknown", "Unsupported query operator: $unknown"],
+    ["$toString", "Unsupported query operator: $toString"],
+  ])("%s", (operator, message) => {
+    const condition = { [operator]: "secret" };
+
+    it.each<[string, unknown]>([
+      ["最上位", condition],
+      ["フィールド", { a: condition }],
+      ["他の演算子と併用", { a: { $gt: 1, ...condition } }],
+      ["$or の中の最上位", { $or: [{ a: 1 }, condition] }],
+      ["$or の中のフィールド", { $or: [{ a: 1 }, { a: condition }] }],
+      ["$and / $nor の入れ子", { $and: [{ $nor: [{ a: condition }] }] }],
+      ["$ne の値", { a: { $ne: condition } }],
+      ["$in の要素", { a: { $in: [1, condition] } }],
+      ["$in の値", { a: { $in: condition } }],
+      ["$exists の値", { a: { $exists: condition } }],
+      ["$regex の値", { a: { $regex: condition } }],
+      ["$options の値", { a: { $regex: "a", $options: condition } }],
+      ["$or の値", { $or: condition }],
+      ["オブジェクトの中", { a: { b: { c: [condition] } } }],
+      ["Pointer の中", { a: { $ne: { ...pointer("A", "b"), ...condition } } }],
+    ])("%s", (_, where) => {
+      const error = thrownBy(where);
+      expect(error).toBeInstanceOf(ParseError);
+      expect(error).toMatchObject({ code: 102, status: 400, message });
+    });
+  });
+
+  it("深い入れ子の値でもスタックを使い切らない", () => {
+    let value: unknown = { $text: 1 };
+    for (let i = 0; i < 100_000; i += 1) value = [value];
+    expect(thrownBy({ a: value })).toMatchObject({
+      code: 102,
+      message: UNSUPPORTED_WHERE_OPERATORS.$text,
+    });
+  });
+
+  it("文字列の値としての演算子名は拒否しない", () => {
+    expect(thrownBy({ a: { $in: ["$text", "$relatedTo"] } })).toBeUndefined();
   });
 });
