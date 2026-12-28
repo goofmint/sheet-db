@@ -39,6 +39,20 @@ async function guard<T>(operation: PromiseLike<T>): Promise<T> {
   }
 }
 
+/** 取得時刻と期限を Unix 秒で返す。有効期間が不正なら RangeError。 */
+function cachePeriod(fetchedDate: Date, ttlSeconds: number) {
+  const fetchedAt = Math.floor(fetchedDate.getTime() / 1000);
+  const expiresAt = fetchedAt + ttlSeconds;
+  if (
+    !Number.isSafeInteger(ttlSeconds) ||
+    ttlSeconds < 0 ||
+    !Number.isSafeInteger(expiresAt)
+  ) {
+    throw new RangeError("キャッシュの有効期間が許容範囲外です");
+  }
+  return { fetchedAt, expiresAt };
+}
+
 /**
  * 読み込んだシートを `cache_rows` の行に変換する（設計 §5.1）。
  * 日時が無い行には `now` を使い、欠けた・復号できない ACL は権限なしとする。
@@ -87,15 +101,7 @@ export async function replaceSheetCache(
   { ttlSeconds, now = systemClock }: IngestOptions,
 ): Promise<void> {
   const fetchedDate = now();
-  const fetchedAt = Math.floor(fetchedDate.getTime() / 1000);
-  const expiresAt = fetchedAt + ttlSeconds;
-  if (
-    !Number.isSafeInteger(ttlSeconds) ||
-    ttlSeconds < 0 ||
-    !Number.isSafeInteger(expiresAt)
-  ) {
-    throw new RangeError("キャッシュの有効期間が許容範囲外です");
-  }
+  const { fetchedAt, expiresAt } = cachePeriod(fetchedDate, ttlSeconds);
 
   const { sheetName, columns, rowCount } = snapshot;
   const rows = snapshotToCacheRows(snapshot, fetchedDate);
@@ -138,6 +144,8 @@ export async function ingestSheet(
 ): Promise<SheetSnapshot> {
   // 読み込みにかかった時間だけ期限が延びないよう、開始時刻を取得時刻とする
   const startedAt = now();
+  // 不正な設定値で Sheets API のクォータを消費しないよう、読み込む前に検証する
+  cachePeriod(startedAt, ttlSeconds);
   const snapshot = await readSheet(client, sheetName);
   await replaceSheetCache(db, snapshot, { ttlSeconds, now: () => startedAt });
   return snapshot;

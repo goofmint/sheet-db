@@ -278,6 +278,15 @@ describe("ingestSheet", () => {
     );
   });
 
+  it("有効期間が不正なら、シートを読まずに拒否する", async () => {
+    const getSheetValues = vi.fn(() => Promise.resolve([["objectId"]]));
+
+    await expect(
+      ingestSheet({ getSheetValues }, db, "Todo", { ttlSeconds: -1 }),
+    ).rejects.toThrow(RangeError);
+    expect(getSheetValues).not.toHaveBeenCalled();
+  });
+
   it("読み込みに失敗すればキャッシュを変えない", async () => {
     await replaceSheetCache(db, snapshot([row(1)]), options);
     const client = { getSheetValues: () => Promise.reject(new Error("down")) };
