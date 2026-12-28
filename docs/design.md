@@ -55,6 +55,7 @@ sheet-db/
 │  │  │  ├ middleware/     認証・エラー・CORS
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
+│  │  │  ├ db/             D1 スキーマ（Drizzle）と接続
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
 │  │  │  ├ files/          S3 互換 / Google Drive ストレージ
@@ -287,6 +288,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 5.1 D1 テーブル
 
+D1 の INTEGER の時刻カラムは、全テーブル共通で Unix 秒とする。`cache_rows` の `created_at` / `updated_at` のみシートの値と同じ ISO 8601 文字列（TEXT）で持つ。
+
 ```sql
 CREATE TABLE cache_sheets (
   sheet_name        TEXT PRIMARY KEY,
@@ -376,6 +379,15 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
 
+```sql
+CREATE TABLE email_tokens (
+  token          TEXT PRIMARY KEY,
+  user_object_id TEXT NOT NULL,
+  kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
+  expires_at     INTEGER NOT NULL
+);
+```
+
 ### 6.4 マスターキー
 
 `X-Parse-Master-Key` が設定値と一致すれば ACL を無視する。マスターキーは Workers Secret（`MASTER_KEY`）として保持し、比較はタイミング安全に行う。
@@ -420,6 +432,15 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 7. セットアップトークンを失効させ、完了を表示。
 
 ### 8.3 設定（D1 `configs`）
+
+```sql
+CREATE TABLE configs (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,             -- 秘匿値は暗号化済みの文字列
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+```
 
 | key | 既定 | 説明 |
 |---|---|---|

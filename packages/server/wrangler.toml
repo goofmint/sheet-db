@@ -2,3 +2,10 @@ name = "sheetdb"
 main = "src/index.ts"
 compatibility_date = "2026-12-17"
 compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sheetdb"
+# プレースホルダー。セットアップ時に実際の ID へ置き換える
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "drizzle"
