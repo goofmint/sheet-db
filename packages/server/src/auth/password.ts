@@ -133,6 +133,8 @@ export async function hashPassword(
  * パスワードを保存されたハッシュと照合する。
  *
  * 保存値の形式が不正なら照合失敗とする。導出値は全長を一定時間で比較する。
+ * 反復回数がランタイムの上限を超えるなど導出できない場合は、不一致と区別するため
+ * `PasswordHashError` を投げる。
  */
 export async function verifyPassword(
   password: string,

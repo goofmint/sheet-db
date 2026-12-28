@@ -127,6 +127,15 @@ describe("verifyPassword", () => {
       needsRehash: false,
     });
   });
+
+  it("導出できない保存値は、照合失敗ではなく例外にする", async () => {
+    // 本番の Workers は 100,000 回を超える反復回数を拒否する
+    vi.spyOn(crypto.subtle, "deriveBits").mockRejectedValue(new Error());
+
+    await expect(
+      verifyPassword(PASSWORD, [SCHEME, "100001", SALT, HASH].join("$")),
+    ).rejects.toThrow(PasswordHashError);
+  });
 });
 
 describe("parsePasswordHash", () => {
