@@ -12,6 +12,7 @@ import { getCacheRow, getSheetRowsFromCache } from "./read.ts";
 import {
   applyWriteToCache,
   deleteCacheRow,
+  invalidateCacheRow,
   upsertCacheRow,
   type WriteResult,
 } from "./row.ts";
@@ -199,6 +200,23 @@ describe("deleteCacheRow", () => {
     expect(await deleteCacheRow(db, "Todo", id(9))).toEqual({ applied: true });
     expect(await deleteCacheRow(db, "None", id(1))).toEqual({
       applied: false,
+    });
+  });
+});
+
+describe("invalidateCacheRow", () => {
+  it("行だけを除き、シートを期限切れにして書き込み時刻を記録する", async () => {
+    const others = (await getSheetRowsFromCache(db, "Todo")).filter(
+      ({ objectId }) => objectId !== id(2),
+    );
+    expect(others.length).toBeGreaterThan(0);
+
+    await invalidateCacheRow(db, "Todo", id(2), { now: NOW });
+
+    expect(await getSheetRowsFromCache(db, "Todo")).toEqual(others);
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      expiresAt: 0,
+      lastWriteAt: Math.floor(NOW.getTime() / 1000),
     });
   });
 });

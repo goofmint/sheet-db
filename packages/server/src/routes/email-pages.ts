@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { html } from "hono/html";
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
-import { dropSheetCache, getCacheRow } from "../cache/index.ts";
+import { getCacheRow, invalidateCacheRow } from "../cache/index.ts";
 import { getSecret } from "../config/index.ts";
 import { createDb, type Db } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
@@ -183,7 +183,7 @@ async function updateUser(
 
 /**
  * 書き込みはキャッシュへの反映に失敗しても成功になる。その場合に古いパスワードで
- * ログインできないよう、キャッシュを破棄して次の読み取りで取得し直させる。
+ * ログインできないよう、古い行をキャッシュから除いて取得し直させる。
  */
 async function ensurePasswordCached(
   db: Db,
@@ -192,7 +192,7 @@ async function ensurePasswordCached(
 ): Promise<void> {
   const row = await getCacheRow(db, USERS_SHEET, objectId);
   if (row && row.data._password_hash !== passwordHash) {
-    await dropSheetCache(db, USERS_SHEET);
+    await invalidateCacheRow(db, USERS_SHEET, objectId);
   }
 }
 

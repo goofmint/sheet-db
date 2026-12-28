@@ -82,6 +82,32 @@ export async function deleteCacheRow(
   return toResult(touched);
 }
 
+/**
+ * 書き込みを反映できず古い内容が残った行を、キャッシュから除く。シートを期限切れにして
+ * 次の読み取りで再取得させ、取得し直すまでは行が無いものとして扱う。
+ * シートの状態は残すので、書き込みの前に始まった再取得が古い内容を戻すこともない。
+ */
+export async function invalidateCacheRow(
+  db: Db,
+  sheetName: string,
+  objectId: string,
+  { now = new Date() }: Pick<CacheWriteOptions, "now"> = {},
+): Promise<void> {
+  await guard(
+    db.batch([
+      db
+        .delete(cacheRows)
+        .where(
+          and(
+            eq(cacheRows.sheetName, sheetName),
+            eq(cacheRows.objectId, objectId),
+          ),
+        ),
+      touchSheetCache(db, sheetName, now, { expiresAt: 0 }),
+    ]),
+  );
+}
+
 /** シートへの書き込み結果を、操作に応じてキャッシュに反映する。 */
 export function applyWriteToCache(
   db: Db,
@@ -127,8 +153,9 @@ function touchSheetCache(
   sheetName: string,
   now: Date,
   changes: {
-    columns: string[] | undefined;
-    rowCount: number | SQL | undefined;
+    columns?: string[] | undefined;
+    rowCount?: number | SQL | undefined;
+    expiresAt?: number;
   },
 ) {
   const lastWriteAt = Math.floor(now.getTime() / 1000);

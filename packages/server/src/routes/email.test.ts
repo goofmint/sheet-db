@@ -13,7 +13,7 @@ import {
   hashPassword,
   verifyPassword,
 } from "../auth/index.ts";
-import { ingestSheet } from "../cache/index.ts";
+import { getCachedSheet, getCacheRow, ingestSheet } from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import {
@@ -305,23 +305,42 @@ describe("パスワードの再設定", () => {
     expect(results.map(({ status }) => status).sort()).toEqual([200, 410]);
   });
 
-  it("キャッシュへの反映に失敗しても、古いハッシュを残さない", async () => {
+  it("キャッシュへの反映に失敗しても、進行中の再取得を含めて古いハッシュを残さない", async () => {
     vi.spyOn(console, "error").mockReturnValue();
     setSheetWriterDependencies({
       createClient: () => Promise.resolve(fake.client),
       afterWrite: () => Promise.reject(new Error("D1")),
     });
 
+    // 変更前の内容を読み込んだ再取得が、変更の後に完了する
+    const values = await fake.client.getSheetValues("_Users");
+    const reset = Promise.withResolvers<undefined>();
+    const refresh = ingestSheet(
+      { getSheetValues: () => reset.promise.then(() => values) },
+      db,
+      "_Users",
+      { ttlSeconds: 1800 },
+    );
+
     const { status } = await submit({
       token: await issue("reset"),
       new_password: NEW_PASSWORD,
     });
+    reset.resolve(undefined);
+    expect((await refresh).replaced).toBe(false);
 
     expect(status).toBe(200);
     expect(await passwordIs(NEW_PASSWORD)).toBe(true);
+    expect(await getCacheRow(db, "_Users", ALICE)).toBeUndefined();
     // 次の読み取りでシートから取得し直す
-    expect(await db.select().from(cacheRows)).toEqual([]);
-    expect(await db.select().from(cacheSheets)).toEqual([]);
+    expect((await getCachedSheet(db, "_Users"))?.expiresAt).toBe(0);
+    await ingestSheet(fake.client, db, "_Users", {
+      ttlSeconds: 1800,
+      now: () => new Date(Date.now() + 1000),
+    });
+    expect(
+      await post("/login", { username: "alice", password: OLD_PASSWORD }),
+    ).toMatchObject({ body: { code: 101 } });
   });
 
   it("セッションを失効できなければ、パスワードを変えず、同じリンクでやり直せる", async () => {
