@@ -1,9 +1,14 @@
+import { z } from "zod";
+
 /**
  * A1 表記の組み立て。列番号は 0 始まり、行番号はシートの表示どおり 1 始まりとする。
  */
 
-function assertInteger(value: number, min: number, label: string): void {
-  if (!Number.isSafeInteger(value) || value < min) {
+const lettersSchema = z.string().regex(/^[A-Za-z]+$/);
+
+/** `min` 以上の整数でなければ RangeError。 */
+export function assertInteger(value: number, min: number, label: string): void {
+  if (!z.int().min(min).safeParse(value).success) {
     throw new RangeError(`${label}は ${min} 以上の整数で指定してください`);
   }
 }
@@ -20,7 +25,7 @@ export function columnIndexToLetter(index: number): string {
 
 /** `A` → 0、`Z` → 25、`AA` → 26。小文字も受け付ける。 */
 export function letterToColumnIndex(letters: string): number {
-  if (!/^[A-Za-z]+$/.test(letters)) {
+  if (!lettersSchema.safeParse(letters).success) {
     throw new RangeError("列名は英字で指定してください");
   }
   let index = 0;

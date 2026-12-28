@@ -230,18 +230,80 @@ describe("シートの操作", () => {
     });
   });
 
+  const updated = (rowCount: number, columnCount: number, sheetId = 7) =>
+    ok({
+      updatedSpreadsheet: {
+        sheets: [
+          {
+            properties: {
+              sheetId,
+              title: "Posts",
+              gridProperties: { rowCount, columnCount },
+            },
+          },
+        ],
+      },
+    });
+
   it("ensureGridSize は足りない行と列だけを 1 回で足す", async () => {
-    const { client, sent } = setup(meta(10, 5), ok());
+    const { client, sent } = setup(meta(10, 5), updated(12, 8));
 
     expect(
       await client.ensureGridSize("Posts", { minRows: 12, minCols: 8 }),
     ).toEqual({ sheetId: 7, title: "Posts", rowCount: 12, columnCount: 8 });
+    expect(sent(1)).toMatchObject({
+      method: "POST",
+      url: `${BASE}:batchUpdate`,
+      query: {
+        fields:
+          "updatedSpreadsheet.sheets.properties(sheetId,title,gridProperties)",
+      },
+    });
     expect(sent(1).body).toEqual({
       requests: [
         { appendDimension: { sheetId: 7, dimension: "ROWS", length: 2 } },
         { appendDimension: { sheetId: 7, dimension: "COLUMNS", length: 3 } },
       ],
+      includeSpreadsheetInResponse: true,
     });
+  });
+
+  it("ensureGridSize は再試行で余分に増えた実際の大きさを返す", async () => {
+    const { client } = setup(
+      meta(10, 5),
+      new TypeError("network"),
+      updated(14, 5),
+    );
+    expect(await client.ensureGridSize("Posts", { minRows: 12 })).toMatchObject(
+      { rowCount: 14 },
+    );
+  });
+
+  it("ensureGridSize は応答に対象のシートが無ければ invalid_response", async () => {
+    const { client } = setup(meta(10, 5), updated(12, 5, 99));
+    const error = await catchError(
+      client.ensureGridSize("Posts", { minRows: 12 }),
+    );
+    expect(error.reason).toBe("invalid_response");
+  });
+
+  it("不正な行数・列数は何も送らずに拒否する", async () => {
+    const { client, fetchFn } = setup();
+    for (const value of [Number.NaN, -1, 1.5]) {
+      await expect(
+        client.ensureGridSize("Posts", { minRows: value }),
+      ).rejects.toThrow(RangeError);
+      await expect(
+        client.ensureGridSize("Posts", { minCols: value }),
+      ).rejects.toThrow(RangeError);
+      await expect(client.appendColumns("Posts", value)).rejects.toThrow(
+        RangeError,
+      );
+      await expect(
+        client.addSheet("Posts", { rows: 1, cols: value }),
+      ).rejects.toThrow(RangeError);
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("ensureGridSize は足りていれば変更しない", async () => {

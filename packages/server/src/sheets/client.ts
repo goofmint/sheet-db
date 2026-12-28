@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { GoogleTokenProvider } from "../google/index.ts";
-import { quoteSheetName } from "./a1.ts";
+import { assertInteger, quoteSheetName } from "./a1.ts";
 import { SheetsApiError } from "./errors.ts";
 import type { CellValue } from "./values.ts";
 
@@ -72,6 +72,10 @@ const addSheetSchema = z.object({
   replies: z.tuple([z.object({ addSheet: sheetSchema })]),
 });
 
+const updatedSheetsSchema = z.object({
+  updatedSpreadsheet: z.object({ sheets: z.array(sheetSchema) }),
+});
+
 /** シート（タブ）の情報。 */
 export type SheetProperties = z.output<typeof sheetSchema>;
 /** スプレッドシート全体の情報。 */
@@ -93,7 +97,10 @@ export interface SheetsClientOptions {
   random?: () => number;
 }
 
-/** 失敗時は SheetsApiError。アクセストークンを取得できなければ GoogleAuthError。 */
+/**
+ * 失敗時は SheetsApiError。アクセストークンを取得できなければ GoogleAuthError。
+ * 行数・列数の指定が不正なら、何も送らずに RangeError。
+ */
 export interface SheetsClient {
   /** 範囲の値を行ごとに返す。末尾の空セルと空行は省かれる。 */
   getValues(range: string): Promise<CellValue[][]>;
@@ -321,6 +328,10 @@ export function createSheetsClient({
     },
     getSpreadsheetMeta,
     async addSheet(title, size) {
+      if (size) {
+        assertInteger(size.rows, 1, "行数");
+        assertInteger(size.cols, 1, "列数");
+      }
       const properties = {
         title,
         ...(size && {
@@ -334,10 +345,13 @@ export function createSheetsClient({
       return replies[0].addSheet;
     },
     async appendColumns(sheetName, count) {
+      assertInteger(count, 1, "列数");
       const { sheetId } = await findSheet(sheetName);
       await request(batchUpdate([appendDimension(sheetId, "COLUMNS", count)]));
     },
     async ensureGridSize(sheetName, { minRows = 0, minCols = 0 }) {
+      assertInteger(minRows, 0, "行数");
+      assertInteger(minCols, 0, "列数");
       const sheet = await findSheet(sheetName);
       const rows = Math.max(0, minRows - sheet.rowCount);
       const cols = Math.max(0, minCols - sheet.columnCount);
@@ -345,12 +359,23 @@ export function createSheetsClient({
         ...(rows ? [appendDimension(sheet.sheetId, "ROWS", rows)] : []),
         ...(cols ? [appendDimension(sheet.sheetId, "COLUMNS", cols)] : []),
       ];
-      if (requests.length > 0) await request(batchUpdate(requests));
-      return {
-        ...sheet,
-        rowCount: sheet.rowCount + rows,
-        columnCount: sheet.columnCount + cols,
-      };
+      if (requests.length === 0) return sheet;
+
+      // 再試行で余分に追加されることがあるため、計算せず応答から実際の大きさを得る
+      const { updatedSpreadsheet } = await requestParsed(updatedSheetsSchema, {
+        method: "POST",
+        path: ":batchUpdate",
+        query: {
+          fields:
+            "updatedSpreadsheet.sheets.properties(sheetId,title,gridProperties)",
+        },
+        body: { requests, includeSpreadsheetInResponse: true },
+      });
+      const updated = updatedSpreadsheet.sheets.find(
+        ({ sheetId }) => sheetId === sheet.sheetId,
+      );
+      if (!updated) throw new SheetsApiError("invalid_response");
+      return updated;
     },
   };
 }
