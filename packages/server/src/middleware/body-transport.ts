@@ -169,10 +169,15 @@ export async function normalizeBodyTransport(
     return new Request(target, { method, headers });
   }
 
+  const body = Object.fromEntries(data);
+  // 型の無いファイルも、JSON ファイルそのものの送信と区別できるようにする
+  if ("base64" in body && !headers.has(BODY_CONTENT_TYPE_HEADER)) {
+    headers.set(BODY_CONTENT_TYPE_HEADER, "application/octet-stream");
+  }
   headers.set("content-type", "application/json");
   return new Request(url, {
     method,
     headers,
-    body: JSON.stringify(Object.fromEntries(data)),
+    body: JSON.stringify(body),
   });
 }

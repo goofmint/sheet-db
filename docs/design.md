@@ -351,7 +351,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - 対象は `Content-Type` が `text/plain` または `application/json` の POST で、本文が次のいずれかの項目を含む JSON オブジェクトの場合。それ以外の本文は変更しない。
   - 認証前にメモリへ読み込む本文は 20 MiB まで（Parse Server の `maxUploadSize` の既定値相当）。超えた場合、`X-Parse-Application-Id` ヘッダーがあれば本文を変更せずに渡し、無ければ 413（code 142）で拒否する。そのため SDK が Base64 で送るファイルは約 15 MiB が上限になり、それより大きいファイルはヘッダー認証でバイナリのまま送る。
   - `_ApplicationId`、`_RestAPIKey`、`_MasterKey`、`_SessionToken`、`_RevocableSession`、`_InstallationId`、`_ClientVersion` は対応するヘッダーに移す。ヘッダーにも値があればヘッダーを優先する。
-  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文は JSON のままとする。
+  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文に `base64` があるのに省略されていれば `application/octet-stream` を渡す。本文は JSON のままとする。
   - `_JavaScriptKey`、`_context`、`_noBody` は取り除いて無視する。
   - `_method` は `GET` / `POST` / `PUT` / `DELETE` を受け付け、それ以外は 142。`GET` と `DELETE` では残りの項目をクエリパラメータに移す（文字列以外は JSON 文字列にする。同名のパラメータが URL にあれば URL を優先する）。
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
@@ -443,6 +443,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
 - `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
+アップロード `POST /files/:fileName` は次のように処理する。保存の流れは §7 を参照。
+
+- 成功すると 201 で `{ url, name }` を返し、`Location` に `url` と同じストレージ直結の URL を設定する（Parse 準拠）。
+- 有効なセッションかマスターキーを必須とする（Parse Server の `fileUpload` の既定に準拠）。トークンが無ければ 206、無効なら 209。
+- 本文はファイルの内容そのもの、または JavaScript SDK が送る `{ "base64": "..." }`（§4.1 の `_ApplicationId` などを本文に含む形式）とする。それ以外の JSON は、JSON ファイルとしてそのまま保存する。SDK の `fileData`（メタデータとタグ）は無視する。
+- MIME タイプは `Content-Type`（SDK の形式では `_ContentType`）を使い、無ければ `application/octet-stream` とする。
+- `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
+- 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
+- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
 - `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
@@ -527,6 +537,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
 | 125 | メールアドレスの形式が不正 |
+| 129 / 130 | ファイルが上限サイズを超過 / ファイルの保存に失敗 |
 | 141 | 設定によりシート作成が禁止されている |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
@@ -549,6 +560,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - `X-Parse-Application-Id` の不一致など、認証前の拒否: 119 を 403 で返す（§4.1）。
 - マスターキー必須の操作にマスターキーが無い場合: 119 を 403 で返す（§6.4）。
 - 未定義のルート: 119 を 404 で返す。
+- ファイルの上限サイズの超過: 129 を 413 で返す（§4.2）。
 
 #### 例外の変換
 
@@ -836,6 +848,9 @@ CREATE TABLE email_tokens (
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+  - 行の ACL は `default_acl`（§3.3）とする。アップロードしたユーザーは記録しない。
+  - ストレージ、`_Files` の順に書く。ストレージへの保存に失敗したら行を追加せず、途中まで保存されたファイルが残らないよう削除を試みる。
+  - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
