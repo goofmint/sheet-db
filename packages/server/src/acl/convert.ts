@@ -7,7 +7,7 @@ import {
   type ParseAclEntry,
 } from "@sheetdb/shared";
 import { z } from "zod";
-import { fromZodError, validationError } from "../errors/index.ts";
+import { fromZodError } from "../errors/index.ts";
 import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
 
 /** シートの ACL 9 カラムの値（設計 §2.1）。配列は重複なし・コード単位順。 */
@@ -25,14 +25,32 @@ const flag = z.boolean().exactOptional();
 const INVALID_KEY_MESSAGE = 'ACL key must be "*", an objectId or "role:<name>"';
 
 /** クライアントが送る Parse 形式 ACL のスキーマ（設計 §3.1）。 */
-export const parseAclSchema = z.record(
-  z.union([z.literal(PUBLIC_KEY), objectIdSchema, roleKeySchema]),
-  z.strictObject({ read: flag, write: flag, update: flag, delete: flag }),
-  {
-    error: ({ code }) =>
-      code === "invalid_key" ? INVALID_KEY_MESSAGE : undefined,
-  },
-);
+export const parseAclSchema = z
+  .unknown()
+  .superRefine((input, ctx) => {
+    // z.record は `__proto__` をエラーにせず取り除くため、先に調べる。
+    if (
+      typeof input === "object" &&
+      input !== null &&
+      Object.hasOwn(input, "__proto__")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["__proto__"],
+        message: INVALID_KEY_MESSAGE,
+      });
+    }
+  })
+  .pipe(
+    z.record(
+      z.union([z.literal(PUBLIC_KEY), objectIdSchema, roleKeySchema]),
+      z.strictObject({ read: flag, write: flag, update: flag, delete: flag }),
+      {
+        error: ({ code }) =>
+          code === "invalid_key" ? INVALID_KEY_MESSAGE : undefined,
+      },
+    ),
+  );
 
 function uniqueSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort();
@@ -105,21 +123,25 @@ export function columnsToAcl(columns: {
     });
     if (entry) entries.push([key, entry]);
   };
-  const members = (subject: "users" | "groups") =>
-    uniqueSorted(
-      ACL_OPERATIONS.flatMap((op) => columns[aclColumn(subject, op)] ?? []),
-    );
+  const addMembers = (
+    subject: "users" | "groups",
+    toKey: (member: string) => string | undefined,
+  ) => {
+    const granted = {
+      read: new Set(columns[aclColumn(subject, "read")]),
+      update: new Set(columns[aclColumn(subject, "update")]),
+      delete: new Set(columns[aclColumn(subject, "delete")]),
+    };
+    const members = ACL_OPERATIONS.flatMap((op) => [...granted[op]]);
+    for (const member of uniqueSorted(members)) {
+      const key = toKey(member);
+      if (key !== undefined) add(key, (op) => granted[op].has(member));
+    }
+  };
 
   add(PUBLIC_KEY, (op) => columns[aclColumn("public", op)] ?? false);
-  for (const id of members("users").filter(isValidObjectId)) {
-    add(id, (op) => columns[aclColumn("users", op)]?.includes(id) ?? false);
-  }
-  for (const name of members("groups")) {
-    add(
-      `${ROLE_PREFIX}${name}`,
-      (op) => columns[aclColumn("groups", op)]?.includes(name) ?? false,
-    );
-  }
+  addMembers("users", (id) => (isValidObjectId(id) ? id : undefined));
+  addMembers("groups", (name) => `${ROLE_PREFIX}${name}`);
   return Object.fromEntries(entries);
 }
 
@@ -128,14 +150,6 @@ export function columnsToAcl(columns: {
  * 不正な入力は `ParseError`（型の不一致は 111、それ以外は 142）を投げる。
  */
 export function normalizeAcl(input: unknown): ParseAcl {
-  // z.record は `__proto__` をエラーにせず取り除くため、先に調べる。
-  if (
-    typeof input === "object" &&
-    input !== null &&
-    Object.hasOwn(input, "__proto__")
-  ) {
-    throw validationError(`__proto__: ${INVALID_KEY_MESSAGE}.`);
-  }
   const result = parseAclSchema.safeParse(input);
   if (!result.success) throw fromZodError(result.error);
   return columnsToAcl(aclToColumns(result.data));

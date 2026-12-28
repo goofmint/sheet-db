@@ -8,6 +8,7 @@ import {
   columnsToAcl,
   mergeAclColumns,
   normalizeAcl,
+  parseAclSchema,
   splitAclColumns,
   type AclColumns,
 } from "./index.ts";
@@ -232,6 +233,7 @@ describe("normalizeAcl", () => {
   it("__proto__ キーも 142", () => {
     const input: unknown = JSON.parse('{"__proto__":{"read":true}}');
     expect(errorCode(input)).toBe(142);
+    expect(parseAclSchema.safeParse(input).success).toBe(false);
   });
 
   it("未知の権限名は 142", () => {
