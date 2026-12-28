@@ -7,6 +7,7 @@ import {
 } from "../cache/index.ts";
 import { invalidQuery } from "../errors/index.ts";
 import { executeQuery } from "./execute.ts";
+import type { OrderKey } from "./params.ts";
 import {
   compileWhere,
   type Field,
@@ -103,6 +104,11 @@ export function assertSearchableUserWhere(where: unknown): void {
       }
     }
   }
+}
+
+/** `assertSearchableUserWhere()` の `order` 版。並び順からも値を推測できるため。 */
+export function assertSearchableUserOrder(order: readonly OrderKey[]): void {
+  for (const { field } of order) assertSearchableUserField(field.name);
 }
 
 /** 1 つの SQL になる `where` の範囲。 */
