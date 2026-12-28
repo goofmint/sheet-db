@@ -184,7 +184,11 @@ function touchSheetCache(
     })
     .onConflictDoUpdate({
       target: cacheSheets.sheetName,
-      set: { ...changes, lastWriteAt },
+      set: {
+        ...changes,
+        // 並行する更新が前後して確定しても、時刻を後退させない
+        lastWriteAt: sql`max(coalesce(${cacheSheets.lastWriteAt}, 0), ${lastWriteAt})`,
+      },
     })
     .returning({ fetchedAt: cacheSheets.fetchedAt });
 }
