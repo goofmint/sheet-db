@@ -32,6 +32,11 @@ export async function hashedFileName(
   return hash.join("") + (extension === undefined ? "" : `.${extension}`);
 }
 
+/** `hashedFileName()` が返す形式かどうかを返す。 */
+export function isHashedFileName(value: string): boolean {
+  return /^[0-9a-f]{64}(\.[a-z0-9]{1,10})?$/.test(value);
+}
+
 /**
  * 元のファイル名を `_Files.originalName` に保存できる形にする。
  * パス区切りと制御文字を取り除き、255 文字（コードポイント）で切り詰める。

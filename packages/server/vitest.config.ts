@@ -7,6 +7,23 @@ import shared from "../../vitest.shared.ts";
 
 const root = import.meta.dirname;
 
+/** 結合テスト（src/storage/s3.integration.test.ts）の接続先。未指定なら実行しない */
+const { env } = process;
+const s3Test: Record<string, Record<string, string>> = env.S3_TEST_ENDPOINT
+  ? {
+      S3_TEST: {
+        endpoint: env.S3_TEST_ENDPOINT,
+        bucket: env.S3_TEST_BUCKET ?? "",
+        region: env.S3_TEST_REGION ?? "",
+        accessKeyId: env.S3_TEST_ACCESS_KEY_ID ?? "",
+        secretAccessKey: env.S3_TEST_SECRET_ACCESS_KEY ?? "",
+        ...(env.S3_TEST_PUBLIC_BASE_URL && {
+          publicBaseUrl: env.S3_TEST_PUBLIC_BASE_URL,
+        }),
+      },
+    }
+  : {};
+
 export default mergeConfig(
   shared,
   defineConfig({
@@ -21,6 +38,7 @@ export default mergeConfig(
           // test/apply-migrations.ts がテストファイルごとに適用する
           bindings: {
             TEST_MIGRATIONS: await readD1Migrations(`${root}/drizzle`),
+            ...s3Test,
           },
         },
       })),

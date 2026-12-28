@@ -1,0 +1,206 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  S3StorageProvider,
+  StorageError,
+  type S3StorageProviderOptions,
+  type StorageBody,
+} from "./index.ts";
+
+const KEY = `${"0a".repeat(32)}.png`;
+const bytes = Uint8Array.of(1, 2, 3);
+const options = { contentType: "image/png", size: 3 };
+
+const streamOf = (...chunks: Uint8Array[]) =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+
+interface Sent {
+  request: Request;
+  body: Uint8Array;
+}
+
+/** 本文を読み切ってから応答する保存先の代わり。 */
+function setup(
+  respond: () => Response = () => new Response(null),
+  overrides: Partial<S3StorageProviderOptions> = {},
+) {
+  const sent: Sent[] = [];
+  const storage = new S3StorageProvider({
+    endpoint: "https://s3.example.com",
+    bucket: "files",
+    region: "ap-northeast-1",
+    accessKeyId: "dummy-id",
+    secretAccessKey: "dummy-secret",
+    publicBaseUrl: "https://cdn.example.com",
+    fetch: async (request) => {
+      sent.push({
+        request,
+        body: new Uint8Array(await request.arrayBuffer()),
+      });
+      return respond();
+    },
+    ...overrides,
+  });
+  return { storage, sent };
+}
+
+const catchError = (promise: Promise<unknown>) =>
+  promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+
+describe("S3StorageProvider", () => {
+  it.each<[string, () => StorageBody]>([
+    ["Uint8Array", () => bytes],
+    ["ArrayBuffer", () => bytes.slice().buffer],
+    ["ReadableStream", () => streamOf(bytes.slice(0, 1), bytes.slice(1))],
+  ])("%s の本文を署名付きの PUT で送る", async (_, body) => {
+    const { storage, sent } = setup();
+
+    expect(await storage.put(KEY, body(), options)).toEqual({
+      url: `https://cdn.example.com/${KEY}`,
+    });
+
+    expect(sent).toHaveLength(1);
+    const { request, body: received } = sent[0]!;
+    expect(request.method).toBe("PUT");
+    expect(request.url).toBe(`https://s3.example.com/files/${KEY}`);
+    expect(request.redirect).toBe("manual");
+    expect(request.headers.get("Content-Type")).toBe("image/png");
+    expect(request.headers.get("X-Amz-Content-Sha256")).toBe(
+      "UNSIGNED-PAYLOAD",
+    );
+    expect(request.headers.get("X-Amz-Date")).toMatch(/^\d{8}T\d{6}Z$/);
+    expect(request.headers.get("Authorization")).toMatch(
+      /^AWS4-HMAC-SHA256 Credential=dummy-id\/\d{8}\/ap-northeast-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
+    );
+    expect(received).toEqual(bytes);
+  });
+
+  it("空のファイルを送れる", async () => {
+    const { storage, sent } = setup();
+
+    await storage.put(KEY, streamOf(), { ...options, size: 0 });
+
+    expect(sent[0]!.body).toHaveLength(0);
+  });
+
+  it.each<[string, () => StorageBody, number]>([
+    ["バイト列", () => bytes, 4],
+    ["短いストリーム", () => streamOf(bytes), 4],
+    ["長いストリーム", () => streamOf(bytes), 2],
+  ])("size と長さが異なる本文を拒否する: %s", async (_, body, size) => {
+    const { storage } = setup();
+
+    expect(
+      await catchError(storage.put(KEY, body(), { ...options, size })),
+    ).toMatchObject({ name: "StorageError", code: "size_mismatch" });
+  });
+
+  it("署名付きの DELETE を送る", async () => {
+    const { storage, sent } = setup(() => new Response(null, { status: 204 }));
+
+    await storage.delete(KEY);
+
+    const { request } = sent[0]!;
+    expect(request.method).toBe("DELETE");
+    expect(request.url).toBe(`https://s3.example.com/files/${KEY}`);
+    expect(request.headers.get("Authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
+  });
+
+  it("存在しないキーの削除は成功とし、バケットが無い場合は失敗とする", async () => {
+    const respond = (code: string) => () =>
+      new Response(`<Error><Code>${code}</Code></Error>`, { status: 404 });
+
+    await expect(
+      setup(respond("NoSuchKey")).storage.delete(KEY),
+    ).resolves.toBeUndefined();
+    await expect(
+      setup(respond("NoSuchBucket")).storage.delete(KEY),
+    ).rejects.toMatchObject({ code: "request_rejected", status: 404 });
+  });
+
+  it.each([
+    [307, "request_rejected"],
+    [403, "request_rejected"],
+    [429, "unavailable"],
+    [503, "unavailable"],
+  ])("HTTP %i は %s にし、応答の内容を含めない", async (status, code) => {
+    const { storage } = setup(() => new Response("raw-response", { status }));
+
+    for (const run of [
+      () => storage.put(KEY, bytes, options),
+      () => storage.delete(KEY),
+    ]) {
+      const error = await catchError(run());
+      expect(error).toBeInstanceOf(StorageError);
+      expect(error).toMatchObject({ code, status });
+      expect((error as Error).message).toMatch(new RegExp(` \\(${status}\\)$`));
+      expect((error as Error).message).not.toContain("raw-response");
+      expect((error as Error).cause).toBeUndefined();
+    }
+  });
+
+  it("通信エラーは元の例外を引き継がない", async () => {
+    const { storage } = setup(() => {
+      throw new TypeError("https://s3.example.com");
+    });
+
+    const error = await catchError(storage.put(KEY, streamOf(bytes), options));
+
+    expect(error).toEqual(new StorageError("network_error"));
+    expect((error as Error).cause).toBeUndefined();
+  });
+
+  it.each(["", ".", "..", "a.png", `../${KEY}`, `${KEY}/a`, `${KEY}?acl`])(
+    "ハッシュ名でないキー %j では通信しない",
+    async (key) => {
+      const { storage, sent } = setup();
+
+      expect(await catchError(storage.put(key, bytes, options))).toMatchObject({
+        code: "invalid_key",
+      });
+      expect(await catchError(storage.delete(key))).toMatchObject({
+        code: "invalid_key",
+      });
+      expect(() => storage.publicUrl(key)).toThrow(StorageError);
+      expect(sent).toHaveLength(0);
+    },
+  );
+
+  it("配信 URL は、公開 URL が無ければエンドポイントとバケットから組み立てる", () => {
+    expect(
+      setup(undefined, {
+        endpoint: "https://s3.example.com/",
+        publicBaseUrl: undefined,
+      }).storage.publicUrl(KEY),
+    ).toBe(`https://s3.example.com/files/${KEY}`);
+    expect(
+      setup(undefined, {
+        publicBaseUrl: "https://cdn.example.com/base/",
+      }).storage.publicUrl(KEY),
+    ).toBe(`https://cdn.example.com/base/${KEY}`);
+  });
+
+  it("fetch を省略するとグローバルの fetch を使う", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    await new S3StorageProvider({
+      endpoint: "https://s3.example.com",
+      bucket: "files",
+      region: "auto",
+      accessKeyId: "dummy-id",
+      secretAccessKey: "dummy-secret",
+    }).delete(KEY);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    fetchMock.mockRestore();
+  });
+});
