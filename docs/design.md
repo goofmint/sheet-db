@@ -120,7 +120,19 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `format` | `string` に対する正規表現 |
 
 - 検証エラーは Parse の 111（IncorrectType）、142（ValidationError）相当で返す。
-- 予約カラムのメタデータは固定（`objectId`: `{"type":"string","required":true,"unique":true}`、`_public_read`: `{"type":"boolean","default":false}` など）。
+- 不正な JSON、未知のキー・型、値の型が違うキー、不正な正規表現、`min` > `max` は、メタデータ自体の検証エラー（142）とする。空白だけのセルは空セルとして扱う。
+- `null`、`undefined`、`Delete` 操作は「値が無い」とみなす。作成時は `default` を適用してから `required` を判定し、適用した既定値も検証する。更新時は既定値を適用せず、`required` のカラムを空にする操作を拒否する。
+- `string` の文字数は Unicode コードポイント数で数える。`format` は書かれたとおりに照合する（暗黙のアンカーは付けない）。`type` が無いカラムでは、`min` / `max` / `format` を実際の値の型に応じて適用する。
+- 予約カラムのメタデータは以下で固定する。シート上の 2 行目の内容が異なっていても、こちらを優先する。
+
+| カラム | メタデータ |
+|---|---|
+| `objectId` | `{"type":"string","required":true,"unique":true}` |
+| `createdAt` `updatedAt` | `{"type":"date"}` |
+| `_public_read` `_public_update` `_public_delete` | `{"type":"boolean","default":false}` |
+| `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
+
+- ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
 - メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
 
 ### 2.2 値のエンコード
