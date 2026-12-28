@@ -311,6 +311,19 @@ describe("POST /users（authData.auth0）", () => {
     expect(await rows()).toEqual([]);
   });
 
+  it("objectId はマスターキー付きの作成でだけ指定できる", async () => {
+    const objectId = "customId01";
+    expect((await signIn({}, { objectId })).body.code).toBe(105);
+    expect(await rows()).toEqual([]);
+
+    const { status, body } = await post(
+      { authData: await authDataOf(), objectId },
+      { "X-Parse-Master-Key": MASTER_KEY },
+    );
+    expect(status).toBe(201);
+    expect(body.objectId).toBe(objectId);
+  });
+
   it("公開鍵を取得できなければ 500 とし、トークンをログに出さない", async () => {
     vi.mocked(globalThis.fetch).mockRejectedValue(new Error("network"));
     const log = vi.spyOn(console, "error").mockReturnValue();
