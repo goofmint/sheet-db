@@ -32,7 +32,7 @@
 ## フェーズ 1: Google Sheets 連携
 
 - [x] T1-1 Google OAuth トークン管理を実装する（リフレッシュトークンからアクセストークンを取得・キャッシュ、失効時のエラー）
-- [ ] T1-2 Sheets API v4 クライアントを実装する（`values.get` / `values.update` / `values.batchUpdate` / `values.clear` / シート追加 / ヘッダー行拡張）。429 / 5xx は指数バックオフで最大 3 回再試行する（設計 §5.4）
+- [x] T1-2 Sheets API v4 クライアントを実装する（`values.get` / `values.update` / `values.batchUpdate` / `values.clear` / シート追加 / ヘッダー行拡張）。429 / 5xx は指数バックオフで最大 3 回再試行する（設計 §5.4）
 - [x] T1-3 2 行目メタデータのパーサーと検証器を実装する（`type` / `required` / `unique` / `default` / `min` / `max` / `format`。不正 JSON は検証エラー。設計 §2.1.1）
 - [x] T1-4 値のエンコード・デコードを実装する（string / number / boolean / Date / Pointer / File / GeoPoint / 配列 / オブジェクト。`type` 無しカラムの推定ルール。設計 §2.2）
 - [ ] T1-5 シート読み込みを実装する（ヘッダー行 + メタデータ行 + データ行の取得、空欄行の除外、行番号の保持）
