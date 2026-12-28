@@ -59,7 +59,7 @@ describe("hashPassword", () => {
     });
   });
 
-  it.each([MIN_PASSWORD_ITERATIONS - 1, 100_000.5, Number.NaN, 1_000_001])(
+  it.each([MIN_PASSWORD_ITERATIONS - 1, 100_000.5, Number.NaN, 100_001])(
     "反復回数 %d を拒否する",
     async (iterations) => {
       await expect(hashPassword(PASSWORD, { iterations })).rejects.toThrow(

@@ -13,11 +13,13 @@ const HASH_BYTES = 32;
 export const MIN_PASSWORD_ITERATIONS = 100_000;
 
 /**
- * 生成時の既定の反復回数。
+ * 生成時に指定できる反復回数の上限。Cloudflare Workers の PBKDF2 の上限に合わせる。
  *
- * Cloudflare Workers の PBKDF2 は 100,000 回が上限なので、これより上げると本番で失敗する。
- * ローカルの workerd は上限を強制しないため、テストでは検出できない。
+ * ローカルの workerd は上限を強制しないため、これより上げてもテストは通るが本番で失敗する。
  */
+export const MAX_PASSWORD_ITERATIONS = 100_000;
+
+/** 生成時の既定の反復回数。 */
 export const DEFAULT_PASSWORD_ITERATIONS = 100_000;
 
 /** 照合で受け付ける反復回数の範囲。上限は、壊れた保存値による過大な計算を防ぐ。 */
@@ -54,7 +56,7 @@ const passwordHashSchema = z
 export type ParsedPasswordHash = z.output<typeof passwordHashSchema>;
 
 export interface HashPasswordOptions {
-  /** 反復回数。`MIN_PASSWORD_ITERATIONS` 未満は RangeError。 */
+  /** 反復回数。`MIN_PASSWORD_ITERATIONS`〜`MAX_PASSWORD_ITERATIONS` の範囲外は RangeError。 */
   iterations?: number;
   /** ソルトの乱数源。テスト用。 */
   random?: RandomBytes;
@@ -117,7 +119,7 @@ export async function hashPassword(
   if (
     !Number.isInteger(iterations) ||
     iterations < MIN_PASSWORD_ITERATIONS ||
-    iterations > MAX_STORED_ITERATIONS
+    iterations > MAX_PASSWORD_ITERATIONS
   ) {
     throw new RangeError("反復回数が許容範囲外です");
   }
