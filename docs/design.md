@@ -319,6 +319,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 欠けている、または型の合わない ACL カラムはその主体の権限なしとし、残りの主体の判定は続ける。
 - 評価する主体（マスターキーの有無、ユーザー、所属グループ）はリクエスト内で 1 度だけ解決する。マスターキー付きと匿名のリクエストでは、グループ所属を解決しない。
 - 単体操作の拒否は、行が存在しない場合と同じ 101（HTTP 404）とし、行の存在を漏らさない。
+- クエリでは同じ判定を SQL の条件で行う（§4.3）。評価器と SQL の結果は一致させる。
 
 ### 3.3 新規オブジェクトの既定 ACL
 
@@ -459,7 +460,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `$containedBy`: 対応しない。
   - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
   - `$eq`: 対応しない。値を直接指定する。
-- ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
+- ACL フィルタは SQL の WHERE に組み込む（`public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。条件は `packages/server/src/acl/sql.ts` の `aclReadFilterSql()` が作る。
+  - マスターキーでは条件を付けない。匿名では `public_read = 1` だけにする。
+  - 配列のカラムは `json_each` で展開して比べる。NULL、壊れた JSON、配列以外の値、文字列でない要素は権限なしとし、クエリ全体をエラーにしない。
+  - バインド変数は、ユーザーの objectId と、所属グループ名をまとめた JSON 配列の最大 2 個とする。
+  - 更新・削除用の `aclWriteFilterSql()` もあるが、キャッシュは古いことがあるため、事前の確認にだけ使う。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
 
