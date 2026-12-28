@@ -3,6 +3,7 @@ import {
   type ColumnType,
   PARSE_ERROR_CODES,
 } from "@sheetdb/shared";
+import { z } from "zod";
 
 /**
  * セルの値と Parse の JSON 形式を相互に変換する（設計 §2.2）。
@@ -12,25 +13,36 @@ import {
 /** Sheets API とやり取りするセルの値。空セルは空文字で表す。 */
 export type CellValue = string | number | boolean;
 
-export interface ParseDate {
-  __type: "Date";
-  iso: string;
-}
-export interface ParsePointer {
-  __type: "Pointer";
-  className: string;
-  objectId: string;
-}
-export interface ParseFile {
-  __type: "File";
-  name: string;
-  url?: string;
-}
-export interface ParseGeoPoint {
-  __type: "GeoPoint";
-  latitude: number;
-  longitude: number;
-}
+const numberSchema = z.number();
+const dateSchema = z.object({
+  __type: z.literal("Date"),
+  iso: z.string().transform((text, context) => {
+    const iso = normalizeIso(text, false);
+    if (iso !== undefined) return iso;
+    context.addIssue({ code: "custom", message: "invalid date" });
+    return z.NEVER;
+  }),
+});
+const pointerSchema = z.object({
+  __type: z.literal("Pointer"),
+  className: z.string().min(1),
+  objectId: z.string().min(1),
+});
+const fileSchema = z.object({
+  __type: z.literal("File"),
+  name: z.string().min(1),
+  url: z.string().optional(),
+});
+const geoPointSchema = z.object({
+  __type: z.literal("GeoPoint"),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+
+export type ParseDate = z.output<typeof dateSchema>;
+export type ParsePointer = z.output<typeof pointerSchema>;
+export type ParseFile = z.output<typeof fileSchema>;
+export type ParseGeoPoint = z.output<typeof geoPointSchema>;
 
 /** セルから復元した値（Parse の JSON 形式）。 */
 export type ParseValue =
@@ -215,63 +227,62 @@ interface Classified {
   value: ParseValue;
 }
 
-/** 値の型を判定し、`__type` 付きの値は保存する項目だけに整える。 */
+/** 値の型を判定する。`__type` 付きの値は、入れ子も含めて検証し保存形式に整える。 */
 function classify(value: unknown): Classified {
   if (typeof value === "string") return { type: "string", value };
   if (typeof value === "boolean") return { type: "boolean", value };
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
+    if (!numberSchema.safeParse(value).success) {
       throw new ValueCodecError("number must be finite");
     }
     return { type: "number", value };
   }
-  if (Array.isArray(value)) return { type: "array", value };
+  if (Array.isArray(value)) {
+    return { type: "array", value: value.map(normalizeNested) };
+  }
   if (!isPlainObject(value)) throw new ValueCodecError("unsupported value");
   switch (value.__type) {
-    case "Date": {
-      const iso =
-        typeof value.iso === "string"
-          ? normalizeIso(value.iso, false)
-          : undefined;
-      if (iso === undefined) throw mismatch("date");
-      return { type: "date", value: { __type: "Date", iso } };
-    }
-    case "Pointer": {
-      const { className, objectId } = value;
-      if (!isNonEmptyString(className) || !isNonEmptyString(objectId)) {
-        throw mismatch("pointer");
-      }
+    case "Date":
+      return { type: "date", value: validate(dateSchema, value, "date") };
+    case "Pointer":
       return {
         type: "pointer",
-        value: { __type: "Pointer", className, objectId },
+        value: validate(pointerSchema, value, "pointer"),
       };
-    }
-    case "File": {
-      const { name, url } = value;
-      if (
-        !isNonEmptyString(name) ||
-        (url !== undefined && typeof url !== "string")
-      ) {
-        throw mismatch("file");
-      }
-      return {
-        type: "file",
-        value: { __type: "File", name, ...(url === undefined ? {} : { url }) },
-      };
-    }
-    case "GeoPoint": {
-      const { latitude, longitude } = value;
-      if (!isWithin(latitude, 90) || !isWithin(longitude, 180)) {
-        throw mismatch("geopoint");
-      }
+    case "File":
+      return { type: "file", value: validate(fileSchema, value, "file") };
+    case "GeoPoint":
       return {
         type: "geopoint",
-        value: { __type: "GeoPoint", latitude, longitude },
+        value: validate(geoPointSchema, value, "geopoint"),
       };
-    }
     default:
-      return { type: "object", value };
+      return {
+        type: "object",
+        value: Object.fromEntries(
+          Object.entries(value).map(([key, child]) => [
+            key,
+            normalizeNested(child),
+          ]),
+        ),
+      };
   }
+}
+
+/** 配列・オブジェクトの中では null を値として残す。undefined の扱いは JSON に従う。 */
+function normalizeNested(value: unknown): unknown {
+  return value === null || value === undefined ? value : classify(value).value;
+}
+
+function validate<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  type: ColumnType,
+): T {
+  const result = schema.safeParse(value);
+  // ZodError は入力の内容を含みうるため、cause にも残さない
+  if (!result.success) throw mismatch(type);
+  return result.data;
 }
 
 function parseStructured(text: string): Classified {
@@ -302,7 +313,10 @@ function normalizeIso(
   const time = Date.parse(
     zone === undefined && text.includes("T") ? `${text}Z` : text,
   );
-  return Number.isNaN(time) ? undefined : new Date(time).toISOString();
+  if (Number.isNaN(time)) return undefined;
+  const iso = new Date(time).toISOString();
+  // UTC への変換で 4 桁の年を外れると拡張表記になり、読み戻せない
+  return ISO_PATTERN.test(iso) ? iso : undefined;
 }
 
 function encodeTimestamp(value: unknown): CellValue {
@@ -346,12 +360,4 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value !== "";
-}
-
-function isWithin(value: unknown, limit: number): value is number {
-  return typeof value === "number" && Math.abs(value) <= limit;
 }

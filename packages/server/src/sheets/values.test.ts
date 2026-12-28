@@ -75,6 +75,21 @@ describe("encodeCell", () => {
     expect(encodeCell({ ...pointer, extra: 1 })).toBe(JSON.stringify(pointer));
   });
 
+  it("入れ子の値も最上位と同じ規則で整え、null は残す", () => {
+    const nested = {
+      list: [null, { ...pointer, extra: 1 }],
+      at: { __type: "Date", iso: "2026-12-28T09:00:00+09:00" },
+      none: null,
+    };
+    const expected = {
+      list: [null, pointer],
+      at: { __type: "Date", iso: "2026-12-28T00:00:00.000Z" },
+      none: null,
+    };
+    expect(encodeCell(nested)).toBe(JSON.stringify(expected));
+    expect(decodeCell(JSON.stringify(nested), "object")).toEqual(expected);
+  });
+
   it("url の無い File を受け付ける", () => {
     expect(encodeCell({ __type: "File", name: "a.png" }, "file")).toBe(
       '{"__type":"File","name":"a.png"}',
@@ -94,6 +109,13 @@ describe("encodeCell", () => {
     ["JavaScript の Date", new Date(0)],
     ["iso の無い Date", { __type: "Date" }],
     ["実在しない日付", { __type: "Date", iso: "2026-02-30T00:00:00Z" }],
+    [
+      "UTC にすると 4 桁の年を超える日時",
+      { __type: "Date", iso: "9999-12-31T23:00:00-01:00" },
+    ],
+    ["配列の中の範囲外の GeoPoint", [{ ...geopoint, latitude: 91 }]],
+    ["オブジェクトの中の不正な Pointer", { a: { __type: "Pointer" } }],
+    ["配列の中の NaN", [NaN]],
     ["objectId の無い Pointer", { __type: "Pointer", className: "Post" }],
     ["className が空の Pointer", { ...pointer, className: "" }],
     ["name の無い File", { __type: "File" }],
@@ -234,7 +256,7 @@ describe("encodeRow", () => {
   it("ValueCodecError 以外の例外はそのまま投げる", () => {
     const circular: unknown[] = [];
     circular.push(circular);
-    expect(() => encodeRow({ list: circular }, ["list"])).toThrow(TypeError);
+    expect(() => encodeRow({ list: circular }, ["list"])).toThrow(RangeError);
   });
 });
 
