@@ -324,7 +324,7 @@ describe("原子操作", () => {
 
 describe("ACL", () => {
   it("更新権限が無ければ、匿名でも他のユーザーでも 101", async () => {
-    // T4-3 の前後どちらでも動くよう、所属グループの無いキャッシュを用意する
+    // ログイン済みの更新では所属を解決するため、グループの無いキャッシュを用意する
     await ingestSheet(
       fakeClient({ _Groups: sheet([["objectId"]]) }).client,
       db,
