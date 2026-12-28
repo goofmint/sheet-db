@@ -8,6 +8,18 @@ import {
   geoPointSchema,
   type ParseGeoPoint,
 } from "../sheets/values.ts";
+import {
+  angularDistance,
+  boxSchema,
+  centerSphereSchema,
+  circleArea,
+  distanceSchema,
+  EARTH_RADIUS_KM,
+  EARTH_RADIUS_MILES,
+  type GeoArea,
+  isInside,
+  polygonSchema,
+} from "./geo.ts";
 import { toRegExp } from "./regex.ts";
 
 /**
@@ -15,7 +27,7 @@ import { toRegExp } from "./regex.ts";
  *
  * 1. `where` を検証し、条件の木（`Condition`）にする。
  * 2. 木から SQL を作る。
- * 3. D1 で評価できない `$regex` があれば、同じ木を JavaScript で評価する関数も返す。
+ * 3. D1 で評価できない `$regex` や距離の条件があれば、同じ木を JavaScript で評価する関数も返す。
  */
 
 /** `postFilter` に渡す行。`cacheRows` を select した行をそのまま渡せる。 */
@@ -31,10 +43,20 @@ export interface CompiledWhere {
    */
   sql: SQL;
   /**
-   * `$regex` を含むときだけ返す、条件全体の最終判定。
+   * `$regex` / `$nearSphere` / `$geoWithin` を含むときだけ返す、条件全体の最終判定。
    * SQL の結果に必ず適用し、`skip` / `limit` / `count` はその後に処理する。
    */
   postFilter?: (row: QueryRow) => boolean;
+  /**
+   * `$nearSphere` を含むときだけ返す並び順。`order` の代わりに使う。
+   * `postFilter` の後、`skip` / `limit` の前に `sortByDistance()` で適用する。
+   */
+  distanceSort?: DistanceSort;
+}
+
+export interface DistanceSort {
+  field: DataField;
+  center: ParseGeoPoint;
 }
 
 export interface CompileWhereOptions {
@@ -77,7 +99,7 @@ export type Field =
   | { name: string; column: RealField }
   | { name: string; column?: undefined; path: string[] };
 /** `data` の中の値を指すフィールド。 */
-type DataField = Extract<Field, { path: string[] }>;
+export type DataField = Extract<Field, { path: string[] }>;
 
 /** 条件に書ける値。日時は UTC に正規化した ISO 文字列で持つ。 */
 type Operand =
@@ -88,13 +110,6 @@ type Operand =
   | { kind: "date"; value: string }
   | { kind: "pointer"; className: string; objectId: string };
 type OrderedOperand = Extract<Operand, { kind: "number" | "string" | "date" }>;
-
-/** 位置情報の条件が表す範囲。境界を含む。 */
-interface GeoArea {
-  kind: "box";
-  southwest: ParseGeoPoint;
-  northeast: ParseGeoPoint;
-}
 
 type Condition =
   | { kind: "and" | "or"; children: Condition[] }
@@ -121,14 +136,19 @@ export function compileWhere(
       ? sql`${cacheRows.data}`
       : sql`${sql.identifier(dataColumn)}`;
   const compiled = new SqlCompiler(data).compile(condition, true);
-  return parser.hasRegex
-    ? { sql: compiled, postFilter: (row) => matches(condition, row) }
-    : { sql: compiled };
+  const { distanceSort } = parser;
+  return {
+    sql: compiled,
+    ...(parser.needsPostFilter && {
+      postFilter: (row) => matches(condition, row),
+    }),
+    ...(distanceSort && { distanceSort }),
+  };
 }
 
 // --- 検証 ---
 
-const objectSchema = z.custom<Record<string, unknown>>(
+export const objectSchema = z.custom<Record<string, unknown>>(
   // z.record は `__proto__` というキーを黙って捨て、条件が消えてしまうため使わない
   (value) =>
     typeof value === "object" && value !== null && !Array.isArray(value),
@@ -171,24 +191,37 @@ const operandSchema: z.ZodType<Operand> = z.union([
 // eslint-disable-next-line no-control-regex
 const segmentSchema = z.string().regex(/^[^"\\\u0000-\u001f]+$/);
 
+/** `$nearSphere` と同じ階層に書く距離の上限と、ラジアンに直すときに割る値。 */
+const MAX_DISTANCES = {
+  $maxDistance: 1,
+  $maxDistanceInRadians: 1,
+  $maxDistanceInMiles: EARTH_RADIUS_MILES,
+  $maxDistanceInKilometers: EARTH_RADIUS_KM,
+} as const;
+const isMaxDistance = (key: string): key is keyof typeof MAX_DISTANCES =>
+  Object.hasOwn(MAX_DISTANCES, key);
+
 class WhereParser {
-  hasRegex = false;
+  /** SQL だけでは正しく絞り込めない条件があるか。 */
+  needsPostFilter = false;
+  distanceSort: DistanceSort | undefined;
   #count = 0;
 
-  parse(input: unknown): Condition {
+  /** `required` は、この条件が必ず成り立つ位置（`$or` / `$nor` の外）にあるか。 */
+  parse(input: unknown, required = true): Condition {
     const where = objectSchema.safeParse(input);
     if (!where.success) throw invalidQuery("where must be an object.");
     return {
       kind: "and",
       children: Object.entries(where.data).flatMap(([key, value]) =>
         key.startsWith("$")
-          ? [this.#logical(key, value)]
-          : this.#field(parseField(key), value),
+          ? [this.#logical(key, value, required)]
+          : this.#field(parseField(key), value, required),
       ),
     };
   }
 
-  #logical(operator: string, input: unknown): Condition {
+  #logical(operator: string, input: unknown, required: boolean): Condition {
     if (operator !== "$or" && operator !== "$and" && operator !== "$nor") {
       throw unsupported(operator);
     }
@@ -201,14 +234,14 @@ class WhereParser {
     }
     const children = list.data.map((child) => {
       this.#countUp();
-      return this.parse(child);
+      return this.parse(child, required && operator === "$and");
     });
     return operator === "$nor"
       ? { kind: "not", child: { kind: "or", children } }
       : { kind: operator === "$or" ? "or" : "and", children };
   }
 
-  #field(field: Field, input: unknown): Condition[] {
+  #field(field: Field, input: unknown, required: boolean): Condition[] {
     const object = objectSchema.safeParse(input);
     const keys = object.success ? Object.keys(object.data) : [];
     if (!object.success || !keys.some((key) => key.startsWith("$"))) {
@@ -219,13 +252,43 @@ class WhereParser {
     if (Object.hasOwn(operators, "$options") && !keys.includes("$regex")) {
       throw invalidQuery(`$options requires $regex: ${field.name}`);
     }
+    const maxDistances = keys.filter(isMaxDistance);
+    const [maxDistance] = maxDistances;
+    if (maxDistance !== undefined && !keys.includes("$nearSphere")) {
+      throw invalidQuery(`${maxDistance} requires $nearSphere: ${field.name}`);
+    }
+    if (maxDistances.length > 1) {
+      throw invalidQuery(
+        `Only one maximum distance can be specified: ${field.name}`,
+      );
+    }
     return Object.entries(operators)
       .filter(([operator]) => operator !== "$options")
+      .filter(([operator]) => !isMaxDistance(operator))
       .flatMap(([operator, value]) => {
         this.#countUp();
-        return operator === "$regex"
-          ? [this.#regex(field, value, operators.$options)]
-          : this.#operator(field, operator, value);
+        switch (operator) {
+          case "$regex":
+            return [this.#regex(field, value, operators.$options)];
+          case "$nearSphere":
+            if (!required) {
+              throw invalidQuery(
+                `$nearSphere cannot be used inside $or or $nor: ${field.name}`,
+              );
+            }
+            return [
+              this.#nearSphere(
+                field,
+                value,
+                maxDistance && {
+                  operator: maxDistance,
+                  value: operators[maxDistance],
+                },
+              ),
+            ];
+          default:
+            return this.#operator(field, operator, value);
+        }
       });
   }
 
@@ -270,7 +333,15 @@ class WhereParser {
         return [exists.data ? condition : not(condition)];
       }
       case "$within":
-        return [parseWithin(field, value)];
+        return [parseGeo(field, operator, value, { $box: boxSchema })];
+      case "$geoWithin":
+        this.needsPostFilter = true;
+        return [
+          parseGeo(field, operator, value, {
+            $polygon: polygonSchema,
+            $centerSphere: centerSphereSchema,
+          }),
+        ];
       default:
         throw unsupported(operator);
     }
@@ -282,13 +353,38 @@ class WhereParser {
       .tuple([z.string(), z.string().optional()])
       .safeParse([pattern, options]);
     if (!parsed.success) throw invalidValue(field, "$regex");
-    this.hasRegex = true;
+    this.needsPostFilter = true;
     try {
       return { kind: "regex", field, regex: toRegExp(...parsed.data) };
     } catch {
       // SyntaxError のメッセージは入力の内容を含むため使わない
       throw invalidValue(field, "$regex");
     }
+  }
+
+  #nearSphere(
+    field: Field,
+    input: unknown,
+    max: { operator: keyof typeof MAX_DISTANCES; value: unknown } | undefined,
+  ): Condition {
+    rejectOperators([input, max?.value]);
+    const center = geoPointSchema.safeParse(input);
+    if (!center.success || field.column !== undefined) {
+      throw invalidValue(field, "$nearSphere");
+    }
+    let radius = Infinity;
+    if (max) {
+      const distance = distanceSchema.safeParse(max.value);
+      if (!distance.success) throw invalidValue(field, max.operator);
+      radius = distance.data / MAX_DISTANCES[max.operator];
+    }
+    // 並び順が 1 つに決まらなくなるため
+    if (this.distanceSort) {
+      throw invalidQuery("$nearSphere can be used only once.");
+    }
+    this.distanceSort = { field, center: center.data };
+    this.needsPostFilter = true;
+    return { kind: "geo", field, area: circleArea(center.data, radius) };
   }
 
   #countUp(): void {
@@ -309,7 +405,11 @@ export function parseField(name: string): Field {
   return { name, path: path.data };
 }
 
-function parseOperand(field: Field, input: unknown, operator = "="): Operand {
+export function parseOperand(
+  field: Field,
+  input: unknown,
+  operator = "=",
+): Operand {
   rejectOperators(input);
   const parsed = operandSchema.safeParse(input);
   if (!parsed.success) throw invalidValue(field, operator);
@@ -337,25 +437,32 @@ function parseOperands(
   return list.data.map((value) => parseOperand(field, value, operator));
 }
 
-/** `{ $box: [南西, 北東] }` を検証する。 */
-function parseWithin(field: Field, input: unknown): Condition {
+/** `{ $box: … }` のように、図形を 1 つだけ持つ値を検証する。 */
+function parseGeo(
+  field: Field,
+  operator: string,
+  input: unknown,
+  shapes: Record<string, z.ZodType<GeoArea>>,
+): Condition {
   const object = objectSchema.safeParse(input);
   if (!object.success) {
     rejectOperators(input);
-    throw invalidValue(field, "$within");
+    throw invalidValue(field, operator);
   }
-  const { $box: box, ...rest } = object.data;
-  rejectOperators([box, rest]);
-  const corners = z.tuple([geoPointSchema, geoPointSchema]).safeParse(box);
-  if (
-    !corners.success ||
-    Object.keys(rest).length > 0 ||
-    field.column !== undefined
-  ) {
-    throw invalidValue(field, "$within");
+  const entries = Object.entries(object.data);
+  for (const [key, value] of entries) {
+    // 図形の名前のほかは、演算子を許さない
+    rejectOperators(Object.hasOwn(shapes, key) ? value : { [key]: value });
   }
-  const [southwest, northeast] = corners.data;
-  return { kind: "geo", field, area: { kind: "box", southwest, northeast } };
+  const [entry] = entries;
+  const area =
+    entry && Object.hasOwn(shapes, entry[0])
+      ? shapes[entry[0]]?.safeParse(entry[1])
+      : undefined;
+  if (!area?.success || entries.length > 1 || field.column !== undefined) {
+    throw invalidValue(field, operator);
+  }
+  return { kind: "geo", field, area: area.data };
 }
 
 /**
@@ -414,7 +521,7 @@ class SqlCompiler {
   }
 
   /**
-   * `$regex` は SQL で評価できないため、一致する行を取りこぼさない側に倒す。
+   * `$regex` や円・多角形は SQL で評価できないため、一致する行を取りこぼさない側に倒す。
    * `positive` は、この条件が真のとき全体が真に近づくかどうか。NOT を通るたびに反転する。
    */
   compile(condition: Condition, positive: boolean): SQL {
@@ -441,7 +548,10 @@ class SqlCompiler {
       case "compare":
         return this.#compare(condition);
       case "geo":
-        return this.#geo(condition);
+        // 円と多角形は囲む範囲で近似するため、否定すると一致する行を取りこぼす
+        return positive || condition.area.kind === "box"
+          ? this.#geo(condition)
+          : FALSE;
       case "regex":
         if (!positive) return FALSE;
         return condition.field.column === undefined
@@ -517,14 +627,19 @@ class SqlCompiler {
   }
 
   #geo({ field, area }: Extract<Condition, { kind: "geo" }>): SQL {
-    const { southwest, northeast } = area;
-    const between = (key: "latitude" | "longitude") =>
-      sql`${elementProperty(key)} BETWEEN ${this.#bind(southwest[key])} AND ${this.#bind(northeast[key])}`;
+    const { south, north, longitudes } = area.bounds;
+    const between = (
+      key: "latitude" | "longitude",
+      [min, max]: [number, number],
+    ) =>
+      sql`${elementProperty(key)} BETWEEN ${this.#bind(min)} AND ${this.#bind(max)}`;
+    const latitude = between("latitude", [south, north]);
+    const ranges = longitudes.map((range) => between("longitude", range));
     return this.#someElement(
       field.path,
       typedObject(
         "GeoPoint",
-        sql`${between("latitude")} AND ${between("longitude")}`,
+        sql`${latitude} AND ${ranges.length === 1 ? ranges[0] : join(ranges, " OR ")}`,
       ),
     );
   }
@@ -609,10 +724,9 @@ function matches(condition: Condition, row: QueryRow): boolean {
         isOrdered(element, condition.operator, condition.operand),
       );
     case "geo":
-      return elementsAt(row, condition.field).some((element) => {
-        const point = geoPointSchema.safeParse(element);
-        return point.success && isInside(point.data, condition.area);
-      });
+      return pointsAt(row, condition.field).some((point) =>
+        isInside(point, condition.area),
+      );
     case "regex":
       return elementsAt(row, condition.field).some(
         (element) =>
@@ -621,7 +735,7 @@ function matches(condition: Condition, row: QueryRow): boolean {
   }
 }
 
-function valueAt(row: QueryRow, field: Field): unknown {
+export function valueAt(row: QueryRow, field: Field): unknown {
   if (field.column !== undefined) return row[field.column];
   let value: unknown = row.data;
   for (const segment of field.path) {
@@ -637,6 +751,32 @@ function valueAt(row: QueryRow, field: Field): unknown {
 function elementsAt(row: QueryRow, field: Field): unknown[] {
   const value = valueAt(row, field) ?? null;
   return Array.isArray(value) ? value : [value];
+}
+
+const pointsAt = (row: QueryRow, field: Field): ParseGeoPoint[] =>
+  elementsAt(row, field).flatMap((element) => {
+    const point = geoPointSchema.safeParse(element);
+    return point.success ? [point.data] : [];
+  });
+
+/**
+ * 近い順に並べた新しい配列を返す。同じ距離なら元の順序を保つ。
+ * 配列のフィールドは最も近い要素で比べ、GeoPoint の無い行は末尾に置く。
+ */
+export function sortByDistance<Row extends QueryRow>(
+  rows: readonly Row[],
+  { field, center }: DistanceSort,
+): Row[] {
+  return rows
+    .map((row) => ({
+      row,
+      distance: pointsAt(row, field).reduce(
+        (nearest, point) => Math.min(nearest, angularDistance(center, point)),
+        Number.MAX_VALUE,
+      ),
+    }))
+    .sort((a, b) => a.distance - b.distance)
+    .map(({ row }) => row);
 }
 
 function isEqual(element: unknown, operand: Operand): boolean {
@@ -682,18 +822,6 @@ function isOrdered(
     case "$gte":
       return order >= 0;
   }
-}
-
-function isInside(
-  { latitude, longitude }: ParseGeoPoint,
-  { southwest, northeast }: GeoArea,
-): boolean {
-  return (
-    latitude >= southwest.latitude &&
-    latitude <= northeast.latitude &&
-    longitude >= southwest.longitude &&
-    longitude <= northeast.longitude
-  );
 }
 
 function typedValue(

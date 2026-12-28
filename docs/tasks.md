@@ -45,7 +45,7 @@
 - [x] T2-1 `cache_sheets` / `cache_rows` へのシート全体の取り込み（置き換え）を実装する。ACL カラムは専用列、その他は `data` JSON に格納する（設計 §5.1）
 - [x] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
 - [ ] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
-- [ ] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
+- [x] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
 - [ ] T2-5 `cache_ttl_seconds` の設定反映と、マスターキーによる手動キャッシュ無効化エンドポイントを実装する
 
 ## フェーズ 3: Parse 互換 API コア
@@ -58,7 +58,7 @@
 - [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
 - [ ] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
 - [ ] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
-- [ ] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
+- [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
 
 ## フェーズ 4: ACL
@@ -74,11 +74,11 @@
 ## フェーズ 5: クエリ
 
 - [x] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
-- [ ] T5-2 `$select` / `$dontSelect` / `$inQuery` / `$notInQuery` をサブクエリ先行実行 + `$in` 展開で実装する
+- [x] T5-2 `$select` / `$dontSelect` / `$inQuery` / `$notInQuery` をサブクエリ先行実行 + `$in` 展開で実装する
 - [x] T5-3 `order` / `limit`（既定 100、上限 `query_limit_max`）/ `skip` / `keys` / `excludeKeys` / `count` を実装する
 - [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
 - [x] T5-5 `$within.$box` を、`cache_rows.data` 内の GeoPoint の緯度・経度に対する SQL 範囲条件で実装する（専用の列は追加しない。設計 §4.3、§5.1）
-- [ ] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
+- [x] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
 - [x] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
 - [ ] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
 
@@ -87,7 +87,7 @@
 - [x] T6-1 パスワードハッシュ（PBKDF2-SHA256、反復 100,000 以上、ランダムソルト、`pbkdf2-sha256$…` 形式）を実装する（設計 §6.1）
 - [x] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
 - [ ] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
-- [ ] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
+- [x] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
 - [ ] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
 - [ ] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
 - [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）

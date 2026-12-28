@@ -19,7 +19,7 @@ export interface ToParseObjectOptions {
 }
 
 export interface UserToParseObjectOptions extends ToParseObjectOptions {
-  /** 本人またはマスターキーへの応答か。false なら `authData` を返さない。 */
+  /** 本人またはマスターキーへの応答か。false なら `email` と `authData` を返さない。 */
   forOwner: boolean;
 }
 
@@ -55,14 +55,17 @@ export function toParseObject(
 
 /**
  * `_Users` の行を Parse 形式のオブジェクトにする（設計 §2.3）。
- * `_password_hash` は誰にも返さず、`authData` は `forOwner` のときだけ返す。
+ * `_password_hash` は誰にも返さず、`email` と `authData` は `forOwner` のときだけ返す。
  */
 export function userToParseObject(
   values: Readonly<Record<string, unknown>>,
   { forOwner, ...options }: UserToParseObjectOptions,
 ): Record<string, unknown> {
   const object = toParseObject(values, options);
-  if (!forOwner) delete object.authData;
+  if (!forOwner) {
+    delete object.email;
+    delete object.authData;
+  }
   return object;
 }
 
