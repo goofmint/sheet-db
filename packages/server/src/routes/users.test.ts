@@ -365,6 +365,20 @@ describe("メールの確認", () => {
     },
   );
 
+  it.each([{ __op: "Delete" }, "true"])(
+    "マスターキーでも、真偽値でない emailVerified %j は 111",
+    async (emailVerified) => {
+      await enable();
+      const send = spyOnSend();
+
+      expect(
+        await signUp({ ...alice, email, emailVerified }, master),
+      ).toMatchObject({ status: 400, body: { code: 111 } });
+      expect(await rows()).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   it("マスターキーで emailVerified: null を送っても未確認として扱う", async () => {
     await enable();
     const send = spyOnSend();

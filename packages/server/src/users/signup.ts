@@ -25,7 +25,7 @@ export interface SignUpInput {
   bodyAcl: unknown;
   /** 使用する objectId。省略時は生成する。形式を検証済みであること。 */
   objectId?: string | undefined;
-  /** その他のフィールド。クライアントが送った `_` 始まりのキーは事前に拒否すること。 */
+  /** その他のフィールド。クライアントが送った `_` 始まりのキーと、真偽値でも `null` でもない `emailVerified` は事前に拒否すること。 */
   fields: Readonly<Record<string, unknown>>;
 }
 
@@ -100,7 +100,7 @@ export async function signUp(
   const values = {
     ...fields,
     // 確認メールを送らないユーザーは空欄にし、ログインを妨げない
-    ...(needsVerification && { emailVerified: fields.emailVerified ?? false }),
+    ...(needsVerification && { emailVerified: false }),
     username,
     ...(email !== undefined && { email }),
     _password_hash: await hashPassword(password),

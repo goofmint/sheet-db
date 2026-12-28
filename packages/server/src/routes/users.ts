@@ -29,6 +29,10 @@ const SignUpSchema = z
       description: "メールアドレス（任意、一意）",
       example: "alice@example.com",
     }),
+    // 原子操作を通すと、書き込み時に空欄になって確認の要否の判定とずれる
+    emailVerified: z.boolean().nullish().openapi({
+      description: "メールを確認済みか。指定にはマスターキーが必要",
+    }),
   })
   .openapi({
     description:
