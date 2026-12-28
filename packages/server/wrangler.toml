@@ -9,3 +9,8 @@ database_name = "sheetdb"
 # プレースホルダー。セットアップ時に実際の ID へ置き換える
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "drizzle"
+
+# パスワードリセット・メール確認の送信（設計 §6.3）。設定 email_from のドメインは、
+# 事前に Cloudflare Email Service の Email Sending へ登録（検証）しておく必要がある
+[[send_email]]
+name = "EMAIL"

@@ -578,6 +578,11 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
+  - `text` と `html` はどちらも必須。Worker 内で RFC 5322 の MIME メッセージ（`multipart/alternative`、本文は UTF-8 の Base64、非 ASCII の件名・表示名は RFC 2047）を組み立て、`cloudflare:email` の `EmailMessage` としてバインディング `EMAIL` に渡す。送信元の表示名は `app_name`。
+  - アドレスの形式が不正な場合や、件名・表示名が改行などの制御文字を含む場合は送信しない（ヘッダーインジェクション対策）。
+  - `email_from` は表示名なしのアドレスとし、そのドメインを Cloudflare Email Service の Email Sending に登録しておく。アカウントのプランによっては、検証済みの宛先にしか送信できない。
+  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
+  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す。宛先とトークンはログにも例外にも出さない。
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
@@ -588,9 +593,11 @@ CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
-  expires_at     INTEGER NOT NULL
+  expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```
+
+- トークンは 32 バイトの乱数を base64url（パディングなし、43 文字）にしたもの。1 回だけ使え、消費は 1 文の `DELETE … RETURNING` で行う。種別が違う場合は拒否し、行は残す。フォーム表示時の検証では消費しない。
 
 ### 6.4 マスターキー
 
