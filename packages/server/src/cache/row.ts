@@ -1,4 +1,12 @@
-import { and, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  getTableColumns,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { guard } from "./guard.ts";
@@ -83,27 +91,32 @@ export async function deleteCacheRow(
 }
 
 /**
- * 書き込みを反映できず古い内容が残った行を、キャッシュから除く。シートを期限切れにして
- * 次の読み取りで再取得させ、取得し直すまでは行が無いものとして扱う。
- * シートの状態は残すので、書き込みの前に始まった再取得が古い内容を戻すこともない。
+ * 書き込んだ値がキャッシュに反映されていることを確実にする。反映の失敗は書き込みの
+ * 失敗にならないため、古い値を使われては困る書き込みの後に呼ぶ。
+ * `expected` と異なる行はキャッシュから除き、次の読み取りでシートを再取得させる。
+ * 書き込み時刻は常に記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。
  */
-export async function invalidateCacheRow(
+export async function ensureCachedValues(
   db: Db,
   sheetName: string,
   objectId: string,
+  expected: Readonly<Record<string, string | boolean>>,
   { now = new Date() }: Pick<CacheWriteOptions, "now"> = {},
 ): Promise<void> {
+  const target = and(
+    eq(cacheRows.sheetName, sheetName),
+    eq(cacheRows.objectId, objectId),
+  );
+  const differs = Object.entries(expected).map(
+    ([column, value]) =>
+      sql`json_extract(${cacheRows.data}, ${`$.${JSON.stringify(column)}`}) IS NOT json_extract(${JSON.stringify(value)}, '$')`,
+  );
   await guard(
     db.batch([
-      db
-        .delete(cacheRows)
-        .where(
-          and(
-            eq(cacheRows.sheetName, sheetName),
-            eq(cacheRows.objectId, objectId),
-          ),
-        ),
-      touchSheetCache(db, sheetName, now, { expiresAt: 0 }),
+      db.delete(cacheRows).where(and(target, or(...differs))),
+      touchSheetCache(db, sheetName, now, {
+        expiresAt: sql`CASE WHEN ${exists(db.select().from(cacheRows).where(target))} THEN ${cacheSheets.expiresAt} ELSE 0 END`,
+      }),
     ]),
   );
 }
@@ -155,7 +168,7 @@ function touchSheetCache(
   changes: {
     columns?: string[] | undefined;
     rowCount?: number | SQL | undefined;
-    expiresAt?: number;
+    expiresAt?: SQL;
   },
 ) {
   const lastWriteAt = Math.floor(now.getTime() / 1000);

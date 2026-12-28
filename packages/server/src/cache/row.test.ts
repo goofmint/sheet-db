@@ -12,7 +12,7 @@ import { getCacheRow, getSheetRowsFromCache } from "./read.ts";
 import {
   applyWriteToCache,
   deleteCacheRow,
-  invalidateCacheRow,
+  ensureCachedValues,
   upsertCacheRow,
   type WriteResult,
 } from "./row.ts";
@@ -204,20 +204,40 @@ describe("deleteCacheRow", () => {
   });
 });
 
-describe("invalidateCacheRow", () => {
-  it("行だけを除き、シートを期限切れにして書き込み時刻を記録する", async () => {
-    const others = (await getSheetRowsFromCache(db, "Todo")).filter(
-      ({ objectId }) => objectId !== id(2),
-    );
-    expect(others.length).toBeGreaterThan(0);
+describe("ensureCachedValues", () => {
+  const ensure = (n: number, expected: Record<string, string | boolean>) =>
+    ensureCachedValues(db, "Todo", id(n), expected, { now: NOW });
+  const expiry = FETCHED.getTime() / 1000 + 1800;
 
-    await invalidateCacheRow(db, "Todo", id(2), { now: NOW });
+  it("値が一致する行は残し、期限を変えずに書き込み時刻を記録する", async () => {
+    await upsertCacheRow(db, "Todo", row(2, { title: "x", done: true }));
+
+    await ensure(2, { title: "x", done: true });
+
+    expect(await getCacheRow(db, "Todo", id(2))).toBeDefined();
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      expiresAt: expiry,
+      lastWriteAt: NOW_SECONDS,
+    });
+  });
+
+  it.each([
+    ["値が違う", 2, { title: "x" }],
+    ["一部の値が無い", 2, { title: "t2", done: true }],
+    ["行が無い", 9, { title: "x" }],
+  ])("%sなら、その行だけを除いて期限切れにする", async (_, n, expected) => {
+    const others = (await getSheetRowsFromCache(db, "Todo")).filter(
+      ({ objectId }) => objectId !== id(n),
+    );
+
+    await ensure(n, expected);
 
     expect(await getSheetRowsFromCache(db, "Todo")).toEqual(others);
     expect(await getCachedSheet(db, "Todo")).toMatchObject({
       expiresAt: 0,
-      lastWriteAt: Math.floor(NOW.getTime() / 1000),
+      lastWriteAt: NOW_SECONDS,
     });
+    expect((await getCachedSheet(db, "Memo"))?.expiresAt).toBe(expiry);
   });
 });
 

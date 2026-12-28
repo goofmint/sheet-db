@@ -4,12 +4,11 @@ import { html } from "hono/html";
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
 import {
   cacheContextFromHono,
+  ensureCachedValues,
   ensureSheetCache,
-  getCacheRow,
-  invalidateCacheRow,
 } from "../cache/index.ts";
 import { getSecret } from "../config/index.ts";
-import { createDb, type Db } from "../db/index.ts";
+import { createDb } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 // index.ts は送信用の cloudflare:email も読み込むため、必要なモジュールだけを読み込む
 import {
@@ -165,7 +164,7 @@ const isOwnApp = (env: Bindings, appId: string) =>
 async function updateUser(
   env: Bindings,
   objectId: string,
-  changes: Record<string, unknown>,
+  changes: Record<string, string | boolean>,
   expected: Record<string, string> = {},
 ): Promise<boolean> {
   const writer = await getSheetWriter(env);
@@ -174,7 +173,6 @@ async function updateUser(
       allowAddColumn: false,
       expected,
     });
-    return true;
   } catch (error) {
     if (
       error instanceof ParseError &&
@@ -184,22 +182,9 @@ async function updateUser(
     }
     throw error;
   }
-}
-
-/**
- * 書き込みはキャッシュへの反映に失敗しても成功になる。その場合に古いパスワードで
- * ログインできないよう、古い行をキャッシュから除いて取得し直させる。
- */
-async function ensurePasswordCached(
-  db: Db,
-  objectId: string,
-  passwordHash: string,
-): Promise<void> {
-  const row = await getCacheRow(db, USERS_SHEET, objectId);
-  // 行が無くても、進行中の再取得が古い行を保存しうる
-  if (row?.data._password_hash !== passwordHash) {
-    await invalidateCacheRow(db, USERS_SHEET, objectId);
-  }
+  // 古いパスワードや、確認前の状態がログインの判定に使われないようにする
+  await ensureCachedValues(createDb(env.DB), USERS_SHEET, objectId, changes);
+  return true;
 }
 
 /**
@@ -269,7 +254,6 @@ emailPages
     ) {
       return c.html(invalidLinkPage(), 410);
     }
-    await ensurePasswordCached(db, owner.userObjectId, passwordHash);
     // 変更の途中に古いパスワードで作られたセッションも消すため、もう一度失効させる
     await revokeUserSessions(db, owner.userObjectId);
     await revokeUserEmailTokens(db, owner.userObjectId, "reset");

@@ -312,6 +312,8 @@ describe("パスワードの再設定", () => {
     "キャッシュに行が%s状態で反映に失敗しても、進行中の再取得を含めて古いハッシュを残さない",
     async (_, cached) => {
       if (!cached) await db.delete(cacheRows);
+      // 準備の書き込みの時刻で競合と判定されないようにする
+      await db.update(cacheSheets).set({ lastWriteAt: null });
       vi.spyOn(console, "error").mockReturnValue();
       setSheetWriterDependencies({
         createClient: () => Promise.resolve(fake.client),
@@ -349,6 +351,34 @@ describe("パスワードの再設定", () => {
       ).toMatchObject({ body: { code: 101 } });
     },
   );
+
+  it("別の取得が新しいハッシュを保存していても、変更前に始まった取得は取り消す", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    await db.update(cacheSheets).set({ lastWriteAt: null });
+    const values = await fake.client.getSheetValues("_Users");
+    const reset = Promise.withResolvers<undefined>();
+    const oldFetch = ingestSheet(
+      { getSheetValues: () => reset.promise.then(() => values) },
+      db,
+      "_Users",
+      { ttlSeconds: 1800 },
+    );
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+      afterWrite: async () => {
+        await ingestSheet(fake.client, db, "_Users", { ttlSeconds: 1800 });
+        throw new Error("D1");
+      },
+    });
+
+    await submit({ token: await issue("reset"), new_password: NEW_PASSWORD });
+    reset.resolve(undefined);
+
+    expect((await oldFetch).replaced).toBe(false);
+    expect((await getCacheRow(db, "_Users", ALICE))?.data._password_hash).toBe(
+      (await alice())._password_hash,
+    );
+  });
 
   it("シートが未取得で読み込みにも失敗したら、何も変えずに 500 を返す", async () => {
     vi.spyOn(console, "error").mockReturnValue();
@@ -432,6 +462,20 @@ describe("メールアドレスの確認", () => {
     expect((await alice()).emailVerified).toBe(true);
     expect((await post("/login", credentials)).status).toBe(200);
     expect((await request(link)).status).toBe(410);
+  });
+
+  it("キャッシュへの反映に失敗しても、未確認の状態を残さない", async () => {
+    vi.spyOn(console, "error").mockReturnValue();
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+      afterWrite: () => Promise.reject(new Error("D1")),
+    });
+
+    const link = `${VERIFY}?token=${await issue("verify")}`;
+    expect((await request(link)).status).toBe(200);
+
+    expect(await getCacheRow(db, "_Users", ALICE)).toBeUndefined();
+    expect((await getCachedSheet(db, "_Users"))?.expiresAt).toBe(0);
   });
 
   it("設定を無効にした後も、送信済みのリンクは使える", async () => {
