@@ -242,6 +242,86 @@ describe("PUT /classes/:className/:objectId", () => {
   });
 });
 
+describe("原子操作", () => {
+  it.each([
+    [
+      "Increment（小数）",
+      { score: { __op: "Increment", amount: -1.5 } },
+      { score: -0.5 },
+    ],
+    [
+      "Add",
+      { tags: { __op: "Add", objects: ["x", { a: 1 }] } },
+      { tags: ["x", "x", { a: 1 }] },
+    ],
+    [
+      "Remove（全要素）",
+      { tags: { __op: "Remove", objects: ["x"] } },
+      { tags: [] },
+    ],
+    [
+      "新しいカラムへの操作",
+      {
+        views: { __op: "Increment", amount: 1 },
+        labels: { __op: "Add", objects: ["y"] },
+      },
+      { views: 1, labels: ["y"] },
+    ],
+  ])("%s を適用した値を返す", async (_, request, expected) => {
+    const { status, body } = await put(`Todo/${OPEN}`, request);
+    expect(status).toBe(200);
+    expect(body).toEqual({ ...expected, updatedAt: rowOf(3).updatedAt });
+    for (const [column, value] of Object.entries(expected)) {
+      expect(rowOf(3)[column]).toBe(
+        Array.isArray(value) ? JSON.stringify(value) : value,
+      );
+    }
+  });
+
+  it("値の無いフィールドには、0 または空の配列から適用する", async () => {
+    expect(
+      await put(
+        `Todo/${OWNED}`,
+        {
+          score: { __op: "Increment", amount: 2 },
+          tags: { __op: "AddUnique", objects: ["y", "y"] },
+        },
+        master,
+      ),
+    ).toMatchObject({ status: 200, body: { score: 2, tags: ["y"] } });
+  });
+
+  it("無いカラムの Delete では、カラムを追加しない", async () => {
+    const { status, body } = await put(`Todo/${OPEN}`, {
+      missing: { __op: "Delete" },
+    });
+    expect(status).toBe(200);
+    expect(Object.keys(body)).toEqual(["updatedAt"]);
+    expect(rowOf(1)).not.toHaveProperty("missing");
+  });
+
+  it.each([
+    ["required の Delete", 142, { title: { __op: "Delete" } }],
+    ["max の超過", 142, { score: { __op: "Increment", amount: 10 } }],
+    ["string の Increment", 111, { title: { __op: "Increment", amount: 1 } }],
+    ["number の Add", 111, { score: { __op: "Add", objects: [1] } }],
+    ["amount の型", 111, { score: { __op: "Increment", amount: "1" } }],
+    ["入れ子", 111, { extra: { a: { __op: "Increment", amount: 1 } } }],
+    ["AddRelation", 119, { likes: { __op: "AddRelation", objects: [] } }],
+    ["Batch", 119, { likes: { __op: "Batch", ops: [] } }],
+    ["objectId", 105, { objectId: { __op: "Delete" } }],
+    ["createdAt", 105, { createdAt: { __op: "Delete" } }],
+    ["updatedAt", 105, { updatedAt: { __op: "Increment", amount: 1 } }],
+    ["ACL", 105, { ACL: { __op: "Delete" } }],
+    ["_ 始まり", 105, { _users_read: { __op: "Add", objects: [BOB] } }],
+  ])("%s は %i で、他のフィールドも書かない", async (_, code, body) => {
+    expect(
+      await put(`Todo/${OPEN}`, { ...body, valid: 1 }, master),
+    ).toMatchObject({ status: 400, body: { code } });
+    expectNothingWritten();
+  });
+});
+
 describe("ACL", () => {
   it("更新権限が無ければ、匿名でも他のユーザーでも 101", async () => {
     // T4-3 の前後どちらでも動くよう、所属グループの無いキャッシュを用意する

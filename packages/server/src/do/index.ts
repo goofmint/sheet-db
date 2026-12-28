@@ -1,4 +1,5 @@
 export { getSheetWriter, type SheetWriterClient } from "./client.ts";
+export { assertOperationTargets, isOperation } from "./operations.ts";
 export { type RowWrite, type WriteOptions } from "./rows.ts";
 export {
   setSheetWriterDependencies,

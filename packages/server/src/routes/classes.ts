@@ -12,7 +12,11 @@ import {
 } from "../acl/index.ts";
 import { createCacheReader } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
-import { getSheetWriter } from "../do/index.ts";
+import {
+  assertOperationTargets,
+  getSheetWriter,
+  isOperation,
+} from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
@@ -181,10 +185,9 @@ function operationResults(
   written: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(written).filter(([name]) => {
-      const sent = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      return typeof sent === "object" && sent !== null && "__op" in sent;
-    }),
+    Object.entries(written).filter(
+      ([name]) => Object.hasOwn(fields, name) && isOperation(fields[name]),
+    ),
   );
 }
 
@@ -201,8 +204,10 @@ classes.openapi(updateObjectRoute, async (c) => {
   if (!isValidObjectId(objectId)) throw objectNotFound();
   const principal = await principalFromContext(c);
 
-  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   if (bodyId !== undefined && bodyId !== objectId) {
     throw invalidKeyName("objectId cannot be changed.");
   }
