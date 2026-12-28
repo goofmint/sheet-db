@@ -185,17 +185,39 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - **`__type` 付きの値**: `Pointer` / `File` / `GeoPoint` は上表の項目だけを保存する。`File` の `url` は省略できる（Parse の REST 形式に合わせる）。`GeoPoint` は緯度 ±90、経度 ±180 の範囲とする。日時は UTC に変換した年が 4 桁に収まるものだけを受け付ける。未知の `__type` は通常のオブジェクトとして扱う。配列・オブジェクトの中の値にも同じ検証と正規化を適用し、中の `null` はそのまま残す。入れ子は最上位を除いて 100 段までとする。
 - **変換できないセル**: 1 セルの不備でシート全体を読めなくしないため、行の読み出しは該当カラムを除いた値と、エラーになったカラムの一覧を返す。エラーにセルの内容は含めない。
 
+既定シート（§2.3〜§2.5）の定義と準備は `packages/server/src/sheets/default-sheets.ts` に集約し、次の取り決めに従う。
+
+- **カラムの順序**: 新しく作るシートは §2.1 の順に予約カラムを置き、その右に各節の表の順で固有カラムを並べる。カラムは名前で識別するため、既存のシートの順序は問わない。
+- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを右端に追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
+- **見出しの無い既存のシート**: 完全に空なら見出しを書き、データだけがあれば 142 とする（§2.1）。
+- **API の設定との関係**: `allow_create_sheet_via_api` と `allow_add_column_via_api` は適用しない。
+- **途中で失敗したとき**: 処理済みのシートは戻さずにエラーを返す。再実行すると不足分だけを補完し、揃っていれば何も書き込まない。
+
 ### 2.3 `_Users`
 
 `objectId, username, email, emailVerified, _password_hash, authData, createdAt, updatedAt` + ACL カラム。
 
-- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。
+| カラム | メタデータ |
+|---|---|
+| `username` | `{"type":"string","required":true,"unique":true}` |
+| `email` | `{"type":"string","unique":true}` |
+| `emailVerified` | `{"type":"boolean","default":false}` |
+| `_password_hash` | `{"type":"string"}` |
+| `authData` | `{"type":"object"}` |
+
+- `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
+- `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
 - `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
 
 `objectId, name, users, groups, createdAt, updatedAt` + ACL カラム。
+
+| カラム | メタデータ |
+|---|---|
+| `name` | `{"type":"string","required":true,"unique":true}` |
+| `users` `groups` | `{"type":"array","default":[]}` |
 
 - `name`: 一意。ACL の `_groups_*` から参照されるキー。
 - `users`: メンバーの objectId の JSON 配列。
@@ -204,6 +226,15 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 ### 2.5 `_Files`
 
 `objectId, name, originalName, url, size, contentType, storageKey, provider, createdAt, updatedAt` + ACL カラム。
+
+| カラム | メタデータ |
+|---|---|
+| `name` | `{"type":"string","required":true,"unique":true}` |
+| `originalName` | `{"type":"string"}` |
+| `url` | `{"type":"string","required":true}` |
+| `size` | `{"type":"number"}` |
+| `contentType` | `{"type":"string"}` |
+| `storageKey` `provider` | `{"type":"string","required":true}` |
 
 - `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
 - `originalName`: アップロード時のファイル名。
