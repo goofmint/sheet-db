@@ -85,6 +85,9 @@ const NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const ISO_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
+/** 再帰でスタックを使い切らないための、配列・オブジェクトの入れ子の上限。 */
+const MAX_DEPTH = 100;
+
 /** API では `Date` 型ではなく ISO 文字列で表すカラム（設計 §4.1）。 */
 const TIMESTAMP_COLUMNS: readonly string[] = ["createdAt", "updatedAt"];
 
@@ -228,7 +231,10 @@ interface Classified {
 }
 
 /** 値の型を判定する。`__type` 付きの値は、入れ子も含めて検証し保存形式に整える。 */
-function classify(value: unknown): Classified {
+function classify(value: unknown, depth = 0): Classified {
+  if (depth > MAX_DEPTH) {
+    throw new ValueCodecError("value is nested too deeply");
+  }
   if (typeof value === "string") return { type: "string", value };
   if (typeof value === "boolean") return { type: "boolean", value };
   if (typeof value === "number") {
@@ -238,7 +244,10 @@ function classify(value: unknown): Classified {
     return { type: "number", value };
   }
   if (Array.isArray(value)) {
-    return { type: "array", value: value.map(normalizeNested) };
+    return {
+      type: "array",
+      value: value.map((child) => normalizeNested(child, depth + 1)),
+    };
   }
   if (!isPlainObject(value)) throw new ValueCodecError("unsupported value");
   switch (value.__type) {
@@ -262,7 +271,7 @@ function classify(value: unknown): Classified {
         value: Object.fromEntries(
           Object.entries(value).map(([key, child]) => [
             key,
-            normalizeNested(child),
+            normalizeNested(child, depth + 1),
           ]),
         ),
       };
@@ -270,8 +279,10 @@ function classify(value: unknown): Classified {
 }
 
 /** 配列・オブジェクトの中では null を値として残す。undefined の扱いは JSON に従う。 */
-function normalizeNested(value: unknown): unknown {
-  return value === null || value === undefined ? value : classify(value).value;
+function normalizeNested(value: unknown, depth: number): unknown {
+  return value === null || value === undefined
+    ? value
+    : classify(value, depth).value;
 }
 
 function validate<T>(

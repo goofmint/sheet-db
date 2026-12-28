@@ -253,10 +253,12 @@ describe("encodeRow", () => {
     );
   });
 
-  it("ValueCodecError 以外の例外はそのまま投げる", () => {
+  it("循環参照は入れ子の上限で拒否する", () => {
     const circular: unknown[] = [];
     circular.push(circular);
-    expect(() => encodeRow({ list: circular }, ["list"])).toThrow(RangeError);
+    expect(() => encodeRow({ list: circular }, ["list"])).toThrow(
+      expect.objectContaining({ column: "list", code: 111 }),
+    );
   });
 });
 
@@ -284,6 +286,19 @@ describe("decodeRow", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]?.column).toBe("score");
     expect(errors[0]?.message).toBe("score: value is not a valid number");
+  });
+
+  it("入れ子が深すぎるセルも該当カラムだけのエラーにする", () => {
+    const nest = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
+    const { values, errors } = decodeRow(
+      ["ok", nest(101), nest(100_000)],
+      ["title", "allowed", "deep"],
+      { allowed: { type: "array" }, deep: { type: "array" } },
+    );
+    expect(Object.keys(values)).toEqual(["title", "allowed"]);
+    expect(errors.map((error) => error.column)).toEqual(["deep"]);
+    expect(() => decodeCell(nest(102), "array")).toThrow(ValueCodecError);
+    expect(decodeCell(nest(102))).toBe(nest(102));
   });
 
   it("encodeRow の結果を元に戻す", () => {
