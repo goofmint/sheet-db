@@ -83,7 +83,6 @@ beforeEach(async () => {
   await ingestSheet(fake.client, db, "Todo", { ttlSeconds: 1800 });
   setSheetWriterDependencies({
     createClient: () => Promise.resolve(fake.client),
-    afterWrite: () => Promise.resolve(),
   });
 });
 afterEach(() => {
@@ -206,7 +205,6 @@ describe("PUT /classes/:className/:objectId", () => {
       _public_read: false,
       _public_update: true,
     });
-    await ingestSheet(fake.client, db, "Todo", { ttlSeconds: 1800 });
 
     expect(
       await put(`Todo/${OPEN}`, { score: { __op: "Increment", amount: 1 } }),
@@ -298,6 +296,17 @@ describe("ACL", () => {
       _groups_delete: "[]",
     });
     expect(rowOf(1)).not.toHaveProperty("ACL");
+  });
+
+  it("外した更新権限は、次の更新から効かなくなる", async () => {
+    expect(await put(`Todo/${OPEN}`, { ACL: {} })).toMatchObject({
+      status: 200,
+    });
+
+    expect(await put(`Todo/${OPEN}`, { title: "new" })).toMatchObject(
+      NOT_FOUND,
+    );
+    expect(rowOf(3).title).toBe("a");
   });
 
   it("ACL が null なら変更しない", async () => {
