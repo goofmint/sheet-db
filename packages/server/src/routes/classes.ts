@@ -8,9 +8,11 @@ import {
   userToParseObject,
 } from "../acl/index.ts";
 import { createCacheReader } from "../cache/index.ts";
+import { getSheetWriter } from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
+  invalidClassName,
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
@@ -105,6 +107,25 @@ const getObjectRoute = createRoute({
   },
 });
 
+const deleteObjectRoute = createRoute({
+  method: "delete",
+  path: "/classes/{className}/{objectId}",
+  summary: "オブジェクトの削除",
+  description:
+    "シートの行を空欄にする。削除済みの場合と削除権限が無い場合も、存在しない場合と同じ 101 を返す。マスターキーは ACL をバイパスする。",
+  request: { params: ObjectParamsSchema },
+  responses: {
+    200: {
+      description: "削除した。本文は空のオブジェクト",
+      content: { "application/json": { schema: z.object({}) } },
+    },
+    400: errorResponse(103, 209),
+    403: errorResponse(119),
+    404: errorResponse(101),
+    500: errorResponse(1),
+  },
+});
+
 /** `/classes` 配下のルート。 */
 export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
@@ -133,4 +154,23 @@ export const classes = new OpenAPIHono<ParseEnv>({
         })
       : toParseObject(values, options);
   return c.json(object, 200);
+});
+
+classes.openapi(deleteObjectRoute, async (c) => {
+  const { className, objectId } = c.req.valid("param");
+  const sheetName = sheetNameOf(className);
+  // TODO(T3-10): `/users` と `/roles` の削除処理に渡す
+  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  if (!isValidObjectId(objectId)) throw objectNotFound();
+
+  const principal = await principalFromContext(c);
+  const reader = createCacheReader(cacheContextFromHono(c));
+  const row = await reader.getObject(sheetName, objectId);
+  if (!row) throw objectNotFound();
+  assertCan(splitAclColumns(fromCacheRow(row)).acl, "delete", principal);
+
+  // キャッシュに残っていてもシートに行が無ければ、ここで 101 になる
+  const writer = await getSheetWriter(c.env);
+  await writer.deleteRow(sheetName, objectId);
+  return c.json({}, 200);
 });
