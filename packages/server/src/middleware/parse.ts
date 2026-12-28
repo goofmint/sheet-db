@@ -11,9 +11,7 @@ import { BODY_CONTENT_TYPE_HEADER, PARSE_HEADERS } from "./parse-headers.ts";
 /** 認証済みの Parse リクエストの情報。ルートでは `c.var.parse` で参照する。 */
 export interface ParseContext {
   applicationId: string;
-  /** マスターキーが送られてきたか。正しいかどうかは `isMaster` で判定する。 */
-  masterKeyProvided: boolean;
-  /** 送られてきたマスターキーが Secret `MASTER_KEY` と一致したか。 */
+  /** 検証済みのマスターキーが付いているか。不一致のリクエストはルートに届かない。 */
   isMaster: boolean;
   /** 未検証のセッショントークン。 */
   sessionToken?: string;
@@ -38,7 +36,7 @@ const unauthorized = () => operationForbidden("unauthorized", 403);
 
 /**
  * App ID と、設定で必須の場合は REST API キーを検証し、`ParseContext` を設定する。
- * マスターキーの不一致はここでは拒否しない。
+ * マスターキーは任意だが、送られてきて一致しなければ拒否する（設計 §6.4）。
  */
 export const parseAuth = createMiddleware<ParseEnv>(async (c, next) => {
   const applicationId = c.req.header(PARSE_HEADERS.applicationId);
@@ -59,17 +57,19 @@ export const parseAuth = createMiddleware<ParseEnv>(async (c, next) => {
     }
   }
 
-  const expectedMasterKey = c.env.MASTER_KEY;
   const masterKey = c.req.header(PARSE_HEADERS.masterKey);
+  if (
+    masterKey &&
+    !(await timingSafeEqual(masterKey, getSecret(c.env, "MASTER_KEY")))
+  ) {
+    throw unauthorized();
+  }
+
   const sessionToken = c.req.header(PARSE_HEADERS.sessionToken);
   const contentType = c.req.header(BODY_CONTENT_TYPE_HEADER);
   c.set("parse", {
     applicationId,
-    masterKeyProvided: Boolean(masterKey),
-    isMaster:
-      masterKey && expectedMasterKey
-        ? await timingSafeEqual(masterKey, expectedMasterKey)
-        : false,
+    isMaster: Boolean(masterKey),
     ...(sessionToken && { sessionToken }),
     ...(contentType && { contentType }),
     method: c.req.method,
