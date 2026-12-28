@@ -188,18 +188,20 @@ describe("userToParseObject", () => {
     });
   });
 
-  it("本人以外には authData を返さない", () => {
+  it("本人以外には email と authData を返さない", () => {
     expect(userToParseObject(values, { forOwner: false })).toEqual({
-      ...visible,
+      ...BASE,
+      username: "alice",
+      emailVerified: true,
       ACL: PUBLIC_READ,
     });
   });
 
-  it("本人以外は keys で指定しても authData と _password_hash を得られない", () => {
+  it("本人以外は keys で指定しても email、authData、 _password_hash を得られない", () => {
     expect(
       userToParseObject(values, {
         forOwner: false,
-        keys: ["username", "authData", "_password_hash"],
+        keys: ["username", "email", "authData", "_password_hash"],
       }),
     ).toEqual({ ...BASE, username: "alice", ACL: PUBLIC_READ });
   });
