@@ -181,6 +181,8 @@ class WhereParser {
     this.#countUp();
     const list = z.array(z.unknown()).min(1).safeParse(input);
     if (!list.success) {
+      // 配列の中には正しい演算子が入るため、配列でないときだけ調べる
+      if (!Array.isArray(input)) rejectOperators(input);
       throw invalidQuery(`${operator} must be a non-empty array.`);
     }
     const children = list.data.map((child) => {
@@ -247,6 +249,7 @@ class WhereParser {
         });
       }
       case "$exists": {
+        rejectOperators(value);
         const exists = z.boolean().safeParse(value);
         if (!exists.success) throw invalidValue(field, operator);
         const condition: Condition = { kind: "exists", field };
@@ -258,6 +261,7 @@ class WhereParser {
   }
 
   #regex(field: Field, pattern: unknown, options: unknown): Condition {
+    rejectOperators([pattern, options]);
     const parsed = z
       .tuple([z.string(), z.string().optional()])
       .safeParse([pattern, options]);
@@ -290,8 +294,7 @@ function parseField(name: string): Field {
 }
 
 function parseOperand(field: Field, input: unknown, operator = "="): Operand {
-  const nested = findOperator(input);
-  if (nested !== undefined) throw unsupported(nested);
+  rejectOperators(input);
   const parsed = operandSchema.safeParse(input);
   if (!parsed.success) throw invalidValue(field, operator);
   const operand = parsed.data;
@@ -312,25 +315,25 @@ function parseOperands(
 ): Operand[] {
   const list = z.array(z.unknown()).safeParse(input);
   if (!list.success) {
+    rejectOperators(input);
     throw invalidQuery(`${operator} must be an array: ${field.name}`);
   }
   return list.data.map((value) => parseOperand(field, value, operator));
 }
 
 /**
- * 値の中にある `$` 始まりのキーを探す。`Pointer` などに紛れた演算子を黙って無視しないため。
+ * 値の中にある `$` 始まりのキーを拒否する。`Pointer` などに紛れた演算子を黙って無視しないため。
  * 深い入れ子でもスタックを使い切らないよう、再帰は使わない。
  */
-function findOperator(input: unknown): string | undefined {
+function rejectOperators(input: unknown): void {
   const pending = [input];
   for (const value of pending) {
     if (typeof value !== "object" || value === null) continue;
     for (const [key, child] of Object.entries(value)) {
-      if (key.startsWith("$")) return key;
+      if (key.startsWith("$")) throw unsupported(key);
       pending.push(child);
     }
   }
-  return undefined;
 }
 
 const equals = (field: Field, operand: Operand): Condition => ({

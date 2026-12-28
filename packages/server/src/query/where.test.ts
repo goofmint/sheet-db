@@ -439,6 +439,11 @@ describe("対応しない演算子は 102", () => {
       ["$and / $nor の入れ子", { $and: [{ $nor: [{ a: condition }] }] }],
       ["$ne の値", { a: { $ne: condition } }],
       ["$in の要素", { a: { $in: [1, condition] } }],
+      ["$in の値", { a: { $in: condition } }],
+      ["$exists の値", { a: { $exists: condition } }],
+      ["$regex の値", { a: { $regex: condition } }],
+      ["$options の値", { a: { $regex: "a", $options: condition } }],
+      ["$or の値", { $or: condition }],
       ["オブジェクトの中", { a: { b: { c: [condition] } } }],
       ["Pointer の中", { a: { $ne: { ...pointer("A", "b"), ...condition } } }],
     ])("%s", (_, where) => {
