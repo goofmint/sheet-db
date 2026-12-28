@@ -14,10 +14,11 @@ describe("GET /health", () => {
   it.each([
     ["POST", "/health"],
     ["GET", "/unknown"],
-  ])("%s %s は 404 を返す", async (method, path) => {
+  ])("%s %s は Parse 形式の 404 を返す", async (method, path) => {
     const res = await createApp().request(path, { method });
 
     expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ code: 119, error: "Route not found." });
   });
 
   it("OpenAPI ドキュメントに応答スキーマが含まれる", () => {
