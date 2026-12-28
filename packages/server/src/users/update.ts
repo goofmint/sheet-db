@@ -1,13 +1,13 @@
 import { hashPassword, revokeUserSessions } from "../auth/index.ts";
-import type { CacheContext } from "../cache/index.ts";
+import { type CacheContext, ensureCachedValues } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
-import { sendVerificationEmail } from "../email/verification.ts";
+import { sendVerificationEmail } from "../email/templates.ts";
 // index.ts は送信用の cloudflare:email も読み込むため、必要なモジュールだけを読み込む
 import { revokeUserEmailTokens } from "../email/tokens.ts";
 import type { Bindings } from "../env.ts";
 import { logInternalError } from "../errors/index.ts";
-import { getUser, USERS_SHEET, type UserValues } from "./index.ts";
+import { USERS_SHEET, type UserValues } from "./index.ts";
 import { toTakenError } from "./signup.ts";
 
 export interface UserChanges {
@@ -28,25 +28,6 @@ export interface UserChanges {
 export interface UpdateUserOptions {
   /** パスワードを変更しても失効させないセッション。 */
   keepSessionToken?: string | undefined;
-}
-
-/** 変更後のアドレスに確認メールを送る。 */
-async function sendVerification(
-  ctx: CacheContext,
-  env: Bindings,
-  userObjectId: string,
-  email: string,
-): Promise<void> {
-  try {
-    await sendVerificationEmail(ctx.db, env, { userObjectId, email });
-  } finally {
-    // 送信の間にアドレスがまた変わっていれば、今のトークンで新しいアドレスを
-    // 確認済みにできてしまう。トークンは宛先を持たないため、まとめて失効させる
-    const latest = await getUser(ctx, userObjectId);
-    if (latest?.email !== email) {
-      await revokeUserEmailTokens(ctx.db, userObjectId, "verify");
-    }
-  }
 }
 
 /**
@@ -83,6 +64,8 @@ export async function updateUser(
   // 変えたりできないようにする。書き込みの後では、失敗したときに再送しても失効しない
   if (emailChanged) await revokeUserEmailTokens(db, objectId);
 
+  const passwordHash =
+    password === undefined ? undefined : await hashPassword(password);
   const { values } = await writer
     .updateRow(
       USERS_SHEET,
@@ -96,9 +79,7 @@ export async function updateUser(
         ...(needsVerification && { emailVerified: false }),
         ...(username !== undefined && { username }),
         ...(email !== undefined && { email }),
-        ...(password !== undefined && {
-          _password_hash: await hashPassword(password),
-        }),
+        ...(passwordHash !== undefined && { _password_hash: passwordHash }),
       },
       { allowAddColumn },
     )
@@ -109,8 +90,20 @@ export async function updateUser(
   if (needsVerification) {
     // 行は更新済みなので、送信に失敗しても更新は成功とする
     ctx.waitUntil(
-      sendVerification(ctx, env, objectId, email).catch(logInternalError),
+      sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
+        logInternalError,
+      ),
     );
+  }
+  // 古いパスワードや、変更前の確認状況がログインの判定に使われないようにする
+  const written = {
+    ...(passwordHash !== undefined && { _password_hash: passwordHash }),
+    ...(emailChanged && email !== null && { email }),
+    ...(needsVerification && { emailVerified: false }),
+  };
+  // 空のまま渡すと、反映済みの行までキャッシュから除かれる
+  if (Object.keys(written).length > 0) {
+    await ensureCachedValues(db, USERS_SHEET, objectId, written);
   }
   // 変更の途中に古いパスワードで作られたセッションも消すため、書き込みの後に失効させる
   if (password !== undefined) {

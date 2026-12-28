@@ -93,11 +93,11 @@
 - [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
 - [ ] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
 - [x] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）
-- [ ] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
+- [x] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
 
 ## フェーズ 7: ファイル
 
-- [ ] T7-1 `StorageProvider` インターフェース（`put` / `delete` / `publicUrl`）とファイル名のハッシュ化関数（SHA-256 + 元の拡張子）を定義する（設計 §7）
+- [x] T7-1 `StorageProvider` インターフェース（`put` / `delete` / `publicUrl`）とファイル名のハッシュ化関数（SHA-256 + 元の拡張子）を定義する（設計 §7）
 - [ ] T7-2 S3 互換プロバイダーを `aws4fetch` で実装する（`publicUrl` は `s3_public_base_url` + キー）。R2 / AWS S3 / MinIO に対して統合テストを行う
 - [ ] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
 - [ ] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））

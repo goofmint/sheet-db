@@ -4,7 +4,6 @@ import {
 } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { ACL_COLUMNS, RESERVED_COLUMNS } from "@sheetdb/shared";
-import { eq } from "drizzle-orm";
 import {
   afterEach,
   beforeAll,
@@ -626,6 +625,25 @@ describe("パスワードの変更", () => {
     expect(await isAlive(session)).toBe(false);
   });
 
+  it.each([{ password: NEW_PASSWORD }, { email: "x@example.com" }])(
+    "%o がキャッシュに反映されなければ、古い行を使わない",
+    async (changes) => {
+      setSheetWriterDependencies({
+        createClient: () => Promise.resolve(fake.client),
+        afterWrite: () => Promise.reject(new Error("failed")),
+      });
+      vi.spyOn(console, "error").mockReturnValue();
+
+      expect(await put(ALICE, changes, await login(ALICE))).toMatchObject({
+        status: 200,
+      });
+
+      const cached = await db.select().from(cacheRows);
+      expect(cached.map(({ objectId }) => objectId)).not.toContain(ALICE);
+      expect(cached.map(({ objectId }) => objectId)).toContain(BOB);
+    },
+  );
+
   it("書き込みに失敗したら、セッションを残す", async () => {
     const old = await login(ALICE);
     expect(
@@ -652,7 +670,11 @@ describe("メールアドレスの変更", () => {
     const mail = await enableVerification();
     const old = await Promise.all(
       (["verify", "reset"] as const).map((kind) =>
-        createEmailToken(db, { userObjectId: ALICE, kind }),
+        createEmailToken(db, {
+          userObjectId: ALICE,
+          kind,
+          email: "alice@example.com",
+        }),
       ),
     );
 
@@ -669,7 +691,9 @@ describe("メールアドレスの変更", () => {
     expect(mail.mock.calls[0]?.[0].to).toBe(address);
     // 変更前のアドレスに届いたトークンは使えない
     const tokens = await db.select().from(emailTokens);
-    expect(tokens).toMatchObject([{ userObjectId: ALICE, kind: "verify" }]);
+    expect(tokens).toMatchObject([
+      { userObjectId: ALICE, kind: "verify", email: address },
+    ]);
     expect(old).not.toContain(tokens[0]?.token);
   });
 
@@ -695,6 +719,9 @@ describe("メールアドレスの変更", () => {
         status: 200,
       });
       expect(rowOf(3)).toMatchObject({ email: "", emailVerified: "" });
+      // 反映済みの行をキャッシュから除かない
+      const cached = await db.select().from(cacheRows);
+      expect(cached.map(({ objectId }) => objectId)).toContain(ALICE);
       expect(mail).not.toHaveBeenCalled();
     },
   );
@@ -713,22 +740,13 @@ describe("メールアドレスの変更", () => {
     expect(mail).not.toHaveBeenCalled();
   });
 
-  it("送信中にアドレスがまた変わったら、発行したトークンを失効させる", async () => {
-    const mail = await enableVerification();
-    mail.mockImplementation(async () => {
-      await db
-        .update(cacheRows)
-        .set({ data: { username: "alice", email: "other@example.com" } })
-        .where(eq(cacheRows.objectId, ALICE));
-    });
-    await put(ALICE, { email: address }, await login(ALICE));
-    expect(mail).toHaveBeenCalledOnce();
-    expect(await db.select().from(emailTokens)).toEqual([]);
-  });
-
   it("トークンを失効できなければ、何も書かない", async () => {
     vi.spyOn(console, "error").mockReturnValue();
-    await createEmailToken(db, { userObjectId: ALICE, kind: "verify" });
+    await createEmailToken(db, {
+      userObjectId: ALICE,
+      kind: "verify",
+      email: "alice@example.com",
+    });
     await failDeletes("email_tokens", async () => {
       expect(
         await put(ALICE, { email: address }, await login(ALICE)),

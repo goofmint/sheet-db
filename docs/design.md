@@ -61,7 +61,7 @@ sheet-db/
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
-│  │  │  ├ files/          S3 互換 / Google Drive ストレージ
+│  │  │  ├ storage/        S3 互換 / Google Drive ストレージ
 │  │  │  ├ schema/         2 行目メタデータの解析・検証・既定値適用
 │  │  │  ├ auth/           パスワード、セッション、Auth0
 │  │  │  ├ email/          メール送信（パスワードリセット、メール確認）
@@ -465,6 +465,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
 - 削除 `DELETE /users/:objectId`: ユーザーの全セッションとメールトークンを失効させ、行を空欄にする。セッションは行の削除の前後で 2 回失効させる。削除後の失効だけでは、失敗したときに再送しても 101 になって回復できず、削除前の失効だけでは、途中で作られたセッションが残るため。`_Groups` の `users` に残る objectId は取り除かない。
 
+メールの送信を依頼するエンドポイントと、メールのリンク先のページは次のように応答する。トークンの扱いは §6.3 を参照。
+
+- `/requestPasswordReset`: 200 で `{}` を返す。該当するユーザーがいなくても同じ応答とし、マスターキー付きの場合だけ 205 を返す。
+- `/verificationEmailRequest`: 200 で `{}` を返す。該当するユーザーがいなければ 205。確認済みなら送らずに 200。`verify_user_emails` が false なら、ユーザーを探さずに 119。
+- どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
+- `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
+- `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
@@ -811,16 +819,33 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
   - 前と同じ値なら何もしない。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
   - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで TRUE を同時に指定すれば、確認済みとして保存し、メールを送らない。
-  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。トークンは宛先を持たないため、送信の間に `email` がまた変わっていれば、確認用のトークンをすべて失効させる（必要なら再送する）。変更に使ったセッションは有効なままとする。
-- 確認メールのトークンの有効期限も 1 時間とする。リンクは `<public_url>/apps/:appId/verify_email?token=…` で、`public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。`app_name` が未設定なら、本文では `SheetDB` とする。
+  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
 - サインアップの確認メールは、行を作成した後に `waitUntil` で送る。`public_url` の未設定や送信の失敗はログに残すだけで、サインアップは成功として応答する。ユーザーは `POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
+
+リンクとメールの送信:
+
+- `public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。確認メールのトークンの有効期限も 1 時間とする。`app_name` が未設定なら、本文では `SheetDB` とする。
+- トークンの発行とメールの送信は、応答の後に `waitUntil` で行う。応答時間や送信の失敗から、登録の有無を推測されないようにするため。設定の不足や送信の失敗はログにだけ残す。
+- 新しいリンクを送るときは、同じユーザーと種別の古いトークンを失効させる。失効と発行は 1 つの D1 バッチで行うため、同時に依頼されても、使えるのは最後に発行したリンクだけになる。
+- `POST /verificationEmailRequest` の 205 からは登録の有無が分かる。Parse との互換を優先し、サインアップの 203 でも同じことが分かるため許容する。避けたい場合は `verify_user_emails` を false にする（サインアップの 203 は残る）。
+
+リンク先のページ:
+
+- 新しいパスワードは 8 文字以上とする。トークンを消費する前に検証し、短ければ同じトークンでフォームを再表示する。サインアップには最小の長さを設けない（Parse 準拠）。
+- 再設定は、`_Users` のキャッシュの確認（未取得なら取り込む）→ 全セッションの失効 → トークンの消費 → `_password_hash` の書き込み → 全セッションと残りのリセットトークンの失効、の順に行う。取り込みか最初の失効に失敗したら何も変えず、同じリンクでやり直せる。書き込みの後にも失効させるのは、途中で古いパスワードによって作られたセッションを残さないため。書き込みに失敗した場合もトークンは戻さず、メールの再送を求める。
+- 再設定とメールの確認、`PUT /users/:objectId` での `password` と `email` の変更（`email` の削除を除く）では、書き込みの後に、新しい値がキャッシュに反映されたことを確かめる（§5.3 のとおり、反映の失敗は書き込みの失敗にならないため）。反映されていなければ、そのユーザーの行をキャッシュから除き、`_Users` を期限切れにして次の読み取りで取得し直させる。取得し直すまで、そのユーザーはログインできない。反映の有無にかかわらず `last_write_at` を記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。再設定で先に取り込んでおくのは（`PUT` では権限の判定のときに取り込む）、未取得のシートの初回の取得が、書き込みと競合しても古い内容を期限切れとして保存するため。
+- `verify_user_emails` を false にした後も、送信済みの確認リンクは受け付ける。
+- 確認用のトークンには宛先のアドレスを記録し、ユーザーの現在の `email` と完全に一致する場合だけ `emailVerified` を TRUE にする。変更前のアドレスに送ったリンクで、新しいアドレスが確認済みになるのを防ぐため。一致しない場合と、宛先の記録が無い場合（カラムの追加前に発行したトークン）は 410 とする。照合は `SheetWriter` の直列化の中で、シートの最新の行に対して行う（`updateRow` の `expected`）。
+- リセット用のトークンには宛先を記録しない。`email` を変更する処理は、そのユーザーの両種別のトークンを失効させる（`PUT /users/:objectId`）。
+- 差し込む値はすべてエスケープする。応答には `Content-Security-Policy`（スクリプトと外部リソース、フレームへの埋め込みを禁止）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer` を付け、トークンの漏えいを防ぐ。
 
 ```sql
 CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
+  email          TEXT,                        -- verify のリンクの宛先。reset では NULL
   expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```
@@ -841,14 +866,25 @@ CREATE TABLE email_tokens (
 
 ## 7. ファイル
 
-ストレージは `StorageProvider` インターフェース（`put` / `get` / `delete` / `publicUrl`）で抽象化し、設定 `storage_provider` で切り替える。
+ストレージは `StorageProvider` インターフェース（`packages/server/src/storage/`）で抽象化し、設定 `storage_provider` で切り替える。
+
+| 操作 | 内容 |
+|---|---|
+| `put(key, body, { contentType, size })` | 本文（ストリームまたはバイト列）を保存し、配信 URL を `{ url }` で返す。`size` は本文の正確なバイト数 |
+| `delete(key)` | 削除する。既に存在しない場合も成功として扱う |
+| `publicUrl(key)` | 通信せずに配信 URL を組み立てる |
+
+- `key` はハッシュ名（`_Files` の `name` / `storageKey`）。配信はストレージ直結のみなので、本文を読み出す操作は持たない。
+- 失敗は `StorageError`（`code` で分類）で表す。設定の不足は `not_configured`。鍵・署名・ファイル名・保存先の生の応答はエラーに含めない。
+
+保存先:
 
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
 共通の流れ:
 
-- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
