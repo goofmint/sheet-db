@@ -1,0 +1,404 @@
+import { env } from "cloudflare:workers";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createDb } from "../db/index.ts";
+import { cacheRows } from "../db/schema.ts";
+import { ParseError } from "../errors/index.ts";
+import { compileWhere } from "./where.ts";
+
+const db = createDb(env.DB);
+const date = (iso: string) => ({ __type: "Date", iso });
+const pointer = (className: string, objectId: string) => ({
+  __type: "Pointer",
+  className,
+  objectId,
+});
+
+const DATA: Record<string, Record<string, unknown>> = {
+  a: {
+    title: "apple",
+    score: 1,
+    done: true,
+    due: date("2026-01-01T00:00:00.000Z"),
+    owner: pointer("_User", "u1"),
+    tags: ["x", "y"],
+    meta: { level: 1, "it's": "q", nested: { ok: true } },
+  },
+  b: {
+    title: "Banana",
+    score: 2.5,
+    done: false,
+    due: date("2026-06-01T00:00:00.000Z"),
+    owner: pointer("_User", "u2"),
+    tags: ["y", 1, null],
+    meta: { level: 2 },
+  },
+  c: {
+    title: "100",
+    score: 100,
+    owner: pointer("Team", "u1"),
+    tags: [],
+    dates: [date("2026-03-01T00:00:00.000Z"), pointer("_User", "u9")],
+  },
+  // 型の混在と、JSON の null
+  d: { title: 100, score: "2", done: 1, due: "2026-01-01", owner: null },
+  e: { 名前: "太郎", title: "\u{1F600}", tags: "x", __proto: 1 },
+  f: { title: '"; DROP TABLE cache_rows; --', meta: { "0": "zero" } },
+};
+const at = (index: number) => `2026-12-0${String(index + 1)}T00:00:00.000Z`;
+
+beforeAll(async () => {
+  for (const [index, [objectId, data]] of Object.entries(DATA).entries()) {
+    await db.insert(cacheRows).values({
+      sheetName: "Todo",
+      objectId,
+      rowNumber: index + 3,
+      data,
+      createdAt: at(index),
+      updatedAt: at(index),
+    });
+  }
+  await db.insert(cacheRows).values({
+    sheetName: "Other",
+    objectId: "z",
+    rowNumber: 3,
+    data: DATA.a ?? {},
+    createdAt: at(0),
+    updatedAt: at(0),
+  });
+});
+
+const allRows = () =>
+  db
+    .select()
+    .from(cacheRows)
+    .where(eq(cacheRows.sheetName, "Todo"))
+    .orderBy(asc(cacheRows.rowNumber));
+
+const ids = (rows: { objectId: string }[]) =>
+  rows.map(({ objectId }) => objectId).join("");
+
+/** SQL で候補を絞り、必要なら postFilter を適用する。呼び出し側と同じ使い方。 */
+async function find(where: unknown): Promise<string> {
+  const compiled = compileWhere(where);
+  const rows = await db
+    .select()
+    .from(cacheRows)
+    .where(and(eq(cacheRows.sheetName, "Todo"), compiled.sql))
+    .orderBy(asc(cacheRows.rowNumber));
+  return ids(compiled.postFilter ? rows.filter(compiled.postFilter) : rows);
+}
+
+/** 常に真の $regex を足して、SQL を使わず JavaScript だけで全行を評価する。 */
+async function findInJs(where: Record<string, unknown>): Promise<string> {
+  const { postFilter } = compileWhere({
+    $and: [where, { objectId: { $regex: "" } }],
+  });
+  if (!postFilter) throw new Error("postFilter がありません");
+  return ids((await allRows()).filter(postFilter));
+}
+
+function toSql(where: unknown, dataColumn?: string) {
+  const { sql: condition } = compileWhere(
+    where,
+    dataColumn === undefined ? {} : { dataColumn },
+  );
+  const query = db
+    .select({ one: sql`1` })
+    .from(cacheRows)
+    .where(condition)
+    .toSQL();
+  return { sql: query.sql.split(" where ")[1], params: query.params };
+}
+
+describe("compileWhere の検索結果", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ["空の where", {}, "abcdef"],
+    ["文字列の等価", { title: "apple" }, "a"],
+    ["数値と文字列を区別する", { title: "100" }, "c"],
+    ["数値の等価", { title: 100 }, "d"],
+    ["真偽値と 1 を区別する", { done: true }, "a"],
+    ["false", { done: false }, "b"],
+    ["数値の 1 は true に一致しない", { done: 1 }, "d"],
+    ["Date", { due: date("2026-01-01T09:00:00+09:00") }, "a"],
+    ["Pointer は className も比べる", { owner: pointer("_User", "u1") }, "a"],
+    ["null は値なしと JSON の null", { owner: null }, "def"],
+    ["配列は要素のどれかに一致", { tags: "x" }, "ae"],
+    ["配列の中の null", { tags: { $in: [null] } }, "bdf"],
+    ["配列の中の Date", { dates: date("2026-03-01T00:00:00.000Z") }, "c"],
+    ["配列の中の Pointer", { dates: pointer("_User", "u9") }, "c"],
+    ["オブジェクトの中の値には一致しない", { meta: 1 }, ""],
+    ["複数のフィールドは AND", { tags: "y", score: 1 }, "a"],
+    [
+      "SQL に見える値",
+      { title: '"; DROP TABLE cache_rows; --', "meta.level": null },
+      "f",
+    ],
+
+    ["ドット区切りのパス", { "meta.level": 2 }, "b"],
+    ["深いパス", { "meta.nested.ok": true }, "a"],
+    ["引用符を含むパス", { "meta.it's": "q" }, "a"],
+    ["数字のキー", { "meta.0": "zero" }, "f"],
+    ["配列の添字にはならない", { "tags.0": "x" }, ""],
+    ["日本語のカラム名", { 名前: "太郎" }, "e"],
+
+    ["$lt", { score: { $lt: 2.5 } }, "a"],
+    ["$lte", { score: { $lte: 2.5 } }, "ab"],
+    ["$gt", { score: { $gt: 2.5 } }, "c"],
+    ["$gte は範囲にできる", { score: { $gte: 1, $lt: 100 } }, "ab"],
+    ["文字列の比較", { title: { $gte: "a" } }, "ae"],
+    ["文字列はコードポイント順", { title: { $gt: "\uFFFD" } }, "e"],
+    ["文字列は前方一致より長い方が後", { title: { $gt: "appl" } }, "ae"],
+    ["文字列の $lte", { title: { $lte: "100" } }, "cf"],
+    ["Date の比較", { due: { $gt: date("2026-01-01T00:00:00Z") } }, "b"],
+    ["配列の要素の比較", { tags: { $gte: 1 } }, "b"],
+    ["配列の Date の比較", { dates: { $lt: date("2027-01-01") } }, "c"],
+
+    ["$ne は値なしにも一致", { title: { $ne: "apple" } }, "bcdef"],
+    ["$ne null", { owner: { $ne: null } }, "abc"],
+    ["$ne は配列に含まない", { tags: { $ne: "y" } }, "cdef"],
+    ["$in は型の混在を許す", { title: { $in: ["apple", 100] } }, "ad"],
+    [
+      "$in の全種類",
+      {
+        $or: [
+          {
+            due: {
+              $in: [date("2026-06-01"), date("2026-01-01"), true, false],
+            },
+          },
+          { owner: { $in: [pointer("Team", "u1"), pointer("Team", "u2")] } },
+          { score: { $in: [7, 8, 1, 2] } },
+        ],
+      },
+      "abc",
+    ],
+    ["空の $in", { title: { $in: [] } }, ""],
+    ["$nin", { title: { $nin: ["apple", "Banana"] } }, "cdef"],
+    ["空の $nin", { title: { $nin: [] } }, "abcdef"],
+    ["$exists: true", { done: { $exists: true } }, "abd"],
+    ["$exists: false", { done: { $exists: false } }, "cef"],
+    ["$all", { tags: { $all: ["y", "x"] } }, "a"],
+    ["空の $all", { tags: { $all: [] } }, ""],
+
+    ["$or", { $or: [{ score: 1 }, { title: "Banana" }] }, "ab"],
+    ["$or と他の条件は AND", { $or: [{ score: 1 }, {}], done: false }, "b"],
+    ["$and", { $and: [{ tags: "x" }, { tags: "y" }] }, "a"],
+    ["$nor", { $nor: [{ score: 1 }, { title: "Banana" }] }, "cdef"],
+    [
+      "論理演算子の入れ子",
+      { $nor: [{ $and: [{ tags: "x" }, { $or: [{ score: 1 }] }] }] },
+      "bcdef",
+    ],
+
+    ["objectId", { objectId: "b" }, "b"],
+    ["objectId の $in", { objectId: { $in: ["a", "c", "z"] } }, "ac"],
+    ["objectId の null", { objectId: null }, ""],
+    ["objectId の $ne null", { objectId: { $ne: null } }, "abcdef"],
+    ["objectId の $exists", { objectId: { $exists: true } }, "abcdef"],
+    ["createdAt（Date）", { createdAt: { $lt: date(at(1)) } }, "a"],
+    ["updatedAt（文字列）", { updatedAt: { $gte: "2026-12-05" } }, "ef"],
+    ["createdAt の等価", { createdAt: date(at(2)) }, "c"],
+  ])("%s", async (_, where, expected) => {
+    expect(await find(where)).toBe(expected);
+    expect(await findInJs(where)).toBe(expected);
+  });
+
+  it("大量の $in / $nin でもバインド変数は 1 つ", async () => {
+    const values = Array.from({ length: 1000 }, (_, i) => `v${String(i)}`);
+    expect(await find({ title: { $in: [...values, "apple"] } })).toBe("a");
+    expect(await find({ title: { $nin: [...values, "apple"] } })).toBe("bcdef");
+    expect(toSql({ title: { $in: values } }).params).toHaveLength(1);
+  });
+
+  it("上限いっぱいの条件を D1 で実行できる", async () => {
+    const branch = (i: number) => ({
+      tags: { $in: ["n", i] },
+    });
+    // $or 自体で 1、分岐ごとに 2
+    const where = { $or: Array.from({ length: 24 }, (_, i) => branch(i)) };
+    expect(await find(where)).toBe("b");
+
+    let nested: Record<string, unknown> = { score: 1 };
+    for (let i = 0; i < 24; i += 1) nested = { $nor: [nested] };
+    expect(await find(nested)).toBe("a");
+  });
+});
+
+describe("$regex", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ["文字列だけに一致", { title: { $regex: "^1" } }, "c"],
+    ["$options", { title: { $regex: "^B|^A", $options: "i" } }, "ab"],
+    ["SDK の startsWith", { title: { $regex: "^\\Qapp\\E" } }, "a"],
+    ["配列の要素", { tags: { $regex: "^x$" } }, "ae"],
+    ["objectId", { objectId: { $regex: "[bc]" } }, "bc"],
+    ["他の条件との AND", { title: { $regex: "a" }, score: 1 }, "a"],
+    [
+      "$or の中で他の条件と混在",
+      { $or: [{ title: { $regex: "^app" } }, { score: 100 }] },
+      "ac",
+    ],
+    [
+      "$nor の中",
+      { $nor: [{ title: { $regex: "an" } }, { score: 1 }] },
+      "cdef",
+    ],
+    [
+      "$nor の中の objectId",
+      { $nor: [{ objectId: { $regex: "a" } }] },
+      "bcdef",
+    ],
+    ["二重否定", { $nor: [{ $nor: [{ title: { $regex: "an" } }] }] }, "b"],
+  ])("%s", async (_, where, expected) => {
+    expect(await find(where)).toBe(expected);
+  });
+
+  it("$regex があるときだけ postFilter を返す", () => {
+    expect(compileWhere({ title: "a" })).not.toHaveProperty("postFilter");
+    expect(compileWhere({ title: { $regex: "a" } }).postFilter).toBeTypeOf(
+      "function",
+    );
+  });
+});
+
+describe("生成する SQL", () => {
+  const elements = (path: string) =>
+    `json_each(CASE json_type("cache_rows"."data", '${path}') WHEN 'array' THEN json_extract("cache_rows"."data", '${path}') ELSE json_array("cache_rows"."data" -> '${path}') END) AS e`;
+
+  it.each<[string, unknown, string, unknown[]]>([
+    ["空", {}, "1", []],
+    [
+      "等価",
+      { title: "x' OR 1=1" },
+      `EXISTS (SELECT 1 FROM ${elements('$."title"')} WHERE ((e.type = 'text' AND e.value = ?)))`,
+      ["x' OR 1=1"],
+    ],
+    [
+      "比較",
+      { "a.b": { $lt: 3 } },
+      `EXISTS (SELECT 1 FROM ${elements('$."a"."b"')} WHERE e.type IN ('integer', 'real') AND e.value < ?)`,
+      [3],
+    ],
+    [
+      "$exists: false",
+      { a: { $exists: false } },
+      `NOT (json_type("cache_rows"."data", '$."a"') IS NOT NULL)`,
+      [],
+    ],
+    [
+      "専用の列",
+      { objectId: { $nin: ["a", "b"] } },
+      `NOT ("cache_rows"."object_id" IN (SELECT value FROM json_each(?)))`,
+      ['["a","b"]'],
+    ],
+    [
+      "$or は and() と結合できるよう括弧で囲む",
+      { $or: [{ objectId: "a" }, { updatedAt: "2026-01-01" }] },
+      `("cache_rows"."object_id" = ? OR "cache_rows"."updated_at" = ?)`,
+      ["a", "2026-01-01T00:00:00.000Z"],
+    ],
+    [
+      "パスの引用符",
+      { "a'b": { $exists: true } },
+      `json_type("cache_rows"."data", '$."a''b"') IS NOT NULL`,
+      [],
+    ],
+  ])("%s", (_, where, expected, params) => {
+    expect(toSql(where)).toEqual({ sql: expected, params });
+  });
+
+  it("dataColumn で列を変えられる", () => {
+    expect(toSql({ a: { $exists: true } }, "payload").sql).toBe(
+      `json_type("payload", '$."a"') IS NOT NULL`,
+    );
+  });
+});
+
+describe("不正な where は 102", () => {
+  const nested = (depth: number): unknown =>
+    depth === 0 ? {} : { $and: [nested(depth - 1)] };
+
+  it.each<[string, unknown]>([
+    ["undefined", undefined],
+    ["null", null],
+    ["配列", []],
+    ["文字列", "{}"],
+    ["オブジェクトの等価", { a: { b: 1 } }],
+    ["空のオブジェクト", { a: {} }],
+    ["配列の等価", { a: [1] }],
+    [
+      "GeoPoint の等価",
+      { a: { __type: "GeoPoint", latitude: 1, longitude: 1 } },
+    ],
+    ["不正な Date", { a: date("yesterday") }],
+    ["不完全な Pointer", { a: { __type: "Pointer", className: "A" } }],
+    ["有限でない数値", { a: Infinity }],
+    ["演算子と通常のキーの混在", { a: { $gt: 1, b: 2 } }],
+    ["$lt に真偽値", { a: { $lt: true } }],
+    ["$lt に null", { a: { $lt: null } }],
+    ["$gt に Pointer", { a: { $gt: pointer("A", "b") } }],
+    ["$in が配列でない", { a: { $in: "x" } }],
+    ["$in の要素が不正", { a: { $in: [{ b: 1 }] } }],
+    ["$all が配列でない", { a: { $all: 1 } }],
+    ["$exists が真偽値でない", { a: { $exists: 1 } }],
+    ["$regex が文字列でない", { a: { $regex: 1 } }],
+    ["不正な正規表現", { a: { $regex: "(" } }],
+    ["不正な $options", { a: { $regex: "a", $options: "g" } }],
+    ["$regex の無い $options", { a: { $options: "i" } }],
+    ["$or が配列でない", { $or: {} }],
+    ["空の $or", { $or: [] }],
+    ["$or の要素が不正", { $or: [1] }],
+    ["objectId に数値", { objectId: 1 }],
+    ["createdAt に数値", { createdAt: { $gt: 1 } }],
+    ["createdAt に日時でない文字列", { createdAt: "x" }],
+    ["空のフィールド名", { "": 1 }],
+    ["空の区切り", { "a..b": 1 }],
+    ["パスの引用を壊す名前", { 'a"b': 1 }],
+    ["バックスラッシュ", { "a\\b": 1 }],
+    ["制御文字", { "a\nb": 1 }],
+    ["__proto__", JSON.parse('{"__proto__": 1}')],
+    ["_password_hash", { _password_hash: { $regex: "^p" } }],
+    ["ACL カラム", { _public_read: true }],
+    ["条件が多すぎる", { a: { $all: Array.from({ length: 51 }, () => 1) } }],
+    ["入れ子が深すぎる", nested(1000)],
+    [
+      "バインドする値が多すぎる",
+      {
+        $or: Array.from({ length: 24 }, () => ({
+          a: { $in: [1, "a", date("2026-01-01"), pointer("A", "b")] },
+        })),
+      },
+    ],
+    ...[
+      "$relatedTo",
+      "$text",
+      "$select",
+      "$dontSelect",
+      "$inQuery",
+      "$notInQuery",
+      "$nearSphere",
+      "$within",
+      "$geoWithin",
+      "$unknown",
+    ].map((op): [string, unknown] => [op, { a: { [op]: {} } }]),
+    ["最上位の $relatedTo", { $relatedTo: {} }],
+  ])("%s", (_, where) => {
+    let error: unknown;
+    try {
+      compileWhere(where);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(ParseError);
+    expect(error).toMatchObject({ code: 102, status: 400 });
+  });
+
+  it("未対応の演算子の名前だけを伝え、値は含めない", () => {
+    expect(() => compileWhere({ a: { $text: "secret" } })).toThrow(
+      /^Unsupported query operator: \$text$/,
+    );
+    expect(() => compileWhere({ a: { $lt: ["secret"] } })).toThrow(
+      /^Invalid value for \$lt: a$/,
+    );
+  });
+});
