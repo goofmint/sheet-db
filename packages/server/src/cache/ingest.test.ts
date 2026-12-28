@@ -13,6 +13,7 @@ import {
   replaceSheetCache,
   snapshotToCacheRows,
 } from "./ingest.ts";
+import { upsertCacheRow } from "./row.ts";
 
 const db = createDb(env.DB);
 const NOW = new Date("2026-12-28T00:00:00.500Z");
@@ -346,6 +347,31 @@ describe("行単位の更新との競合", () => {
     await written(1);
 
     expect(await replaceWith([row(1)])).toEqual({ replaced: true });
+  });
+
+  it("ifNotIngested は、取得済みのシートを変えない", async () => {
+    const replace = (n: number) =>
+      replaceSheetCache(db, snapshot([row(n)]), {
+        ...options,
+        ifNotIngested: true,
+      });
+
+    expect(await replace(1)).toEqual({ replaced: true });
+    expect(await replace(2)).toEqual({ replaced: false });
+    expect((await storedRows()).map((r) => r.objectId)).toEqual([id(1)]);
+  });
+
+  it("未取得のシートの書き込み時刻だけがあれば、ifNotIngested でも保存する", async () => {
+    await upsertCacheRow(db, "Todo", row(1), { now: NOW });
+
+    expect(await replaceWith([row(1)])).toEqual({ replaced: false });
+    expect(
+      await replaceSheetCache(db, snapshot([row(1)]), {
+        ...options,
+        ifNotIngested: true,
+      }),
+    ).toEqual({ replaced: true });
+    expect(await storedRows()).toHaveLength(1);
   });
 
   it("競合以外の失敗はエラーにする", async () => {

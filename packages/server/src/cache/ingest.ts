@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, gte, ne, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gte, ne, or, sql } from "drizzle-orm";
 import { splitAclColumns } from "../acl/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
@@ -110,25 +110,34 @@ export interface ReplaceOptions extends IngestOptions {
    * 時刻は秒単位なので、同じ秒の更新も後とみなす。
    */
   ifNoWriteSince?: Date;
+  /** シートが取得済みなら置き換えない。 */
+  ifNotIngested?: boolean;
 }
 
-/** 指定時刻（Unix 秒）以降に、行単位の更新が反映されたシート。 */
-const writtenSince = (sheetName: string, since: number) =>
-  and(
-    eq(cacheSheets.sheetName, sheetName),
-    gte(cacheSheets.lastWriteAt, since),
+/** 置き換えを取り消すべき状態のシートに一致する条件。常に置き換えるなら undefined。 */
+function replaceConflict(
+  sheetName: string,
+  { ifNoWriteSince, ifNotIngested }: ReplaceOptions,
+) {
+  const conflict = or(
+    ifNoWriteSince &&
+      gte(cacheSheets.lastWriteAt, Math.floor(ifNoWriteSince.getTime() / 1000)),
+    ifNotIngested ? isIngested : undefined,
   );
+  return conflict && and(eq(cacheSheets.sheetName, sheetName), conflict);
+}
 
 /**
  * シート 1 枚分のキャッシュを置き換え、再取得中の印（`refresh_started_at`）を外す。
  * 1 つのバッチ（トランザクション）で行うため、失敗すれば以前の内容がそのまま残る。
- * `ifNoWriteSince` 以降の更新があれば何も変えず、`replaced: false` を返す。
+ * `ifNoWriteSince` か `ifNotIngested` の条件に反すれば何も変えず、`replaced: false` を返す。
  */
 export async function replaceSheetCache(
   db: Db,
   snapshot: SheetSnapshot,
-  { ttlSeconds, now = systemClock, ifNoWriteSince }: ReplaceOptions,
+  options: ReplaceOptions,
 ): Promise<{ replaced: boolean }> {
+  const { ttlSeconds, now = systemClock } = options;
   const fetchedDate = now();
   const { fetchedAt, expiresAt } = cachePeriod(fetchedDate, ttlSeconds);
 
@@ -147,9 +156,7 @@ export async function replaceSheetCache(
     expiresAt,
     refreshStartedAt: null,
   };
-  const conflict =
-    ifNoWriteSince &&
-    writtenSince(sheetName, Math.floor(ifNoWriteSince.getTime() / 1000));
+  const conflict = replaceConflict(sheetName, options);
   // バッチは条件で中断できないため、競合していれば NOT NULL 制約に違反させて巻き戻す。
   // 先に SELECT で確かめる方法では、確認から置き換えまでの間の更新を見落とす
   const abortOnConflict = conflict
@@ -203,14 +210,15 @@ export async function ingestSheet(
     now: () => startedAt,
     ifNoWriteSince: startedAt,
   });
-  if (replaced || (await getCachedSheet(db, sheetName))) {
-    return { ...snapshot, replaced };
-  }
-  await replaceSheetCache(db, snapshot, {
-    ttlSeconds: 0,
-    now: () => startedAt,
-  });
-  return { ...snapshot, replaced: true };
+  if (replaced) return { ...snapshot, replaced };
+  return {
+    ...snapshot,
+    ...(await replaceSheetCache(db, snapshot, {
+      ttlSeconds: 0,
+      now: () => startedAt,
+      ifNotIngested: true,
+    })),
+  };
 }
 
 /** シート 1 枚分のキャッシュを、行も状態もまとめて削除する。無ければ何もしない。 */
