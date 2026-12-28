@@ -204,12 +204,12 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `email` | `{"type":"string","unique":true}` |
 | `emailVerified` | `{"type":"boolean"}` |
 | `_password_hash` | `{"type":"string"}` |
-| `authData` | `{"type":"object"}` |
+| `authData` | `{"type":"object","unique":true}` |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
 - `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
 - `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
-- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。同じ `sub` のユーザーが重複しないよう、一意とする。以前の版で作ったシートの 2 行目に `"unique":true` が無ければ、手作業で加える（既存のメタデータは自動では変更しない。§2.1）。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
@@ -422,7 +422,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
 - `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
 - `emailVerified` には真偽値か `null`（指定なしと同じ）だけを受け付け、原子操作を含むその他の値は 111 とする。マスターキー付きの場合だけ指定でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
-- `authData` は、Auth0 連携（T6-6）を実装するまで 252 とする。
+- `authData.auth0` があれば、`username`、`password`、`email` を使わずに Auth0 で認証する（§6.2）。一致するユーザーがいれば、200 で本人向けのユーザー情報と `sessionToken` を返す。いなければ作成し、上の 201 の応答に `username` を加えて返す。空の `authData`（`{}`）と `null` は指定なしとして扱う。
 - セッショントークンが送られてきても検証しない。
 
 更新 `PUT /classes/:className/:objectId` は次のように処理する。
@@ -460,7 +460,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `username` が空文字列か `null` なら 200、`password` が空文字列か `null` なら 201。どちらも原子操作は使えない（111）。
   - `email` の形式が不正なら 125。空文字列、`null`、`Delete` 操作なら削除する。
   - `username` の重複は 202、`email` の重複は 203。書き込み時の `unique` の判定（§5.3 の 142）を変換するため、`_Users` の 2 行目から `unique` を外すと検出しない。
-  - `authData` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
+  - `authData` はマスターキー付きの場合だけ変更でき、それ以外は空の `{}`、`null`、原子操作でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
   - `emailVerified` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 119 とする（メールの確認を回避できないようにするため）。真偽値と `null`（空欄にする）だけを受け付け、原子操作を含むほかの値は 111 とする。
   - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
 - 削除 `DELETE /users/:objectId`: ユーザーの全セッションとメールトークンを失効させ、行を空欄にする。セッションは行の削除の前後で 2 回失効させる。削除後の失効だけでは、失敗したときに再送しても 101 になって回復できず、削除前の失効だけでは、途中で作られたセッションが残るため。`_Groups` の `users` に残る objectId は取り除かない。
@@ -771,6 +771,31 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - クライアントは Auth0 SDK でログインし、ID トークンを `authData.auth0 = { id: "<sub>", id_token: "<jwt>" }` として `POST /users` に送る。
 - サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
 - Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
+
+設定:
+
+- `auth0_domain` はスキームやパスを含まないホスト名（例 `tenant.us.auth0.com`、カスタムドメインも可）、`auth0_client_id` はクライアントが使う Auth0 アプリケーションの Client ID とする。ID トークンの `aud` は Client ID なので、Auth0 の API（audience）の登録は不要。サーバーは Auth0 のコールバックを受けず、クライアントシークレットも使わない。
+- どちらか一方でも未設定なら 252。`auth0` 以外のプロバイダーが `authData` に含まれていても、無視せずに 252 とする。
+- 照合に使うのは `sub` だけで、発行元は保存しない。別のテナントに切り替えるときは、既存のユーザーの移行が必要になる。
+
+トークンの検証（`packages/server/src/auth/auth0.ts`）:
+
+- 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
+- `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
+- 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得（失敗を含む）から 30 秒未満なら取得しない。取得中の Promise はリクエスト間で共有できないため、同時に届いたリクエストはそれぞれ取得することがある。この間隔は有効な鍵を保持している間だけ適用し、鍵が無いか期限切れなら、一時的な障害から早く復旧できるようリクエストごとに取得を試みる。リダイレクトには従わない。
+- JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
+
+ログインと作成（`packages/server/src/users/auth0.ts`）:
+
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。
+- 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。マスターキー付きの `emailVerified` も使わない。確認メールは送らず、常にセッションを発行する。
+- ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
+- `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
+- `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路と、マスターキー付きの `PUT /users/:objectId`（§4.2）だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
 
 ### 6.3 パスワードリセット・メール確認
 

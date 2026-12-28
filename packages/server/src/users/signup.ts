@@ -17,8 +17,8 @@ import { findUser, USERS_SHEET } from "./index.ts";
 
 export interface SignUpInput {
   username: string;
-  /** 平文のパスワード。保存するのはハッシュだけ。 */
-  password: string;
+  /** 平文のパスワード。保存するのはハッシュだけ。`authData` で作成するユーザーには無い。 */
+  password?: string | undefined;
   /** 形式を検証済みのメールアドレス。 */
   email?: string | undefined;
   /** リクエストの `ACL`。無ければ undefined。 */
@@ -103,7 +103,9 @@ export async function signUp(
     ...(needsVerification && { emailVerified: false }),
     username,
     ...(email !== undefined && { email }),
-    _password_hash: await hashPassword(password),
+    ...(password !== undefined && {
+      _password_hash: await hashPassword(password),
+    }),
   };
   const write = await writer
     .createRow(USERS_SHEET, mergeAclColumns(values, acl), {

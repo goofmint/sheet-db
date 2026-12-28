@@ -122,7 +122,7 @@ beforeEach(async () => {
         email: '{"type":"string","unique":true}',
         emailVerified: '{"type":"boolean"}',
         _password_hash: '{"type":"string"}',
-        authData: '{"type":"object"}',
+        authData: '{"type":"object","unique":true}',
         score: '{"type":"number"}',
       }),
       line({
@@ -538,7 +538,9 @@ describe("PUT /users/:objectId", () => {
     [202, { username: "bob" }],
     [203, { email: "bob@example.com" }],
     [252, { authData: { auth0: { id: "other" } } }],
+    [252, { authData: {} }],
     [252, { authData: null }],
+    [252, { authData: { __op: "Delete" } }],
   ])("%i: %o", async (code, body) => {
     expect(await put(ALICE, body, await login(ALICE))).toMatchObject(
       failure(code),
@@ -558,6 +560,13 @@ describe("PUT /users/:objectId", () => {
       authData: '{"auth0":{"id":"sub2"}}',
       emailVerified: true,
     });
+  });
+
+  it("マスターキーでも、使用中の authData は 142", async () => {
+    expect(
+      await put(BOB, { authData: { auth0: { id: "sub" } } }, master),
+    ).toMatchObject(failure(142));
+    expectNothingWritten();
   });
 
   it("ACL を置き換えても、本人の権限は残る", async () => {
