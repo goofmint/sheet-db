@@ -108,7 +108,10 @@ describe("キャッシュ", () => {
 
   it("期限切れなら古い内容で解決し、再取得を始める", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await seedGroups([{ name: "editors", users: [A] }], { now: new Date(0) });
+    // 取得時刻 0 は未取得の印なので、1 秒にする
+    await seedGroups([{ name: "editors", users: [A] }], {
+      now: new Date(1000),
+    });
 
     expect(await groupsOf(A)).toEqual(["editors"]);
     expect(pending).toHaveLength(1);

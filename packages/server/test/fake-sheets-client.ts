@@ -19,7 +19,15 @@ export const sheet = (
   columnCount,
 });
 
-/** `updateValues` をグリッドの大きさまで検査しながら反映する、メモリ上のスプレッドシート。 */
+/** Sheets API と同じく、末尾の空セルと空行を省いた複製を返す。 */
+function trimmed(cells: CellValue[][]): CellValue[][] {
+  const rows = cells.map((row) =>
+    row.slice(0, row.findLastIndex((cell) => cell !== "") + 1),
+  );
+  return rows.slice(0, rows.findLastIndex((row) => row.length > 0) + 1);
+}
+
+/** 書き込みをグリッドの大きさまで検査しながら反映する、メモリ上のスプレッドシート。 */
 export function fakeClient(sheets: Record<string, FakeSheet> = {}) {
   const store = new Map(Object.entries(sheets));
   const get = (name: string) => {
@@ -35,29 +43,46 @@ export function fakeClient(sheets: Record<string, FakeSheet> = {}) {
     (range.split("!")[0] ?? "").replaceAll("'", "");
   const unused = () => Promise.reject(new Error("not used"));
 
+  const write = (range: string, values: CellValue[][]) => {
+    const target = get(nameOf(range));
+    const [, letters = "", row] = /!([A-Z]+)(\d+)(?::|$)/.exec(range) ?? [];
+    const start =
+      [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+    const top = Number(row) - 1;
+    if (top + values.length > target.rowCount) {
+      throw new SheetsApiError("invalid_request", 400);
+    }
+    values.forEach((row, y) => {
+      if (start + row.length > target.columnCount) {
+        throw new SheetsApiError("invalid_request", 400);
+      }
+      while (target.cells.length <= top + y) target.cells.push([]);
+      const cells = target.cells[top + y] ?? [];
+      while (cells.length < start) cells.push("");
+      cells.splice(start, row.length, ...row);
+    });
+  };
+
   const client = {
     getValues: vi.fn<SheetsClient["getValues"]>(async (range) =>
       get(nameOf(range)).cells.slice(0, 2),
     ),
-    getSheetValues: vi.fn<SheetsClient["getSheetValues"]>(
-      async (name) => get(name).cells,
+    getSheetValues: vi.fn<SheetsClient["getSheetValues"]>(async (name) =>
+      trimmed(get(name).cells),
     ),
-    updateValues: vi.fn<SheetsClient["updateValues"]>(async (range, values) => {
-      const target = get(nameOf(range));
-      const letters = /!([A-Z]+)1:/.exec(range)?.[1] ?? "";
-      const start =
-        [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
-      values.forEach((row, y) => {
-        if (start + row.length > target.columnCount) {
-          throw new SheetsApiError("invalid_request", 400);
-        }
-        const cells = (target.cells[y] ??= []);
-        while (cells.length < start) cells.push("");
-        cells.splice(start, row.length, ...row);
-      });
+    updateValues: vi.fn<SheetsClient["updateValues"]>(async (range, values) =>
+      write(range, values),
+    ),
+    batchUpdateValues: vi.fn<SheetsClient["batchUpdateValues"]>(
+      async (data) => {
+        for (const { range, values } of data) write(range, values);
+      },
+    ),
+    /** 行全体の範囲（`'Sheet'!3:3`）だけに対応する。 */
+    clearValues: vi.fn<SheetsClient["clearValues"]>(async (range) => {
+      const row = Number(/!(\d+):\1$/.exec(range)?.[1]);
+      get(nameOf(range)).cells[row - 1]?.fill("");
     }),
-    batchUpdateValues: unused,
-    clearValues: unused,
     getSpreadsheetMeta: vi.fn<SheetsClient["getSpreadsheetMeta"]>(async () => ({
       timeZone: "UTC",
       sheets: [...store.keys()].map(props),
@@ -72,8 +97,9 @@ export function fakeClient(sheets: Record<string, FakeSheet> = {}) {
     }),
     appendColumns: unused,
     ensureGridSize: vi.fn<SheetsClient["ensureGridSize"]>(
-      async (name, { minCols = 0 }) => {
+      async (name, { minRows = 0, minCols = 0 }) => {
         const target = get(name);
+        target.rowCount = Math.max(target.rowCount, minRows);
         target.columnCount = Math.max(target.columnCount, minCols);
         return props(name);
       },

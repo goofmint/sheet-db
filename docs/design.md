@@ -56,6 +56,7 @@ sheet-db/
 │  │  │  ├ errors/         Parse 形式のエラー、例外の変換、OpenAPI のエラースキーマ
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
+│  │  │  ├ do/             シートへの書き込みを直列化する Durable Object
 │  │  │  ├ db/             D1 スキーマ（Drizzle）と接続
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
@@ -133,7 +134,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 |---|---|
 | `type` | `string` `number` `boolean` `date` `array` `object` `pointer` `file` `geopoint` |
 | `required` | 作成時に必須。更新で `Delete` 操作による削除を拒否 |
-| `unique` | シート内で一意（`cache_rows` に対する検索で判定。Durable Object 内で直列化） |
+| `unique` | シート内で一意（Durable Object 内で、シートの最新の内容に対して判定。§5.3） |
 | `default` | 作成時に値が無ければ適用 |
 | `min` / `max` | `number` は値の範囲、`string` は文字数、`array` は要素数 |
 | `format` | `string` に対する正規表現 |
@@ -323,6 +324,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
 
+適用の細則:
+
+- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない。空の `{}` は、マスターキー以外に権限の無い行になる。
+- `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
+- 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
+- `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
+
 ## 4. Parse 互換 API
 
 ### 4.1 共通
@@ -375,7 +384,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
-`objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
+`objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
 オブジェクトを返すエンドポイントは、`packages/server/src/acl/response.ts` の共通関数で行の値をレスポンスに変換する。
 
@@ -383,8 +392,50 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `objectId`、`createdAt`、`updatedAt`、`ACL` は、`keys` / `excludeKeys` の指定にかかわらず返す（Parse 準拠）。日時は ISO 8601 文字列で返す。
 - `keys` と `excludeKeys` の両方に含まれるフィールドは返さない。
 - `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
-- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
-- `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
+- `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`email` と `authData` は本人とマスターキーにだけ返す（Parse Server の `protectedFields` の既定に準拠）。
+
+作成 `POST /classes/:className` は次のように処理する。
+
+- 成功すると 201 で `{ objectId, createdAt }` を返し、`Location` に作成したオブジェクトのパス（`<ベースパス>/classes/<クラス名>/<objectId>`）を設定する。
+- 本文は `Content-Type: application/json` の JSON オブジェクトとする。JSON として解釈できない本文は 142、それ以外の `Content-Type` は 142（HTTP 415）、オブジェクトでない JSON は 111。
+- 作成に権限は要らないが、無効なセッションは匿名として扱わず 209 とする。
+- `_` 始まりのキーは、マスターキー付きでも 105 とする（ACL カラムや `_password_hash` を直接書けないようにするため）。権限は `ACL` で指定し、省略時は §3.3 の既定 ACL を適用する。§4.1 の `_ApplicationId` などは、ルートに届く前に取り除かれるので該当しない。
+- マスターキー付きで指定された `objectId` は、形式（10 文字の英数字）が不正なら 142（文字列でなければ 111）、同じシートで使用済みなら 142 とする。
+- シートが無ければ、書き込みと同じ直列化の中で作成する（§5.3）。`allow_create_sheet_via_api` が false なら 141。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
+
+単体取得 `GET /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
+- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
+- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+
+更新 `PUT /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、本文のキー、行の有無、ACL の順に調べる。返すコードは単体取得と同じで、更新権限の不足も 101 とする。本文が JSON オブジェクトであることは、これらより先に調べる。
+- 権限はキャッシュの行で判定する。シートが未取得なら取り込んでから判定する。その後に行が削除されていた場合は、書き込み時に 101 となる。
+- `_` 始まりのキーは、マスターキー付きでも 105 とする。
+- `ACL` を送ると 9 カラムすべてを置き換える。変更に必要なのは更新権限だけとする（Parse 準拠）。省略時と `null` では変更しない。
+- 成功すると 200 で `{ updatedAt }` を返す。原子操作（`__op`）を指定したフィールドは、適用後の値も返す（Parse 準拠）。`Delete` したフィールドは含めない。読み取り権限が無くても、この値は返す。
+- 本文が `{}` なら `updatedAt` だけを更新する。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
+
+削除 `DELETE /classes/:className/:objectId` は次のように処理する。
+
+- 成功すると 200 で空のオブジェクト `{}` を返す（Parse 準拠）。
+- 調べる順序とエラーは単体取得と同じで、権限は `delete` で判定する。権限の不足は 101 とし、行の有無を明かさない。読み取り権限の有無は問わない。
+- ACL はキャッシュの行で判定し（§5.3）、行の有無は書き込みの直列化の中でシートを読んで確かめ直す。キャッシュに残っていてもシートで空欄になっていれば 101 とするため、同時の DELETE で成功するのは 1 件だけになる。
+- 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
+
+ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
+
+- `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
+- `/logout`: 送られたトークンのセッションだけを失効させ、`{}` を返す。
+- `/users/me`: 本人向けのユーザー情報に、送られたトークンを `sessionToken` として加えて返す（Parse 準拠）。本人の行なので ACL は評価しない。ユーザーが `_Users` に存在しなければ 209。
+- `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
+- `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -392,10 +443,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 ### 4.3 クエリ
 
 - `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
-- 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行して `$in` に展開）。
-- 位置情報: `$nearSphere`（`$maxDistanceInMiles` / `$maxDistanceInKilometers` / `$maxDistanceInRadians`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`geopoint` カラムは `cache_rows` に緯度・経度を展開した列（`geo_<column>_lat` / `_lng`、JSON 仮想列）を持たせ、`$box` は SQL の範囲条件で、距離計算と並び替えは SQL 事前絞り込み後に Worker 内でハバーサイン公式を使って行う。
-- `order`、`limit`（既定 100、上限 1000）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
-- `$relatedTo`、`$text` は 102（InvalidQuery）を返す。
+- 対応演算子: `$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor $select $dontSelect $inQuery $notInQuery`（`$select` 系はサブクエリを先に実行し、`$select` / `$inQuery` を `$in`、`$dontSelect` / `$notInQuery` を `$nin` に展開）。
+- 位置情報: `$nearSphere`（`$maxDistance` / `$maxDistanceInRadians` / `$maxDistanceInMiles` / `$maxDistanceInKilometers`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、それ以外は SQL で候補を絞った後に Worker 内で判定・並べ替えを行う。
+- `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
+- 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$containedBy`: 対応しない。
+  - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
+  - `$eq`: 対応しない。値を直接指定する。
 - ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
@@ -407,8 +462,36 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **型**: 型が違う値は一致しない（`1` と `"1"`、`1` と `true`）。大小比較も同じ型の値だけを対象にする。文字列は大文字小文字を区別し、コードポイント順で比べる。`createdAt` / `updatedAt` には `Date` と ISO 8601 文字列のどちらも使える。
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
+- **`$within.$box`**: `[南西, 北東]` の 2 つの `GeoPoint` を指定し、境界を含む。`GeoPoint` でない値には一致しない。緯度 ±90、経度 ±180 を外れた値や、専用の列への指定は 102 とする。日付変更線はまたがない。南西の緯度・経度が北東より大きい範囲は、エラーにせず何にも一致しない。またぐ範囲は、経度 180 度で 2 つに分けて `$or` で指定する。
+- **`$nearSphere`**: 中心の `GeoPoint` からの距離で絞り込み、近い順に並べる。距離は、地球を球とみなしてハバーサイン公式で求める。半径は 6371 km、3958.8 マイルとする。`GeoPoint` の無い行には一致しない。
+  - 上限の単位は、`$maxDistance` と `$maxDistanceInRadians` がラジアン（中心角）、`$maxDistanceInMiles` がマイル、`$maxDistanceInKilometers` がキロメートル。境界を含む。負の値、2 つ以上の同時指定、`$nearSphere` の無い指定は 102 とする。
+  - 上限を省略すると、距離では絞り込まない。返す件数は他のクエリと同じく `limit`（既定 100）で決まる。
+  - `order` を同時に指定しても無視し、常に距離順とする。Parse Server の PostgreSQL 版と同じ動作で、MongoDB 版（`order` を優先）とは異なる。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
+  - 並び順を 1 つに決めるため、`where` 全体で 1 回だけ使える。`$and` の中には書けるが、`$or` / `$nor` の中では 102 とする。並べ替えの要らない絞り込みには `$geoWithin.$centerSphere` を使う。
+- **`$geoWithin.$centerSphere`**: `[中心, 半径（ラジアン）]`。境界を含む。並び順は変えない。
+- **`$geoWithin.$polygon`**: 3 つ以上の頂点の配列。辺と頂点を含む。始点を最後に繰り返しても、繰り返さなくてもよい。経度を x、緯度を y とする平面上の図形として判定するため、`$box` と同じく日付変更線をまたがない。またぐ範囲は 2 つに分けて `$or` で指定する。`Polygon` 型の値（`{"__type":"Polygon"}`）での指定は 102 とする。
+- **`$geoWithin` の座標**: `GeoPoint` のほか、SDK が送る `[経度, 緯度]` の配列も受け付ける。
+- **位置情報の候補の絞り込み**: 円と多角形は、SQL では図形を囲む緯度・経度の範囲で絞り、Worker が `$regex` と同じ `postFilter` で判定する。円の範囲が日付変更線をまたぐときは経度を 2 つに分け、極を含むときは経度で絞らない。計算誤差で縁の点を取りこぼさないよう、範囲は約 1 m 広げる。`$nor` の中では、範囲による近似が一致する行を落とすため、SQL では絞らない。
 - **`$regex`**: D1 には正規表現の関数が無いため、SQL では一致しうる行に絞るだけにし、Worker が `where` 全体を JavaScript で評価し直す（`postFilter`）。`$or` / `$nor` の中でも使える。`postFilter` があるときは、`skip` / `limit` / `count` を SQL ではなく評価の後に適用する。構文は JavaScript の RegExp に従い、`$options` は `i` / `m` / `x` / `s` に対応する。SDK の `startsWith` などが使う `\Q…\E` も解釈する。処理時間の長い正規表現は個別に検出せず、Workers の CPU 時間の上限に任せる。
-- **エラー**: 不正な形式と未対応の演算子は 102 とする。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+- **エラー**: 不正な形式と未対応の演算子は 102 とする。知らない `$` 始まりのキーも、論理演算子や比較する値の中を含め、どの深さにあっても無視せずに 102 とし、メッセージでそのキーを示す。メッセージにはフィールド名と演算子名だけを含め、値は含めない。
+
+サブクエリの展開は `packages/server/src/query/subqueries.ts` の `rewriteSubqueries()` に集約し、結果を `compileWhere()` に渡す。次の取り決めに従う。
+
+- **形式**: `$inQuery` / `$notInQuery` は `{ className, where }`、`$select` / `$dontSelect` は `{ query: { className, where }, key }`。後者の `where` は省略でき、全行を対象にする。`limit` や `order` などほかのキーは、Parse Server と同じく無視する。`objectId` などの専用の列に `$inQuery` / `$notInQuery` は使えない（102）。
+- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。どちらも本人とマスターキー以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。
+- **存在しないクラス**: 空の結果として扱う。`$in` は何にも一致せず、`$nin` はすべてに一致する。使えないクラス名は 103 とする。
+- **`$select` の値**: 重複を除く。`key` は `a.b` の形でオブジェクトの中も指せる。値の無い行、`null`、比較できない値（配列、オブジェクト、`File`、`GeoPoint` と、比べる専用の列に合わない型）は候補から除く。`null` を含めると、`$dontSelect` が値の無い行をすべて除いてしまうため。`createdAt` / `updatedAt` は `Date` として比べる。
+- **併用**: 同じフィールドに `$in` と `$inQuery` / `$select` を書くと、Parse Server と同じく候補を 1 つの一覧にまとめる（どれかに一致すればよい）。両方を満たす条件は `$and` で書く。`$nin` 側も同様にまとめる。
+- **上限**: 入れ子は 2 段（サブクエリの中のサブクエリ）まで、数は入れ子も含めて 1 クエリに 10 個まで、サブクエリに一致する行は `query_limit_max` までとし、超えたら 102 とする。一致する行を切り詰めると `$notInQuery` などが誤った行を返すため、切り詰めずにエラーにする。候補は 1 つの JSON 配列でバインドするので、D1 のバインド変数の上限には影響しない。
+
+`where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
+
+- **`order`**: カンマ区切りで 10 個まで。`-` を付けると降順になる。フィールド名の規則は `where` と同じで、`_` 始まりは並び順から値を推測できるため 102 とする。`$` 始まり（`$score` など）も 102 とする。`Date` は日時の順に並べる。型が混在するときは、値なし、数値と真偽値（`false` は 0、`true` は 1）、文字列の順とする。値の無いフィールドと `null` は区別せず、昇順では先頭、降順では末尾に置く。同順の行は、昇順・降順のどちらでも行番号順とする。
+- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` は件数だけを取得する指定として `count=1` のときに限り受け付け、`results` を空の配列にする。`count` が無ければ 102 とする。
+- **`skip`**: 省略時は 0。
+- **`count`**: `1` か `true` なら、`skip` / `limit` を適用する前の件数を `count` として返す。`0` か `false` なら省略と同じ。行と件数は 1 つの D1 バッチで読み、食い違わないようにする。
+- **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
+- **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする。それ以外の知らないパラメータは無視する。
 
 ### 4.4 原子操作
 
@@ -465,9 +548,10 @@ CREATE TABLE cache_sheets (
   sheet_name        TEXT PRIMARY KEY,
   columns           TEXT NOT NULL,          -- ヘッダー行の JSON 配列
   row_count         INTEGER NOT NULL,       -- 最終行番号（空欄行含む）
-  fetched_at        INTEGER NOT NULL,
+  fetched_at        INTEGER NOT NULL,       -- 0 は未取得（§5.3）
   expires_at        INTEGER NOT NULL,
-  refresh_started_at INTEGER                -- 二重更新防止
+  refresh_started_at INTEGER,               -- 二重更新防止
+  last_write_at     INTEGER                 -- 行単位の更新を最後に反映した時刻（§5.3）
 );
 
 CREATE TABLE cache_rows (
@@ -503,8 +587,10 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 - **日時が無い行**: 手作業で追加された行などで `createdAt` / `updatedAt` が空、または変換できない場合は、取得時刻で補う。シートには書き戻さないため、再取得のたびに値が変わる。
 - **ACL が無い行**: 空、または変換できない ACL セルは権限なし（0 / `[]`）とする。`default_acl` は適用しない。
 - **`fetched_at`**: シートの読み込みを始めた時刻とする。`expires_at` はこれに TTL を加えた時刻とする。
-- **書き込みとの競合**: 取り込み自体は、読み込み中に行われた書き込み（§5.3）を検知しない。古い内容で上書きしないための調整は呼び出し側で行う。
+- **書き込みとの競合**: 読み込みを始めた後に行単位の更新が反映されていれば、置き換えを見送る（§5.3）。
 - **エラー**: D1 の失敗は `CacheStoreError` に置き換え、シートの内容を含めない。
+
+位置情報のための列や索引は持たない。カラム名はシートごとに自由に決まるため、全シート共通の `cache_rows` に緯度・経度の仮想列や式の索引をあらかじめ定義できない。位置情報の条件（§4.3）は、主キーなどで対象のシートに絞った全行を走査して評価する。スプレッドシートに収まる行数であれば許容できる。
 
 行単位で保持することで、クエリを SQL で実行でき、書き込み時に該当行だけ差し替えられる。
 
@@ -513,7 +599,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 1. `cache_sheets` を引く。
 2. 無ければ同期で Sheets API から全行を取得し、`cache_rows` を置き換えてから応答する。
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
-4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす。
+4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす（後述）。
 
 TTL は設定 `cache_ttl_seconds`（既定 1800）。
 
@@ -527,16 +613,49 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - **シート全体の読み取り**: カラム名と行を 1 つの D1 バッチで読み、再取得と重なっても食い違わないようにする。
 - **行の並び**: 指定が無ければ行番号順とする。指定された並び順で同順になる行も行番号順とし、ページ分割の結果を安定させる。
 - **メタデータ**: 2 行目の型・制約はキャッシュしない。必要な処理（書き込み）はシートから読む。
-- **既知の制約**: 再取得の読み込み中に行われた書き込みは、置き換えで一時的に古い内容へ戻ることがある。正本のシートは影響を受けず、次の再取得で直る。行単位の更新（§5.3）で対処する。
+- **再取得の見送り**: 読み込み中の書き込みにより置き換えを見送ったとき（§5.3）は、失敗と違って `refresh_started_at` を消し、期限切れのまま次の読み取りで再取得する。
+
+Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts` と `packages/server/src/scheduled.ts` に実装し、次の取り決めに従う。
+
+- **有効化**: 既定では無効。`packages/server/wrangler.toml` の `[triggers]` のコメントを外してデプロイすると有効になる。設定キー（§8.3）は設けず、Cron Trigger の有無だけで切り替える。無効に戻すときは `crons = []` としてデプロイする（項目を消すだけでは登録済みの Cron が残る）。
+- **対象**: 取得済みのシートのうち、`expires_at` まで 300 秒以内のもの。期限切れも含む。期限の早い順に、1 回につき 10 枚まで再取得を始め、残りは次回に回す。Cron の間隔を 5 分より長くすると、対象になる前に期限が切れるシートが出る。
+- **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
+- **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。期限の 300 秒前から対象になるため、1 枚あたりの読み取りの間隔は、おおむね TTL から 300 秒を引いた時間を Cron の間隔の倍数に切り上げたものになる。5 分間隔の Cron なら、TTL 1800 秒で 25〜30 分に 1 回、TTL 600 秒で 5〜10 分に 1 回（TTL ごとに最大で約 2 回）。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
+- **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
+- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す。
 
 ### 5.3 書き込みフロー
 
 1. ACL を評価（更新・削除は対象行の最新キャッシュ、キャッシュが無ければ同期取得）。
 2. Durable Object（スプレッドシート単位）へ処理を委譲し、同一シートへの書き込みを直列化する。
-3. 作成: `row_count + 1` の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
+3. 作成: シートの最終行番号（空欄行を含む）+ 1 の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
 4. 更新: 対象 `row_number` の該当セルのみ `values.batchUpdate`。新規カラムがあればヘッダー行を先に拡張。
 5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。
 6. Sheets API 成功後、`cache_rows` の該当行を即時反映して応答する。全体の再取得はしない。
+
+行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。
+
+- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。
+- **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
+- **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
+- **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。
+- **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。
+- **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
+- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
+- **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
+- **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
+- **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
+- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
+- **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。書けない値が含まれていれば、シートも作らない。見出しもデータも無いシートは作成の途中で失敗したものとみなし、同じように見出しから作る。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
+- ACL の評価は行わない。
+
+キャッシュへの反映は `packages/server/src/cache/row.ts` に集約し、次の取り決めに従う。
+
+- **呼び出し**: `SheetWriter` が `afterWrite` で `applyWriteToCache()` を呼ぶ。ルートから呼ぶ必要は無い。渡す値は、変更したカラムだけでなく書き込み後の行全体とする。
+- **反映の内容**: 行の追加・差し替え・削除と、`cache_sheets` の更新（カラム名、最終行番号、`last_write_at`）を 1 つの D1 バッチで行う。行の変換はシート全体の取り込み（§5.1）と同じ。`fetched_at` と `expires_at` は変えないため、書き込みで期限は延びない。
+- **未取得のシート**: 行は保存しない。一部の行だけを入れると、それが全行に見えるためで、次の読み取りがシート全体を取得する。ただし取得との競合を検出できるよう、`fetched_at` を 0 とした `cache_sheets` の行に `last_write_at` だけを記録する。`fetched_at` が 0 のシートは、読み取りでは未取得として扱う。
+- **再取得との競合**: 書き込みより前に読み込みを始めた再取得は、書き込み前の内容を持つおそれがある。`last_write_at` が読み込みの開始時刻以降なら、置き換え全体を取り消して現在のキャッシュを残す。時刻は秒単位で前後を区別できないため、同じ秒の書き込みも競合とみなす。判定は置き換えと同じトランザクションで行う。
+- **最初の取得との競合**: 残すキャッシュが無いため、読めた内容を期限切れとして保存して応答し、次の読み取りで再取得する。先に別の取得が保存していれば、そちらを残す。書き込みが続いても、取得を繰り返して応答が遅れることは無い。
 
 ### 5.4 Sheets API のクォータ
 
@@ -561,7 +680,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 ### 6.1 ID / パスワード
 
 - サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
-- ログイン: `_Users` キャッシュから `username` で検索、ハッシュ照合。失敗時は 101。
+- ログイン: `_Users` キャッシュから `username` または `email` で検索、ハッシュ照合。失敗時は 101。
 - セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
 
 パスワードハッシュの形式:
@@ -572,6 +691,14 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - 形式が不正な保存値は、例外にせず照合失敗として扱う。
 - 空のパスワードはハッシュ化しない（201）。
 
+ログインの照合:
+
+- `username` と `email` は大文字と小文字を区別し、完全一致で検索する。両方が送られたら、両方に一致するユーザーだけを対象とする。どちらも無いか空なら 200、`password` が無いか空なら 201。
+- シートの直接編集で値が重複していれば、行番号の小さい行を使う。
+- ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
+- 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- ログイン時の再ハッシュは行わない。
+
 セッションの扱い:
 
 - トークンは `r:` に、32 バイトの乱数をパディングなしの base64url（43 文字）で表した値を続けたもの（`^r:[A-Za-z0-9_-]{43}$`）。形式が違うトークンは D1 を参照せずに無効とする。
@@ -579,7 +706,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - `expires_at` が現在時刻以前なら無効とする。期限切れの行は検証時に削除し、残りは一括削除（Cron 用）で消す。
 - 失効は行の削除で行い、該当する行が無くてもエラーにしない。検証は毎回 D1 を参照する。
 - トークンが送られてきて無効または期限切れなら 209、セッションが必須の操作でトークンが無ければ 206 を返す。検証は、セッションを使うルートだけが行う（古いトークンを持つクライアントもログインできるようにするため）。
-- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。
+- 有効なマスターキーを伴うリクエストではセッションを要求せず、トークンが送られてきても検証しない。例外は、トークンで対象を決める `/logout`、`/users/me`、`/sessions/me`（§4.2）。
 
 ```sql
 CREATE TABLE sessions (
@@ -705,6 +832,8 @@ CREATE TABLE configs (
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
 
+キャッシュの先回り更新（§5.2）には設定キーが無く、`wrangler.toml` の Cron Trigger の有無で切り替える。
+
 #### 値の保存形式
 
 `configs.value` はキーごとの型に応じて次の文字列で保存する。
@@ -745,7 +874,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 ## 10. 今後の拡張候補
 
-- `Relation` 型、全文検索（`$text`）
+- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
 - Cloud Functions 相当（Workers 上のフック）
 - LiveQuery 相当（Durable Objects + WebSocket）
 - `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）

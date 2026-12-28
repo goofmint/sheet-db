@@ -5,11 +5,11 @@ import type { SheetRow } from "../src/sheets/index.ts";
 /** `_Groups` のキャッシュを、渡した値の行で置き換える関数を返す。 */
 export const groupSeeder =
   (db: Db) =>
-  (
+  async (
     groups: SheetRow["values"][],
     { ttlSeconds = 1800, now = new Date() } = {},
-  ): Promise<void> =>
-    replaceSheetCache(
+  ): Promise<void> => {
+    await replaceSheetCache(
       db,
       {
         sheetName: "_Groups",
@@ -26,3 +26,4 @@ export const groupSeeder =
       },
       { ttlSeconds, now: () => now },
     );
+  };

@@ -14,6 +14,7 @@ import type { CacheContext } from "./read.ts";
 
 const env: Bindings = {
   DB: testEnv.DB,
+  SHEET_WRITER: testEnv.SHEET_WRITER,
   GOOGLE_CLIENT_ID: "dummy-client-id",
   GOOGLE_CLIENT_SECRET: "dummy-client-secret",
   CONFIG_ENCRYPTION_KEY: btoa(
@@ -65,7 +66,11 @@ describe("cacheContextFromHono", () => {
       await expect(ctx.getSheetsClient()).rejects.toThrow(
         new ConfigError("設定 spreadsheet_id が設定されていません"),
       );
-      await setConfig(db, env, "spreadsheet_id", "dummy-spreadsheet");
+    });
+
+    // クライアントの作成は失敗も含めて 1 回だけなので、別のリクエストで確かめる
+    await setConfig(db, env, "spreadsheet_id", "dummy-spreadsheet");
+    await withContext(async (ctx) => {
       await expect(ctx.getSheetsClient()).rejects.toThrow(
         "google_refresh_token",
       );

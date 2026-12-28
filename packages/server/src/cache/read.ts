@@ -1,4 +1,14 @@
-import { and, asc, eq, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  isNull,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { type ConfigEnv, getConfig } from "../config/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
@@ -57,6 +67,8 @@ export interface CacheRowQuery {
 
 const currentDate = ({ now }: CacheContext) => now?.() ?? new Date();
 const toSeconds = (date: Date) => Math.floor(date.getTime() / 1000);
+const isFresh = (ctx: CacheContext, { expiresAt }: CachedSheet) =>
+  toSeconds(currentDate(ctx)) < expiresAt;
 
 /**
  * 再取得の権利を取り、開始時刻（Unix 秒）を返す。取れなければ undefined。
@@ -109,20 +121,23 @@ export async function clearRefreshStarted(
   );
 }
 
-/** シートを取り込む。スプレッドシートに無ければ false。 */
+/** `superseded` は、読み込み中に行が更新されたため、取り込みを見送ったことを表す。 */
+type IngestResult = "ingested" | "superseded" | "missing";
+
+/** スプレッドシートにあれば、シートを取り込む。 */
 async function ingestIfExists(
   ctx: CacheContext,
   sheetName: string,
-): Promise<boolean> {
+): Promise<IngestResult> {
   const { db, env } = ctx;
   const ttlSeconds = await getConfig(db, env, "cache_ttl_seconds");
   const client = await ctx.getSheetsClient();
   try {
-    await ingestSheet(client, db, sheetName, {
+    const { replaced } = await ingestSheet(client, db, sheetName, {
       ttlSeconds,
       now: () => currentDate(ctx),
     });
-    return true;
+    return replaced ? "ingested" : "superseded";
   } catch (error) {
     // シートが無い場合も 400 になるため、他の誤りと区別する
     if (
@@ -132,14 +147,14 @@ async function ingestIfExists(
         ({ title }) => title === sheetName,
       )
     ) {
-      return false;
+      return "missing";
     }
     throw error;
   }
 }
 
 /** 再取得の失敗を記録する。メッセージはシートの内容を含みうるため、種類だけを残す。 */
-function logRefreshFailure(error: unknown): void {
+export function logRefreshFailure(error: unknown): void {
   const kind =
     error instanceof SheetsApiError
       ? `${error.name}: ${error.reason}`
@@ -150,10 +165,18 @@ function logRefreshFailure(error: unknown): void {
 }
 
 /** `waitUntil` に渡す再取得。失敗しても投げず、印を残して間隔を空ける。 */
-async function refresh(ctx: CacheContext, sheetName: string): Promise<void> {
+async function refresh(
+  ctx: CacheContext,
+  sheetName: string,
+  startedAt: number,
+): Promise<void> {
   try {
-    if (!(await ingestIfExists(ctx, sheetName))) {
+    const result = await ingestIfExists(ctx, sheetName);
+    if (result === "missing") {
       await dropSheetCache(ctx.db, sheetName);
+    } else if (result === "superseded") {
+      // 失敗ではないので、間隔を空けずに次の読み取りで再取得する
+      await clearRefreshStarted(ctx.db, sheetName, startedAt);
     }
   } catch (error) {
     logRefreshFailure(error);
@@ -170,7 +193,7 @@ export async function startSheetRefresh(
 ): Promise<boolean> {
   const startedAt = await markRefreshStarted(ctx.db, cached, currentDate(ctx));
   if (startedAt === undefined) return false;
-  ctx.waitUntil(refresh(ctx, cached.sheetName));
+  ctx.waitUntil(refresh(ctx, cached.sheetName, startedAt));
   return true;
 }
 
@@ -185,7 +208,7 @@ export async function ensureSheetCache(
 ): Promise<EnsuredSheet | undefined> {
   const cached = await getCachedSheet(ctx.db, sheetName);
   if (cached) {
-    const fresh = toSeconds(currentDate(ctx)) < cached.expiresAt;
+    const fresh = isFresh(ctx, cached);
     let refreshing = false;
     if (!fresh) {
       try {
@@ -198,12 +221,22 @@ export async function ensureSheetCache(
     return { cached, fresh, refreshing };
   }
 
-  if (!(await ingestIfExists(ctx, sheetName))) return undefined;
+  // 見送られた場合も、同時に取得した別の要求のキャッシュがある
+  if ((await ingestIfExists(ctx, sheetName)) === "missing") return undefined;
   const ingested = await getCachedSheet(ctx.db, sheetName);
   // 取り込んだ直後に別の要求が削除した
   if (!ingested) throw new CacheStoreError();
-  return { cached: ingested, fresh: true, refreshing: false };
+  // 取得中に書き込みがあれば、期限切れとして保存されている
+  return {
+    cached: ingested,
+    fresh: isFresh(ctx, ingested),
+    refreshing: false,
+  };
 }
+
+// 生の SQL に OR があっても他のシートに及ばないよう、括弧で囲む
+const inSheet = (sheetName: string, where: SQL | undefined) =>
+  and(eq(cacheRows.sheetName, sheetName), where && sql`(${where})`);
 
 function selectRows(
   db: Db,
@@ -214,8 +247,7 @@ function selectRows(
     db
       .select()
       .from(cacheRows)
-      // 生の SQL に OR があっても他のシートに及ばないよう、括弧で囲む
-      .where(and(eq(cacheRows.sheetName, sheetName), where && sql`(${where})`))
+      .where(inSheet(sheetName, where))
       .orderBy(...orderBy, asc(cacheRows.rowNumber))
       // SQLite の OFFSET は LIMIT が無いと構文エラーになる
       .limit(limit ?? Number.MAX_SAFE_INTEGER)
@@ -230,6 +262,27 @@ export async function queryCacheRows(
   query?: CacheRowQuery,
 ): Promise<CacheRow[]> {
   return guard(selectRows(db, sheetName, query));
+}
+
+/**
+ * `queryCacheRows()` の結果に、`limit` / `offset` を適用する前の件数を付けて返す。
+ * 間に再取得が済んでも食い違わないよう、同じトランザクションで読む。
+ */
+export async function queryCacheRowsWithCount(
+  db: Db,
+  sheetName: string,
+  query: CacheRowQuery = {},
+): Promise<{ rows: CacheRow[]; count: number }> {
+  const [rows, counted] = await guard(
+    db.batch([
+      selectRows(db, sheetName, query),
+      db
+        .select({ count: count() })
+        .from(cacheRows)
+        .where(inSheet(sheetName, query.where)),
+    ]),
+  );
+  return { rows, count: counted[0]?.count ?? 0 };
 }
 
 /** シートの全行を行番号順に返す。 */

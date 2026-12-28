@@ -10,6 +10,8 @@ import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { auth } from "./routes/auth.ts";
+import { classes } from "./routes/classes.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
@@ -43,6 +45,8 @@ export function createParseApi() {
     },
   );
   api.use(parseAuth);
+  api.route("/", auth);
+  api.route("/", classes);
   return api;
 }
 
@@ -59,6 +63,7 @@ function executionContextOf(c: Context<AppEnv>): ExecutionContext | undefined {
  * Parse 互換 API をベースパスにマウントする。
  * `_method` による上書きはルートの選択より前に反映する必要があるため、
  * リクエストを組み立て直してから `api` に渡す。
+ * ルートが `/` 始まりの `Location` を返したら、ベースパスを付ける。
  */
 export function mountParseApi(
   app: OpenAPIHono<AppEnv>,
@@ -71,6 +76,11 @@ export function mountParseApi(
     const url = new URL(c.req.url);
     url.pathname = url.pathname.slice(basePath.length) || "/";
     const request = await normalizeBodyTransport(c.req.raw, url);
-    return api.fetch(request, c.env, executionContextOf(c));
+    const response = await api.fetch(request, c.env, executionContextOf(c));
+    const location = response.headers.get("location");
+    if (location?.startsWith("/")) {
+      response.headers.set("location", `${basePath}${location}`);
+    }
+    return response;
   });
 }
