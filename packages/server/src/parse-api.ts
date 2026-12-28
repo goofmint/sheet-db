@@ -12,6 +12,8 @@ import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { classes } from "./routes/classes.ts";
+import { emailPages } from "./routes/email-pages.ts";
+import { email } from "./routes/email.ts";
 import { files } from "./routes/files.ts";
 import { users } from "./routes/users.ts";
 
@@ -46,8 +48,10 @@ export function createParseApi() {
       description: "マスターキー。ACL をバイパスする。",
     },
   );
+  api.route("/", emailPages);
   api.use(parseAuth);
   api.route("/", auth);
+  api.route("/", email);
   api.route("/", users);
   api.route("/", classes);
   api.route("/", files);

@@ -33,7 +33,7 @@ describe("DB スキーマ", () => {
     [
       "email_tokens",
       emailTokens,
-      ["token", "user_object_id", "kind", "expires_at"],
+      ["token", "user_object_id", "kind", "email", "expires_at"],
     ],
     [
       "cache_sheets",
@@ -74,7 +74,7 @@ describe("DB スキーマ", () => {
     expect(columnNames(table)).toEqual(columns);
   });
 
-  it("NULL を許すのは cache_sheets の再取得と書き込みの時刻だけ", () => {
+  it("NULL を許すのはメールトークンの宛先と、cache_sheets の再取得と書き込みの時刻だけ", () => {
     const tables: SQLiteTable[] = [
       configs,
       sessions,
@@ -87,7 +87,7 @@ describe("DB スキーマ", () => {
       .filter((c) => !c.notNull)
       .map((c) => c.name);
 
-    expect(nullable).toEqual(["refresh_started_at", "last_write_at"]);
+    expect(nullable).toEqual(["email", "refresh_started_at", "last_write_at"]);
   });
 
   it("cache_rows の主キーは sheet_name と object_id の複合キー", () => {

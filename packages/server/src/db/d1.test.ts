@@ -24,19 +24,23 @@ describe("マイグレーション適用後の D1", () => {
   it.each(["reset", "verify"])(
     "email_tokens.kind に %s を保存できる",
     async (kind) => {
-      await env.DB.prepare("INSERT INTO email_tokens VALUES (?, ?, ?, ?)")
+      await env.DB.prepare(
+        "INSERT INTO email_tokens (token, user_object_id, kind, expires_at) VALUES (?, ?, ?, ?)",
+      )
         .bind("t1", "u1", kind, 1000)
         .run();
 
       expect(await db.select().from(emailTokens)).toEqual([
-        { token: "t1", userObjectId: "u1", kind, expiresAt: 1000 },
+        { token: "t1", userObjectId: "u1", kind, email: null, expiresAt: 1000 },
       ]);
     },
   );
 
   it("email_tokens.kind の CHECK 制約が不正な値を拒否する", async () => {
     await expect(
-      env.DB.prepare("INSERT INTO email_tokens VALUES (?, ?, ?, ?)")
+      env.DB.prepare(
+        "INSERT INTO email_tokens (token, user_object_id, kind, expires_at) VALUES (?, ?, ?, ?)",
+      )
         .bind("t1", "u1", "invalid", 1000)
         .run(),
     ).rejects.toThrow(/CHECK constraint failed/);
