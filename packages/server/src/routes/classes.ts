@@ -3,15 +3,18 @@ import {
   aclToColumns,
   assertCan,
   fromCacheRow,
+  loadDefaultAcl,
   mergeAclColumns,
   normalizeAcl,
   principalFromContext,
+  resolveCreateAcl,
   splitAclColumns,
   toParseObject,
   userToParseObject,
 } from "../acl/index.ts";
 import { createCacheReader } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
+import { createDb } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 import {
   errorResponse,
@@ -21,7 +24,8 @@ import {
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
-import { isValidObjectId } from "../parse/index.ts";
+import { resolveSession } from "../middleware/session.ts";
+import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
 import { cacheContextFromHono } from "./_context.ts";
 
@@ -58,11 +62,13 @@ const fieldListSchema = z
   });
 
 // 形式の誤りは 142 ではなく Parse と同じ 103 / 101 にするため、ハンドラで検証する
-const ObjectParamsSchema = z.object({
+const ClassParamsSchema = z.object({
   className: z.string().openapi({
     description: "クラス名（シート名）",
     example: "GameScore",
   }),
+});
+const ObjectParamsSchema = ClassParamsSchema.extend({
   objectId: z.string().openapi({ example: "Ed1nuqPvcm" }),
 });
 
@@ -108,6 +114,48 @@ const getObjectRoute = createRoute({
     400: errorResponse(103, 111, 209),
     403: errorResponse(119),
     404: errorResponse(101),
+    500: errorResponse(1),
+  },
+});
+
+const CreateObjectSchema = z.record(z.string(), z.unknown()).openapi({
+  description:
+    "保存するフィールドと、任意の `ACL`。`createdAt` と `updatedAt` は無視する",
+  example: { score: 1337, ACL: { "*": { read: true } } },
+});
+
+const CreatedObjectSchema = z.object({
+  objectId: z.string().openapi({ example: "Ed1nuqPvcm" }),
+  createdAt: z.string().openapi({ example: "2026-12-28T00:00:00.000Z" }),
+});
+
+const createObjectRoute = createRoute({
+  method: "post",
+  path: "/classes/{className}",
+  summary: "オブジェクトの作成",
+  description:
+    "クラスのシートやフィールドのカラムが無ければ、設定で禁止されていない限り追加する。`objectId` の指定にはマスターキーが必要。",
+  request: {
+    params: ClassParamsSchema,
+    body: {
+      required: true,
+      content: { "application/json": { schema: CreateObjectSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description: "作成したオブジェクトの ID と作成日時",
+      headers: z.object({
+        Location: z.string().openapi({
+          description: "作成したオブジェクトのパス",
+          example: "/parse/classes/GameScore/Ed1nuqPvcm",
+        }),
+      }),
+      content: { "application/json": { schema: CreatedObjectSchema } },
+    },
+    400: errorResponse(103, 105, 111, 119, 141, 142, 209),
+    403: errorResponse(119),
+    415: errorResponse(142),
     500: errorResponse(1),
   },
 });
@@ -170,9 +218,21 @@ const deleteObjectRoute = createRoute({
 });
 
 /** ACL カラムや `_password_hash` を、クライアントから直接書けないようにする。 */
-function assertNoReservedKeys(fields: Readonly<Record<string, unknown>>): void {
+export function assertNoReservedKeys(
+  fields: Readonly<Record<string, unknown>>,
+): void {
   const name = Object.keys(fields).find((key) => key.startsWith("_"));
   if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
+}
+
+/** クライアントが指定した objectId を検証する。マスターキーが無ければ 105。 */
+function parseCustomObjectId(value: unknown, isMaster: boolean): string {
+  if (!isMaster) {
+    throw invalidKeyName("objectId is an invalid field name.");
+  }
+  // エラーに項目名を含めるため、オブジェクトとして検証する
+  return z.object({ objectId: objectIdSchema }).parse({ objectId: value })
+    .objectId;
 }
 
 /** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
@@ -191,6 +251,50 @@ function operationResults(
 /** `/classes` 配下のルート。 */
 export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
+});
+
+classes.openapi(createObjectRoute, async (c) => {
+  const { className } = c.req.valid("param");
+  const sheetName = sheetNameOf(className);
+  // TODO(T3-10): `_User` はサインアップ、`_Role` はグループ作成の処理に渡す
+  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  // 作成に権限は要らないが、無効なセッションは匿名として扱わない
+  await resolveSession(c);
+
+  const { ACL: bodyAcl, objectId, ...fields } = c.req.valid("json");
+  assertNoReservedKeys(fields);
+  const customId =
+    objectId === undefined
+      ? undefined
+      : parseCustomObjectId(objectId, c.var.parse.isMaster);
+
+  const db = createDb(c.env.DB);
+  const [defaultAcl, allowAddColumn, allowCreateSheet, writer] =
+    await Promise.all([
+      loadDefaultAcl(db, c.env),
+      getConfig(db, c.env, "allow_add_column_via_api"),
+      getConfig(db, c.env, "allow_create_sheet_via_api"),
+      getSheetWriter(c.env),
+    ]);
+  const acl = resolveCreateAcl({ bodyAcl, sheetName, defaultAcl });
+  const { objectId: createdId, values } = await writer.createRow(
+    sheetName,
+    mergeAclColumns(fields, acl),
+    {
+      allowAddColumn,
+      allowCreateSheet,
+      ...(customId !== undefined && { objectId: customId }),
+    },
+  );
+
+  c.header("Location", `/classes/${className}/${createdId}`);
+  return c.json(
+    CreatedObjectSchema.parse({
+      objectId: createdId,
+      createdAt: values.createdAt,
+    }),
+    201,
+  );
 });
 
 classes.openapi(updateObjectRoute, async (c) => {

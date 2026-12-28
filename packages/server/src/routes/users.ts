@@ -4,7 +4,6 @@ import {
   errorResponse,
   handleValidation,
   invalidEmailAddress,
-  invalidKeyName,
   operationForbidden,
   passwordMissing,
   unsupportedService,
@@ -13,6 +12,7 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signUp } from "../users/signup.ts";
 import { cacheContextFromHono } from "./_context.ts";
+import { assertNoReservedKeys } from "./classes.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
 const SignUpSchema = z
@@ -88,11 +88,7 @@ export const users = new OpenAPIHono<ParseEnv>({
     ...fields
   } = c.req.valid("json");
 
-  // ACL カラムや `_password_hash` を、クライアントから直接書けないようにする
-  const reserved = Object.keys(fields).find((key) => key.startsWith("_"));
-  if (reserved !== undefined) {
-    throw invalidKeyName(`Invalid key name: ${reserved}`);
-  }
+  assertNoReservedKeys(fields);
   // TODO(T6-6): Auth0 の `authData` によるサインアップとログイン
   if (authData !== undefined && authData !== null) throw unsupportedService();
   if (!username) throw usernameMissing();

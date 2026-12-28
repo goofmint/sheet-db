@@ -12,6 +12,7 @@ export interface SheetWriterClient {
   /**
    * オブジェクトを作成する。メタデータの検証、既定値、`objectId`、日時の付与を含む。
    * `values` には ACL カラムを含められる。クライアントが送った予約キーは事前に除くこと。
+   * シートが無ければ `allowCreateSheet` に従って作成し、許可されていなければ 141。
    */
   createRow(
     sheetName: string,
