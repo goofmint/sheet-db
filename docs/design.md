@@ -364,6 +364,13 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
 - `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
 
+単体取得 `GET /classes/:className/:objectId` は次のように処理する。
+
+- クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
+- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
+- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
