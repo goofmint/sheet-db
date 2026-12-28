@@ -202,13 +202,14 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 |---|---|
 | `username` | `{"type":"string","required":true,"unique":true}` |
 | `email` | `{"type":"string","unique":true}` |
-| `emailVerified` | `{"type":"boolean","default":false}` |
+| `emailVerified` | `{"type":"boolean"}` |
 | `_password_hash` | `{"type":"string"}` |
-| `authData` | `{"type":"object"}` |
+| `authData` | `{"type":"object","unique":true}` |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
+- `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
 - `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
-- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。同じ `sub` のユーザーが重複しないよう、一意とする。以前の版で作ったシートの 2 行目に `"unique":true` が無ければ、手作業で加える（既存のメタデータは自動では変更しない。§2.1）。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
@@ -319,6 +320,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 欠けている、または型の合わない ACL カラムはその主体の権限なしとし、残りの主体の判定は続ける。
 - 評価する主体（マスターキーの有無、ユーザー、所属グループ）はリクエスト内で 1 度だけ解決する。マスターキー付きと匿名のリクエストでは、グループ所属を解決しない。
 - 単体操作の拒否は、行が存在しない場合と同じ 101（HTTP 404）とし、行の存在を漏らさない。
+- クエリでは同じ判定を SQL の条件で行う（§4.3）。評価器と SQL の結果は一致させる。
 
 ### 3.3 新規オブジェクトの既定 ACL
 
@@ -326,10 +328,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 適用の細則:
 
-- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない。空の `{}` は、マスターキー以外に権限の無い行になる。
+- `ACL` が送られた場合はそれだけを使い、既定 ACL と結合しない（`_Users` の本人の権限を除く）。空の `{}` は、マスターキー以外に権限の無い行になる。
 - `ACL: null` は、`ACL` が無い場合と同じ扱いにする（Parse Server 準拠）。
 - 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
 - `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
+- `_Users` の作成で `ACL` が送られた場合は、`{}` や本人の権限を外す指定であっても、本人の `read` / `write` を必ず加える（Parse Server 準拠）。本人以外は送られた内容だけを使い、public read は補わない。
 - `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
 
 ## 4. Parse 互換 API
@@ -411,6 +414,17 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
 
+サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
+
+- 成功すると 201 で `{ objectId, createdAt, sessionToken }` を返す。メールが未確認のためログインできないユーザー（§6.1）には `sessionToken` を返さない。`Location` に作成したユーザーのパス（`<ベースパス>/users/<objectId>`）を設定する。
+- `_` 始まりのキーは、マスターキー付きでも 105 とする。権限は `ACL` で指定する（§3.3）。その他のフィールドは保存し、カラムが無ければ `allow_add_column_via_api` に従って追加する。
+- `objectId` の指定は `/classes` での作成と同じ扱いとする。マスターキーが無ければ 105、形式が不正なら 142（文字列でなければ 111）、使用済みなら 142。
+- `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
+- `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
+- `emailVerified` には真偽値か `null`（指定なしと同じ）だけを受け付け、原子操作を含むその他の値は 111 とする。マスターキー付きの場合だけ指定でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
+- `authData.auth0` があれば、`username`、`password`、`email` を使わずに Auth0 で認証する（§6.2）。一致するユーザーがいれば、200 で本人向けのユーザー情報と `sessionToken` を返す。いなければ作成し、上の 201 の応答に `username` を加えて返す。空の `authData`（`{}`）と `null` は指定なしとして扱う。
+- セッショントークンが送られてきても検証しない。
+
 更新 `PUT /classes/:className/:objectId` は次のように処理する。
 
 - クラス名、`objectId` の形式、セッション、本文のキー、行の有無、ACL の順に調べる。返すコードは単体取得と同じで、更新権限の不足も 101 とする。本文が JSON オブジェクトであることは、これらより先に調べる。
@@ -451,7 +465,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `$containedBy`: 対応しない。
   - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
   - `$eq`: 対応しない。値を直接指定する。
-- ACL フィルタは SQL の WHERE に組み込む（`_public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。
+- ACL フィルタは SQL の WHERE に組み込む（`public_read = 1 OR users_read に自分 OR groups_read に所属グループ`）。条件は `packages/server/src/acl/sql.ts` の `aclReadFilterSql()` が作る。
+  - マスターキーでは条件を付けない。匿名では `public_read = 1` だけにする。
+  - 配列のカラムは `json_each` で展開して比べる。NULL、壊れた JSON、配列以外の値、文字列でない要素は権限なしとし、クエリ全体をエラーにしない。
+  - バインド変数は、ユーザーの objectId と、所属グループ名をまとめた JSON 配列の最大 2 個とする。
+  - 更新・削除用の `aclWriteFilterSql()` もあるが、キャッシュは古いことがあるため、事前の確認にだけ使う。
 
 `where` の変換は `packages/server/src/query/where.ts` に集約し、次の取り決めに従う。
 
@@ -527,6 +545,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | 105 | 不正なキー名 |
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
+| 125 | メールアドレスの形式が不正 |
 | 141 | 設定によりシート作成が禁止されている |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
@@ -657,7 +676,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。
 - **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
 - **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
-- **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。
+- **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
 - **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。操作ごとの結果とエラーは §4.4 を参照。
@@ -698,7 +717,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 
 ### 6.1 ID / パスワード
 
-- サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す。
+- サインアップ: `username` 一意チェック（`_Users` キャッシュ）、PBKDF2-SHA256（反復 100,000 以上、ランダムソルト）でハッシュ化し `_Users` に行を追加。セッションを発行して返す（メールの確認が必要なユーザーを除く）。
 - ログイン: `_Users` キャッシュから `username` または `email` で検索、ハッシュ照合。失敗時は 101。
 - セッション: ランダム 32 バイトを `r:` プレフィックス付きで発行。D1 `sessions` に保存。有効期限は設定 `session_ttl_seconds`（既定 1 年）。
 
@@ -709,6 +728,15 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - 照合は 1,000〜1,000,000 回の保存値を受け付ける。上限は、壊れた保存値による過大な計算を防ぐためのもの。ランタイムの上限を超える値（現在の Workers では 100,000 回超）は、パスワードの不一致と区別できるよう、照合失敗ではなく例外（`PasswordHashError`、API では内部エラー）にする。照合に成功し、反復回数が既定値未満なら再ハッシュが必要と判定する。
 - 形式が不正な保存値は、例外にせず照合失敗として扱う。
 - 空のパスワードはハッシュ化しない（201）。
+
+サインアップの手順:
+
+- 設定の読み出し → 重複の確認 → パスワードのハッシュ化 → 行の書き込み → 確認メールの送信またはセッションの発行、の順に行う。設定の誤りやパスワードのハッシュ化の失敗で、行だけが残ることは無い。
+- 重複は、大文字と小文字を区別した完全一致で判定する。`username` は 202、`email` は 203 とし、両方が重複していれば 202 を返す。
+- キャッシュで見つからない重複（同時のサインアップ、キャッシュに未反映のシートの編集）は、書き込み時の `unique` の判定（§5.3 の 142）で検出し、同じ 202 / 203 に変換する。このとき両方が重複していれば、シートで左にあるカラムのコードを返す（既定の並びでは 202）。`_Users` の 2 行目から `unique` を外すと、この検出は働かない。
+- `emailVerified` は、`verify_user_emails` が true で `email` があるときだけ FALSE にし、それ以外は空欄にする。
+- `verify_user_emails` が true で `emailVerified` が FALSE のユーザーには、マスターキーで FALSE を指定した場合も含めて、セッションを発行しない（Parse Server の `preventLoginWithUnverifiedEmail: true` に準拠）。サインアップで得たセッションで、ログイン時の 205 を回避できないようにするため。確認後にログインしてセッションを得る。それ以外のユーザーには発行する。
+- セッションの発行に失敗した場合は、作成済みの行を残して内部エラーにする。同じ内容で再送すると 202 になるが、ログインはできる。
 
 ログインの照合:
 
@@ -743,6 +771,31 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
 - Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
 
+設定:
+
+- `auth0_domain` はスキームやパスを含まないホスト名（例 `tenant.us.auth0.com`、カスタムドメインも可）、`auth0_client_id` はクライアントが使う Auth0 アプリケーションの Client ID とする。ID トークンの `aud` は Client ID なので、Auth0 の API（audience）の登録は不要。サーバーは Auth0 のコールバックを受けず、クライアントシークレットも使わない。
+- どちらか一方でも未設定なら 252。`auth0` 以外のプロバイダーが `authData` に含まれていても、無視せずに 252 とする。
+- 照合に使うのは `sub` だけで、発行元は保存しない。別のテナントに切り替えるときは、既存のユーザーの移行が必要になる。
+
+トークンの検証（`packages/server/src/auth/auth0.ts`）:
+
+- 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
+- `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
+- 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得（失敗を含む）から 30 秒未満なら取得しない。取得中の Promise はリクエスト間で共有できないため、同時に届いたリクエストはそれぞれ取得することがある。この間隔は有効な鍵を保持している間だけ適用し、鍵が無いか期限切れなら、一時的な障害から早く復旧できるようリクエストごとに取得を試みる。リダイレクトには従わない。
+- JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
+
+ログインと作成（`packages/server/src/users/auth0.ts`）:
+
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。
+- 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。マスターキー付きの `emailVerified` も使わない。確認メールは送らず、常にセッションを発行する。
+- ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
+- `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
+- `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
+
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
@@ -754,6 +807,8 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
+- 確認メールのトークンの有効期限も 1 時間とする。リンクは `<public_url>/apps/:appId/verify_email?token=…` で、`public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。`app_name` が未設定なら、本文では `SheetDB` とする。
+- サインアップの確認メールは、行を作成した後に `waitUntil` で送る。`public_url` の未設定や送信の失敗はログに残すだけで、サインアップは成功として応答する。ユーザーは `POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
 
 ```sql

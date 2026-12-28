@@ -21,3 +21,12 @@ export class SessionStoreError extends Error {
     super("セッションを操作できません");
   }
 }
+
+/** Auth0 の公開鍵（JWKS）を取得できないか、内容が不正なことを表す。 */
+export class Auth0JwksError extends Error {
+  override readonly name = "Auth0JwksError";
+
+  constructor() {
+    super("Auth0 の公開鍵を取得できません");
+  }
+}

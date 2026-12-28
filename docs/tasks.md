@@ -66,7 +66,7 @@
 - [x] T4-1 Parse `ACL` オブジェクトと ACL カラムの相互変換を実装する（`write` → update + delete、片方のみの場合の拡張キー返却、`role:` プレフィックス。設計 §3.1）
 - [x] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
 - [x] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
-- [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
+- [x] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
 - [x] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
 - [x] T4-6 マスターキーの検証（タイミング安全な比較）と ACL バイパスを実装する（設計 §6.4）
 - [x] T4-7 レスポンスから `_` 始まりカラムと `_password_hash` を除外し、`ACL` オブジェクトとして返す処理を実装する
@@ -86,10 +86,10 @@
 
 - [x] T6-1 パスワードハッシュ（PBKDF2-SHA256、反復 100,000 以上、ランダムソルト、`pbkdf2-sha256$…` 形式）を実装する（設計 §6.1）
 - [x] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
-- [ ] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
+- [x] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
 - [x] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
 - [ ] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
-- [ ] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
+- [x] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
 - [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
 - [ ] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
 - [x] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）

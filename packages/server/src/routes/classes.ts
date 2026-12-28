@@ -221,13 +221,15 @@ const deleteObjectRoute = createRoute({
 });
 
 /** ACL カラムや `_password_hash` を、クライアントから直接書けないようにする。 */
-function assertNoReservedKeys(fields: Readonly<Record<string, unknown>>): void {
+export function assertNoReservedKeys(
+  fields: Readonly<Record<string, unknown>>,
+): void {
   const name = Object.keys(fields).find((key) => key.startsWith("_"));
   if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
 }
 
 /** クライアントが指定した objectId を検証する。マスターキーが無ければ 105。 */
-function parseCustomObjectId(value: unknown, isMaster: boolean): string {
+export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
   if (!isMaster) {
     throw invalidKeyName("objectId is an invalid field name.");
   }
