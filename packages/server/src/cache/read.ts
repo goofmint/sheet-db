@@ -138,6 +138,17 @@ async function ingestIfExists(
   }
 }
 
+/** 再取得の失敗を記録する。メッセージはシートの内容を含みうるため、種類だけを残す。 */
+function logRefreshFailure(error: unknown): void {
+  const kind =
+    error instanceof SheetsApiError
+      ? `${error.name}: ${error.reason}`
+      : error instanceof Error
+        ? error.name
+        : "unknown";
+  console.error(`キャッシュの再取得に失敗しました (${kind})`);
+}
+
 /** `waitUntil` に渡す再取得。失敗しても投げず、印を残して間隔を空ける。 */
 async function refresh(ctx: CacheContext, sheetName: string): Promise<void> {
   try {
@@ -145,14 +156,7 @@ async function refresh(ctx: CacheContext, sheetName: string): Promise<void> {
       await dropSheetCache(ctx.db, sheetName);
     }
   } catch (error) {
-    // メッセージはシートの内容を含みうるため、種類だけを残す
-    const kind =
-      error instanceof SheetsApiError
-        ? `${error.name}: ${error.reason}`
-        : error instanceof Error
-          ? error.name
-          : "unknown";
-    console.error(`キャッシュの再取得に失敗しました (${kind})`);
+    logRefreshFailure(error);
   }
 }
 
@@ -182,7 +186,15 @@ export async function ensureSheetCache(
   const cached = await getCachedSheet(ctx.db, sheetName);
   if (cached) {
     const fresh = toSeconds(currentDate(ctx)) < cached.expiresAt;
-    const refreshing = !fresh && (await startSheetRefresh(ctx, cached));
+    let refreshing = false;
+    if (!fresh) {
+      try {
+        refreshing = await startSheetRefresh(ctx, cached);
+      } catch (error) {
+        // 再取得を始められなくても、読めた内容は返す
+        logRefreshFailure(error);
+      }
+    }
     return { cached, fresh, refreshing };
   }
 
@@ -193,13 +205,12 @@ export async function ensureSheetCache(
   return { cached: ingested, fresh: true, refreshing: false };
 }
 
-/** キャッシュの行を検索する。鮮度は確かめないため、先に `ensureSheetCache()` を呼ぶ。 */
-export async function queryCacheRows(
+function selectRows(
   db: Db,
   sheetName: string,
   { where, orderBy = [], limit, offset }: CacheRowQuery = {},
-): Promise<CacheRow[]> {
-  return guard(
+) {
+  return (
     db
       .select()
       .from(cacheRows)
@@ -208,8 +219,17 @@ export async function queryCacheRows(
       .orderBy(...orderBy, asc(cacheRows.rowNumber))
       // SQLite の OFFSET は LIMIT が無いと構文エラーになる
       .limit(limit ?? Number.MAX_SAFE_INTEGER)
-      .offset(offset ?? 0),
+      .offset(offset ?? 0)
   );
+}
+
+/** キャッシュの行を検索する。鮮度は確かめないため、先に `ensureSheetCache()` を呼ぶ。 */
+export async function queryCacheRows(
+  db: Db,
+  sheetName: string,
+  query?: CacheRowQuery,
+): Promise<CacheRow[]> {
+  return guard(selectRows(db, sheetName, query));
 }
 
 /** シートの全行を行番号順に返す。 */
@@ -246,12 +266,20 @@ export interface CacheReader {
 export function createCacheReader(ctx: CacheContext): CacheReader {
   return {
     async getSheet(sheetName) {
-      const ensured = await ensureSheetCache(ctx, sheetName);
-      if (!ensured) return undefined;
-      return {
-        columns: ensured.cached.columns,
-        rows: await getSheetRowsFromCache(ctx.db, sheetName),
-      };
+      if (!(await ensureSheetCache(ctx, sheetName))) return undefined;
+      // 間に再取得が済んでもカラム名と行が食い違わないよう、同じトランザクションで読む
+      const [[state], rows] = await guard(
+        ctx.db.batch([
+          ctx.db
+            .select({ columns: cacheSheets.columns })
+            .from(cacheSheets)
+            .where(eq(cacheSheets.sheetName, sheetName)),
+          selectRows(ctx.db, sheetName),
+        ]),
+      );
+      // 用意した直後に別の要求が削除した。空のシートと取り違えないようエラーにする
+      if (!state) throw new CacheStoreError();
+      return { columns: state.columns, rows };
     },
     async getObject(sheetName, objectId) {
       if (!(await ensureSheetCache(ctx, sheetName))) return undefined;

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { desc, eq, sql } from "drizzle-orm";
+import { sqliteTable } from "drizzle-orm/sqlite-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { setConfig } from "../config/index.ts";
@@ -321,16 +322,69 @@ describe("queryCacheRows", () => {
   });
 });
 
-it("取り込み直後にキャッシュが消えたら CacheStoreError にする", async () => {
-  const { ctx } = setup();
-  const racing = Object.create(db) as typeof db;
-  racing.batch = (async (statements: Parameters<typeof db.batch>[0]) => {
-    const result = await db.batch(statements);
-    await dropSheetCache(db, "Todo");
-    return result;
-  }) as unknown as typeof db.batch;
+describe("他の要求と競合したとき", () => {
+  /** `batch` の前後に処理を挟んだ Db。 */
+  function withBatchHook(hook: {
+    before?: () => Promise<unknown>;
+    after?: () => Promise<unknown>;
+  }) {
+    const hooked = Object.create(db) as typeof db;
+    hooked.batch = (async (statements: Parameters<typeof db.batch>[0]) => {
+      await hook.before?.();
+      const result = await db.batch(statements);
+      await hook.after?.();
+      return result;
+    }) as unknown as typeof db.batch;
+    return hooked;
+  }
 
-  await expect(
-    ensureSheetCache({ ...ctx, db: racing }, "Todo"),
-  ).rejects.toThrow(CacheStoreError);
+  it("取り込み直後にキャッシュが消えたらエラーにする", async () => {
+    const { ctx } = setup();
+    const hooked = withBatchHook({ after: () => dropSheetCache(db, "Todo") });
+
+    await expect(
+      ensureSheetCache({ ...ctx, db: hooked }, "Todo"),
+    ).rejects.toThrow(CacheStoreError);
+  });
+
+  it("行を読む前にキャッシュが消えたら、空にせずエラーにする", async () => {
+    const { ctx } = setup();
+    await ensureSheetCache(ctx, "Todo");
+    const hooked = withBatchHook({ before: () => dropSheetCache(db, "Todo") });
+
+    await expect(
+      createCacheReader({ ...ctx, db: hooked }).getSheet("Todo"),
+    ).rejects.toThrow(CacheStoreError);
+  });
+
+  it("行を読む前に置き換わったら、カラム名も新しいものを返す", async () => {
+    const { ctx } = setup();
+    await ensureSheetCache(ctx, "Todo");
+    const hooked = withBatchHook({
+      before: () =>
+        db.update(cacheSheets).set({ columns: ["objectId", "new"] }),
+    });
+
+    expect(
+      (await createCacheReader({ ...ctx, db: hooked }).getSheet("Todo"))
+        ?.columns,
+    ).toEqual(["objectId", "new"]);
+  });
+
+  it("再取得の権利を取る更新が失敗しても、読めた内容を返す", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = setup();
+    await t.reader.getSheet("Todo");
+    t.advance(TTL);
+    const hooked = Object.create(db) as typeof db;
+    hooked.update = () => db.update(sqliteTable("no_such_table", {}) as never);
+
+    const reader = createCacheReader({ ...t.ctx, db: hooked });
+
+    expect(titlesOf((await reader.getSheet("Todo"))?.rows)).toEqual(["a", "b"]);
+    expect(t.pending).toEqual([]);
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "キャッシュの再取得に失敗しました (CacheStoreError)",
+    );
+  });
 });
