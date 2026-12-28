@@ -1,6 +1,7 @@
 import { purgeExpiredSessions } from "./auth/index.ts";
 import { cacheContextFromEnv, prefetchExpiringSheets } from "./cache/index.ts";
-import { purgeExpiredEmailTokens } from "./email/index.ts";
+// index.ts は送信用の cloudflare:email も読み込む。ここで使うのはトークンだけなので避ける
+import { purgeExpiredEmailTokens } from "./email/tokens.ts";
 import type { Bindings } from "./env.ts";
 
 /**
