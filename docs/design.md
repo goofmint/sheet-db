@@ -362,7 +362,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
-`objectId`、`createdAt`、`updatedAt` はサーバーだけが値を決める。作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
+`objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt`、更新時の `objectId` は、リクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
 オブジェクトを返すエンドポイントは、`packages/server/src/acl/response.ts` の共通関数で行の値をレスポンスに変換する。
 
@@ -372,6 +372,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `keys` の `author.name` のようなドット区切りの指定は、`author` 全体を返す。`excludeKeys` のドット区切りの指定は無視する。
 - `_Users` の行は、`include` で展開した場合も含めて `userToParseObject()` で変換する。`authData` は本人とマスターキーにだけ返す（Parse 準拠）。
 - `_Users` の `email` は、行を読み取れる相手全員に返す。Parse Server の既定（`protectedFields`）は本人とマスターキー以外に `email` を返さないため、この点は Parse と異なる。
+
+作成 `POST /classes/:className` は次のように処理する。
+
+- 成功すると 201 で `{ objectId, createdAt }` を返し、`Location` に作成したオブジェクトのパス（`<ベースパス>/classes/<クラス名>/<objectId>`）を設定する。
+- 本文は `Content-Type: application/json` の JSON オブジェクトとする。JSON として解釈できない本文は 142、それ以外の `Content-Type` は 142（HTTP 415）、オブジェクトでない JSON は 111。
+- 作成に権限は要らないが、無効なセッションは匿名として扱わず 209 とする。
+- `_` 始まりのキーは、マスターキー付きでも 105 とする（ACL カラムや `_password_hash` を直接書けないようにするため）。権限は `ACL` で指定し、省略時は §3.3 の既定 ACL を適用する。§4.1 の `_ApplicationId` などは、ルートに届く前に取り除かれるので該当しない。
+- マスターキー付きで指定された `objectId` は、形式（10 文字の英数字）が不正なら 142（文字列でなければ 111）、同じシートで使用済みなら 142 とする。
+- シートが無ければ、書き込みと同じ直列化の中で作成する（§5.3）。`allow_create_sheet_via_api` が false なら 141。
+- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
@@ -550,7 +560,8 @@ TTL は設定 `cache_ttl_seconds`（既定 1800）。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
 - **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
-- ACL の評価とシートの作成は行わない。
+- **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。書けない値が含まれていれば、シートも作らない。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
+- ACL の評価は行わない。
 
 ### 5.4 Sheets API のクォータ
 

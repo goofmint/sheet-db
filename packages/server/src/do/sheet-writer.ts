@@ -8,6 +8,7 @@ import { getGoogleTokenProviderFromEnv } from "../google/index.ts";
 import { createSheetsClient, type SheetsClient } from "../sheets/index.ts";
 import {
   clearRow,
+  type CreateOptions,
   insertRow,
   type RowWrite,
   updateRow,
@@ -59,7 +60,7 @@ export class SheetWriter extends DurableObject<Bindings> {
   createRow(
     sheetName: string,
     values: Record<string, unknown>,
-    options: WriteOptions,
+    options: CreateOptions,
   ): Promise<WriteOutcome> {
     return this.#write(sheetName, (client) =>
       insertRow(client, sheetName, values, options),
