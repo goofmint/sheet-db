@@ -64,7 +64,7 @@
 ## フェーズ 4: ACL
 
 - [x] T4-1 Parse `ACL` オブジェクトと ACL カラムの相互変換を実装する（`write` → update + delete、片方のみの場合の拡張キー返却、`role:` プレフィックス。設計 §3.1）
-- [ ] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
+- [x] T4-2 ACL 評価器を実装する（マスターキー → public → groups → users の順、OR 判定。設計 §3.2）
 - [ ] T4-3 グループ所属の解決を実装する（`_Groups` キャッシュから、1 段の子グループまで。リクエスト内でメモ化）
 - [ ] T4-4 クエリの ACL フィルタを SQL WHERE に組み込む（設計 §4.3）
 - [ ] T4-5 既定 ACL の適用を実装する（設定 `default_acl`、既定は Parse 準拠の `{"*":{"read":true,"write":true}}`。`_Users` のみ本人 update / delete + public read。設計 §3.3）
