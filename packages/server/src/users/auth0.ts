@@ -76,13 +76,17 @@ const isDuplicate = (error: unknown) =>
 /**
  * `authData.auth0` を検証し、`sub` が一致するユーザーでログインする。
  * 無ければ作成する（設計 §6.2）。どちらの場合もセッションを発行する。
- * `bodyAcl` と `fields` は作成時にだけ使う。
+ * `bodyAcl`、`objectId`、`fields` は作成時にだけ使う。
  */
 export async function signInWithAuth0(
   ctx: CacheContext,
   env: Bindings,
   authData: Readonly<Record<string, unknown>>,
-  { bodyAcl, fields }: Pick<SignUpInput, "bodyAcl" | "fields">,
+  {
+    bodyAcl,
+    objectId,
+    fields,
+  }: Pick<SignUpInput, "bodyAcl" | "objectId" | "fields">,
 ): Promise<Auth0SignInResult> {
   const { db } = ctx;
   const [domain, clientId, ttlSeconds] = await Promise.all([
@@ -124,6 +128,7 @@ export async function signInWithAuth0(
       username: sub,
       email,
       bodyAcl,
+      objectId,
       fields: {
         ...fields,
         ...(email !== undefined && { emailVerified: true }),

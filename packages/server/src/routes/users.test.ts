@@ -102,13 +102,11 @@ describe("POST /users", () => {
       ...alice,
       email,
       nickname: "Al",
-      objectId: "client0000",
     });
 
     expect(status).toBe(201);
     const values = await createdUser();
     const { objectId, createdAt } = values as Record<string, string>;
-    expect(objectId).not.toBe("client0000");
     expect(body).toEqual({
       objectId,
       createdAt,
@@ -141,6 +139,34 @@ describe("POST /users", () => {
     expect(JSON.stringify(fake.cells("_Users"))).not.toContain(PASSWORD);
   });
 
+  it("マスターキーがあれば、指定された objectId で作成する", async () => {
+    const input = { ...alice, objectId: "custom0001" };
+
+    const { status, body, location } = await signUp(input, master);
+
+    expect(status).toBe(201);
+    expect(body.objectId).toBe("custom0001");
+    expect(location).toBe("/parse/users/custom0001");
+    expect(await createdUser()).toMatchObject({
+      objectId: "custom0001",
+      _users_update: ["custom0001"],
+    });
+    expect(await getSession(db, body.sessionToken as string)).toMatchObject({
+      userObjectId: "custom0001",
+    });
+
+    for (const [objectId, code] of [
+      ["custom0001", 142],
+      ["short", 142],
+      [1, 111],
+    ]) {
+      expect(
+        await signUp({ ...alice, username: "bob", objectId }, master),
+      ).toMatchObject({ status: 400, body: { code } });
+    }
+    expect(await rows()).toHaveLength(1);
+  });
+
   it("送られた ACL に本人の権限を加える", async () => {
     const { body } = await signUp({
       ...alice,
@@ -165,8 +191,10 @@ describe("POST /users", () => {
     ["不正な email", { ...alice, email: "alice" }, 125],
     ["予約キー", { ...alice, _password_hash: "x" }, 105],
     ["ACL カラム", { ...alice, _public_update: true }, 105],
+    ["マスターキーなしの objectId", { ...alice, objectId: "custom0001" }, 105],
     ["authData", { authData: { auth0: { id: "sub" } } }, 252],
-    ["emailVerified の指定", { ...alice, emailVerified: true }, 119],
+    ["emailVerified: true", { ...alice, emailVerified: true }, 119],
+    ["emailVerified: false", { ...alice, emailVerified: false }, 119],
     ["不正な ACL", { ...alice, ACL: { bad: { read: true } } }, 142],
     ["オブジェクトでない本文", [], 111],
   ])("%sなら作成せずにエラーにする", async (_, input, code) => {
@@ -317,6 +345,59 @@ describe("メールの確認", () => {
     expect(body.sessionToken).toMatch(/^r:/);
     expect((await createdUser()).emailVerified).toBe(true);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["有効なら発行しない", true],
+    ["無効なら発行する", false],
+  ])(
+    "マスターキーで email の無い未確認のユーザーを作ると、設定が%s",
+    async (_, on) => {
+      if (on) await enable();
+      const send = spyOnSend();
+
+      const { status, body } = await signUp(
+        { ...alice, emailVerified: false },
+        master,
+      );
+
+      expect(status).toBe(201);
+      expect("sessionToken" in body).toBe(!on);
+      expect(await db.select().from(sessions)).toHaveLength(on ? 0 : 1);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ __op: "Delete" }, "true"])(
+    "マスターキーでも、真偽値でない emailVerified %j は 111",
+    async (emailVerified) => {
+      await enable();
+      const send = spyOnSend();
+
+      expect(
+        await signUp({ ...alice, email, emailVerified }, master),
+      ).toMatchObject({ status: 400, body: { code: 111 } });
+      expect(await rows()).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["マスターキーあり", master],
+    ["マスターキーなし", {}],
+  ])("%sの emailVerified: null は指定なしとして扱う", async (_, headers) => {
+    await enable();
+    const send = spyOnSend();
+
+    const { status, body } = await signUp(
+      { ...alice, email, emailVerified: null },
+      headers,
+    );
+
+    expect(status).toBe(201);
+    expect(body).not.toHaveProperty("sessionToken");
+    expect((await createdUser()).emailVerified).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("送信に失敗してもサインアップは成功し、宛先をログに出さない", async () => {

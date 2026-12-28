@@ -4,6 +4,7 @@ import {
 } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { groupSeeder } from "../../test/seed-groups.ts";
 import { createApp } from "../app.ts";
 import { createSession } from "../auth/index.ts";
 import { getCachedSheet, replaceSheetCache } from "../cache/index.ts";
@@ -27,6 +28,7 @@ const env: Bindings = {
   GOOGLE_CLIENT_SECRET: crypto.randomUUID(),
 };
 const db = createDb(testEnv.DB);
+const seedGroups = groupSeeder(db);
 const api = createParseApi();
 const app = createApp({ parseApi: api });
 
@@ -100,6 +102,7 @@ beforeEach(async () => {
     },
     [PRIVATE]: { title: "b", _users_read: [ALICE] },
   });
+  await seedGroups([]);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -168,6 +171,21 @@ describe("ACL", () => {
         body: { title: "b", ACL: { [ALICE]: { read: true } } },
       });
     }
+  });
+
+  it("許可されたグループのメンバーには返す", async () => {
+    await seedGroups([{ name: "editors", users: [BOB] }]);
+    await seed("Todo", {
+      [PRIVATE]: { title: "b", _groups_read: ["editors"] },
+    });
+
+    expect(await get(`Todo/${PRIVATE}`, await login(BOB))).toMatchObject({
+      status: 200,
+      body: { title: "b", ACL: { "role:editors": { read: true } } },
+    });
+    expect(await get(`Todo/${PRIVATE}`, await login(ALICE))).toMatchObject(
+      NOT_FOUND,
+    );
   });
 
   it("無効なセッションは、公開の行でも存在しない行でも 209", async () => {

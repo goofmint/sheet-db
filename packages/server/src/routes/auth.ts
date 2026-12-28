@@ -8,6 +8,7 @@ import {
   verifyPassword,
   type Session,
 } from "../auth/index.ts";
+import { cacheContextFromHono } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import {
@@ -28,7 +29,6 @@ import {
   type UserIdentifier,
   userWithSessionToken,
 } from "../users/index.ts";
-import { cacheContextFromHono } from "./_context.ts";
 
 /**
  * 照合できるハッシュが無いときに使う、どのパスワードとも一致しない値。

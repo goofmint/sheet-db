@@ -2,6 +2,7 @@ import { createExecutionContext } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
+import { groupSeeder } from "../../test/seed-groups.ts";
 import { createApp } from "../app.ts";
 import { createSession } from "../auth/index.ts";
 import { replaceSheetCache } from "../cache/index.ts";
@@ -46,6 +47,7 @@ const COLUMNS = [
   "_public_read",
   "_public_delete",
   "_users_delete",
+  "_groups_delete",
 ];
 const NOT_FOUND = { status: 404, body: { code: 101 } };
 const DELETED = { status: 200, body: {} };
@@ -70,10 +72,10 @@ beforeEach(async () => {
     Todo: sheet([
       [...COLUMNS],
       [],
-      [PUBLIC, TIME, TIME, "a", true, true, ""],
+      [PUBLIC, TIME, TIME, "a", true, true, "", ""],
       // 読み取りは公開、削除は ALICE だけ
-      [OWNED, TIME, TIME, "b", true, false, `["${ALICE}"]`],
-      [LAST, TIME, TIME, "c", true, true, ""],
+      [OWNED, TIME, TIME, "b", true, false, `["${ALICE}"]`, '["editors"]'],
+      [LAST, TIME, TIME, "c", true, true, "", ""],
     ]),
     _Groups: sheet([["objectId", "name", "users"]]),
   });
@@ -160,6 +162,13 @@ describe("ACL", () => {
 
   it("許可されたユーザーは削除できる", async () => {
     expect(await del(`Todo/${OWNED}`, await login(ALICE))).toEqual(DELETED);
+    expect(fake.cells("Todo")[3]?.[0]).toBe("");
+  });
+
+  it("許可されたグループのメンバーは削除できる", async () => {
+    await groupSeeder(db)([{ name: "editors", users: [BOB] }]);
+
+    expect(await del(`Todo/${OWNED}`, await login(BOB))).toEqual(DELETED);
     expect(fake.cells("Todo")[3]?.[0]).toBe("");
   });
 

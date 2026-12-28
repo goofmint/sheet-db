@@ -1,10 +1,10 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { cacheContextFromHono } from "../cache/index.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import {
   errorResponse,
   handleValidation,
   invalidEmailAddress,
-  invalidKeyName,
   operationForbidden,
   passwordMissing,
   usernameMissing,
@@ -12,8 +12,8 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signInWithAuth0 } from "../users/auth0.ts";
 import { signUp } from "../users/signup.ts";
-import { cacheContextFromHono } from "./_context.ts";
 import { UserSchema } from "./auth.ts";
+import { assertNoReservedKeys, parseCustomObjectId } from "./classes.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
 const SignUpSchema = z
@@ -38,10 +38,14 @@ const SignUpSchema = z
           "Auth0 でログインする場合の `sub` と ID トークン。指定すると `username`、`password`、`email` は使わない",
         example: { auth0: { id: "auth0|<user>", id_token: "<jwt>" } },
       }),
+    // 原子操作を通すと、書き込み時に空欄になって確認の要否の判定とずれる
+    emailVerified: z.boolean().nullish().openapi({
+      description: "メールを確認済みか。指定にはマスターキーが必要",
+    }),
   })
   .openapi({
     description:
-      "`username`、`password` と、任意の `email`、`ACL`、その他のフィールド。`objectId`、`createdAt`、`updatedAt` は無視する",
+      "`username`、`password` と、任意の `email`、`ACL`、その他のフィールド。`createdAt` と `updatedAt` は無視する",
   });
 
 const SignedUpSchema = z.object({
@@ -62,7 +66,7 @@ const signUpRoute = createRoute({
   path: "/users",
   summary: "サインアップ、または Auth0 によるログイン",
   description:
-    "`authData.auth0` があれば ID トークンを検証し、一致するユーザーがいれば 200 でログインする。いなければ、ユーザーを作成し、セッションを発行する。メールの確認が必要なユーザーには発行せず、`sessionToken` を返さない。`ACL` を指定しても、本人の read / write は常に付与する。",
+    "`authData.auth0` があれば ID トークンを検証し、一致するユーザーがいれば 200 でログインする。いなければ、ユーザーを作成し、セッションを発行する。メールの確認が必要なユーザーには発行せず、`sessionToken` を返さない。`ACL` を指定しても、本人の read / write は常に付与する。`objectId` の指定にはマスターキーが必要。",
   request: {
     body: {
       required: true,
@@ -104,16 +108,17 @@ export const users = new OpenAPIHono<ParseEnv>({
     email,
     authData,
     ACL: bodyAcl,
+    objectId,
     ...fields
   } = c.req.valid("json");
 
-  // ACL カラムや `_password_hash` を、クライアントから直接書けないようにする
-  const reserved = Object.keys(fields).find((key) => key.startsWith("_"));
-  if (reserved !== undefined) {
-    throw invalidKeyName(`Invalid key name: ${reserved}`);
-  }
+  assertNoReservedKeys(fields);
+  const customId =
+    objectId === undefined
+      ? undefined
+      : parseCustomObjectId(objectId, c.var.parse.isMaster);
   // 自分で確認済みにして、メールの確認を回避できないようにする
-  if (Object.hasOwn(fields, "emailVerified") && !c.var.parse.isMaster) {
+  if (typeof fields.emailVerified === "boolean" && !c.var.parse.isMaster) {
     throw operationForbidden(
       "Clients aren't allowed to manually update email verification.",
     );
@@ -123,6 +128,7 @@ export const users = new OpenAPIHono<ParseEnv>({
   if (authData && Object.keys(authData).length > 0) {
     const result = await signInWithAuth0(ctx, c.env, authData, {
       bodyAcl,
+      objectId: customId,
       fields,
     });
     if (!result.created) {
@@ -143,6 +149,7 @@ export const users = new OpenAPIHono<ParseEnv>({
     password,
     email: email || undefined,
     bodyAcl,
+    objectId: customId,
     fields,
   });
   c.header("Location", `/users/${created.objectId}`);
