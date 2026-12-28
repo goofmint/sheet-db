@@ -312,6 +312,7 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 })
   .openapi(listUsersRoute, async (c) => {
+    // TODO(T3-10): T5-8 の findObjects(c, USERS_SHEET) に置き換える
     const principal = await principalFromContext(c);
     const ctx = cacheContextFromHono(c);
     const limitMax = await getConfig(ctx.db, c.env, "query_limit_max");
