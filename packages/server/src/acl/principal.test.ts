@@ -1,7 +1,9 @@
 import { env as testEnv } from "cloudflare:workers";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { groupSeeder } from "../../test/seed-groups.ts";
 import { createApp } from "../app.ts";
 import { createSession } from "../auth/index.ts";
+import { dropSheetCache } from "../cache/index.ts";
 import { createDb } from "../db/index.ts";
 import { sessions } from "../db/schema.ts";
 import type { Bindings } from "../env.ts";
@@ -14,6 +16,8 @@ const MASTER_KEY = crypto.randomUUID();
 const USER = "user000001";
 const env: Bindings = { DB: testEnv.DB, APPLICATION_ID: APP_ID, MASTER_KEY };
 const db = createDb(testEnv.DB);
+
+const seedGroups = groupSeeder(db);
 
 const resolveGroups = vi.fn<ResolveGroups>();
 
@@ -60,7 +64,12 @@ async function login() {
 
 beforeEach(async () => {
   await db.delete(sessions);
+  await dropSheetCache(db, "_Groups");
   resolveGroups.mockReset().mockResolvedValue(new Set(["editors"]));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("principalFromContext", () => {
@@ -72,11 +81,35 @@ describe("principalFromContext", () => {
     expect(resolveGroups.mock.calls).toEqual([[USER]]);
   });
 
-  it("resolveGroups を省略すると、グループは空になる", async () => {
+  it("resolveGroups を省略すると、_Groups のキャッシュから解決する", async () => {
+    await seedGroups([{ name: "editors", users: [USER] }]);
+
     expect(await get("/default", await login())).toEqual({
       status: 200,
-      body: { isMaster: false, userObjectId: USER, groups: [] },
+      body: { isMaster: false, userObjectId: USER, groups: ["editors"] },
     });
+  });
+
+  it("_Groups を読めなければ、所属なしにせずエラーを返す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await get("/default", await login())).toMatchObject({
+      status: 500,
+      body: { code: 1 },
+    });
+  });
+
+  it("匿名とマスターキーでは _Groups を読まない", async () => {
+    // キャッシュが無いため、読みに行けば上のテストと同じく 500 になる
+    expect((await get("/default")).status).toBe(200);
+    expect(
+      (
+        await get("/default", {
+          ...(await login()),
+          "X-Parse-Master-Key": MASTER_KEY,
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("匿名とマスターキーではグループを解決しない", async () => {
