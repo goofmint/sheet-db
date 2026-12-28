@@ -251,6 +251,32 @@ describe("createRow", () => {
     expect(client.updateValues).not.toHaveBeenCalled();
   });
 
+  it("シートの作成が許可されていなければ 141", async () => {
+    const { client } = setup();
+    const writer = await getSheetWriter(env);
+
+    await expect(writer.createRow("Fresh", {}, ALLOW)).rejects.toMatchObject({
+      code: 141,
+    });
+    expect(client.addSheet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["シートがあるのに読み込みが拒否された", "invalid_request", 1],
+    ["読み込みが他の理由で失敗した", "server_error", 0],
+  ] as const)("%s場合は、シートを作らない", async (_, reason, checks) => {
+    const { client } = setup();
+    vi.spyOn(console, "error").mockReturnValue();
+    client.getSheetValues.mockRejectedValueOnce(new SheetsApiError(reason));
+    const writer = await getSheetWriter(env);
+
+    await expect(
+      writer.createRow("Posts", {}, { ...ALLOW, allowCreateSheet: true }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(client.getSpreadsheetMeta).toHaveBeenCalledTimes(checks);
+    expect(client.addSheet).not.toHaveBeenCalled();
+  });
+
   it("グリッドの行が足りなければ広げて書き直す", async () => {
     const target = { ...posts(), rowCount: 5 };
     const { client } = setup(target);
