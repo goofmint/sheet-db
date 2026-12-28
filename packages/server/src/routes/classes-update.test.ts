@@ -198,6 +198,32 @@ describe("PUT /classes/:className/:objectId", () => {
     expect(rowOf(3).score).toBe("");
   });
 
+  it("原子操作の値は、読み取り権限が無くても返す", async () => {
+    expect(
+      await put(`Todo/${OPEN}`, { ACL: { "*": { update: true } } }),
+    ).toMatchObject({ status: 200 });
+    expect(rowOf(3)).toMatchObject({
+      _public_read: false,
+      _public_update: true,
+    });
+    await ingestSheet(fake.client, db, "Todo", { ttlSeconds: 1800 });
+
+    expect(
+      await put(`Todo/${OPEN}`, { score: { __op: "Increment", amount: 1 } }),
+    ).toMatchObject({ status: 200, body: { score: 2 } });
+  });
+
+  it("本文が空なら updatedAt だけを更新する", async () => {
+    const before = rowOf(3);
+
+    const { status, body } = await put(`Todo/${OPEN}`, {});
+
+    expect(status).toBe(200);
+    expect(Object.keys(body)).toEqual(["updatedAt"]);
+    expect(body.updatedAt).not.toBe(TIME);
+    expect(rowOf(3)).toEqual({ ...before, updatedAt: body.updatedAt });
+  });
+
   it("新しいフィールドのカラムを追加する", async () => {
     expect(await put(`Todo/${OPEN}`, { extra: 1 })).toMatchObject({
       status: 200,
