@@ -429,7 +429,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 サブクエリの展開は `packages/server/src/query/subqueries.ts` の `rewriteSubqueries()` に集約し、結果を `compileWhere()` に渡す。次の取り決めに従う。
 
 - **形式**: `$inQuery` / `$notInQuery` は `{ className, where }`、`$select` / `$dontSelect` は `{ query: { className, where }, key }`。後者の `where` は省略でき、全行を対象にする。`limit` や `order` などほかのキーは、Parse Server と同じく無視する。`objectId` などの専用の列に `$inQuery` / `$notInQuery` は使えない（102）。
-- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。`authData` は本人以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。`email` は行を読める相手への応答に含まれる（§4.2）が、アドレスを手掛かりにしたユーザーの検索を防ぐために、検索での利用だけを制限する。
+- **権限**: サブクエリにも、呼び出し元の読み取り ACL を適用する。読めない行は結果に含めない。`_Users` を対象にするとき、マスターキー以外では、`authData` と `email` を `where` と `key` に使うと 102 とする。どちらも本人とマスターキー以外への応答に含めない（§4.2）ので、一致の有無から値を推測できないようにするため。
 - **存在しないクラス**: 空の結果として扱う。`$in` は何にも一致せず、`$nin` はすべてに一致する。使えないクラス名は 103 とする。
 - **`$select` の値**: 重複を除く。`key` は `a.b` の形でオブジェクトの中も指せる。値の無い行、`null`、比較できない値（配列、オブジェクト、`File`、`GeoPoint` と、比べる専用の列に合わない型）は候補から除く。`null` を含めると、`$dontSelect` が値の無い行をすべて除いてしまうため。`createdAt` / `updatedAt` は `Date` として比べる。
 - **併用**: 同じフィールドに `$in` と `$inQuery` / `$select` を書くと、Parse Server と同じく候補を 1 つの一覧にまとめる（どれかに一致すればよい）。両方を満たす条件は `$and` で書く。`$nin` 側も同様にまとめる。
