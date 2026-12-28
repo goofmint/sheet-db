@@ -117,7 +117,7 @@ describe("トークンなし", () => {
   it("不正なマスターキーではセッションを省略できない", async () => {
     expect(
       await get("/required", { "X-Parse-Master-Key": crypto.randomUUID() }),
-    ).toMatchObject({ status: 400, body: { code: 206 } });
+    ).toMatchObject({ status: 403, body: { code: 119 } });
   });
 });
 

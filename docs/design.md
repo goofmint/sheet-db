@@ -277,7 +277,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。
-  - `X-Parse-Master-Key`: マスターキー。ACL バイパス。
+  - `X-Parse-Master-Key`: 任意。Secret `MASTER_KEY` と一致すれば ACL をバイパスし、不一致は 403（code 119）。詳細は §6.4。
   - `X-Parse-Session-Token`: セッション。
   - `X-Parse-Revocable-Session`: 受け付けるが常に revocable。
 - キーの比較はすべてタイミング安全に行う。
@@ -370,6 +370,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
 
 - `X-Parse-Application-Id` の不一致など、認証前の拒否: 119 を 403 で返す（§4.1）。
+- マスターキー必須の操作にマスターキーが無い場合: 119 を 403 で返す（§6.4）。
 - 未定義のルート: 119 を 404 で返す。
 
 #### 例外の変換
@@ -518,6 +519,14 @@ CREATE TABLE email_tokens (
 ### 6.4 マスターキー
 
 `X-Parse-Master-Key` が設定値と一致すれば ACL を無視する。マスターキーは Workers Secret（`MASTER_KEY`）として保持し、比較はタイミング安全に行う。
+
+- 検証は Parse 共通ミドルウェアが、App ID と REST API キーの検証の後に行う。JavaScript SDK が本文で送る `_MasterKey` も同じ扱いとする（§4.1）。
+- ヘッダーが無い、または空なら、マスターキーなしの通常のリクエストとして扱う。
+- 送られてきたキーが一致しなければ、ルートや ACL に関係なく 403（code 119、`unauthorized`）で拒否する。権限なしのまま続行すると、キーの設定誤りが結果の欠落や 101 として現れ、原因に気付けないため。
+- キーが送られてきたのに `MASTER_KEY` が未設定または空なら、一致とはみなさず設定エラー（code 1、HTTP 500、固定メッセージ）とする。ログには Secret 名だけを残す。キーを伴わないリクエストは影響を受けない。
+- マスターキー必須の操作（スキーマ、ファイル削除、キャッシュ無効化など）にキーが無ければ、403（code 119、`master key required`）を返す。
+- 送られてきたキーと設定値は、レスポンス、ログ、ルートに渡すリクエスト情報（`c.var.parse`）のいずれにも含めない。
+- OpenAPI ではセキュリティスキーム `masterKey`（`X-Parse-Master-Key` の `apiKey`）として定義し、マスターキー必須のルートに指定する。
 
 ## 7. ファイル
 
