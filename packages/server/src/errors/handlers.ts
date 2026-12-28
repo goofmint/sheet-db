@@ -3,6 +3,7 @@ import { PARSE_ERROR_CODES, parseErrorBody } from "@sheetdb/shared";
 import type { Context, ErrorHandler, NotFoundHandler } from "hono";
 import { ConfigError } from "../config/index.ts";
 import { GoogleAuthError } from "../google/index.ts";
+import { SheetsApiError } from "../sheets/errors.ts";
 import { fromZodError, toParseError } from "./convert.ts";
 import { operationForbidden } from "./factories.ts";
 import type { ParseError } from "./parse-error.ts";
@@ -15,10 +16,14 @@ function respond(c: Context, { code, message, status }: ParseError) {
  * 内部エラーの原因をログに残す。任意の例外のメッセージには秘匿情報が
  * 入りうるため、含めないと定めている型以外は例外名だけを出力する。
  */
-function logInternalError(error: Error): void {
-  const safe = error instanceof ConfigError || error instanceof GoogleAuthError;
+export function logInternalError(error: unknown): void {
+  const safe =
+    error instanceof ConfigError ||
+    error instanceof GoogleAuthError ||
+    error instanceof SheetsApiError;
+  const name = error instanceof Error ? error.name : typeof error;
   console.error(
-    `Internal server error: ${error.name}${safe ? `: ${error.message}` : ""}`,
+    `Internal server error: ${name}${safe ? `: ${error.message}` : ""}`,
   );
 }
 

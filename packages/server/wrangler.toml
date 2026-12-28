@@ -10,6 +10,15 @@ database_name = "sheetdb"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "drizzle"
 
+# スプレッドシート単位の書き込み直列化（設計 §5.3）
+[[durable_objects.bindings]]
+name = "SHEET_WRITER"
+class_name = "SheetWriter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SheetWriter"]
+
 # パスワードリセット・メール確認の送信（設計 §6.3）。設定 email_from のドメインは、
 # 事前に Cloudflare Email Service の Email Sending へ登録（検証）しておく必要がある
 [[send_email]]

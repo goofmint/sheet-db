@@ -17,6 +17,7 @@ const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
 const env: Bindings = {
   DB: testEnv.DB,
+  SHEET_WRITER: testEnv.SHEET_WRITER,
   APPLICATION_ID: APP_ID,
   MASTER_KEY,
   CONFIG_ENCRYPTION_KEY: btoa(

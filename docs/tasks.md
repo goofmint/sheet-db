@@ -53,7 +53,7 @@
 - [x] T3-1 Parse 互換の共通ミドルウェアを実装する（`X-Parse-Application-Id` 検証、`X-Parse-REST-API-Key` の任意必須化、本文中の `_ApplicationId` / `_method` 形式への対応、CORS。設計 §4.1）
 - [x] T3-2 Parse 形式のエラーレスポンスとエラーコード表を実装する（設計 §4.5）
 - [x] T3-3 `objectId` 生成（10 文字英数字）と `createdAt` / `updatedAt` の付与を実装する
-- [ ] T3-4 スプレッドシート単位の Durable Object（書き込み直列化）を実装する。`row_count + 1` への明示的な行書き込み、`unique` 判定、原子操作の読み書きをこの中で行う（設計 §5.3）
+- [x] T3-4 スプレッドシート単位の Durable Object（書き込み直列化）を実装する。`row_count + 1` への明示的な行書き込み、`unique` 判定、原子操作の読み書きをこの中で行う（設計 §5.3）
 - [ ] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
 - [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
 - [ ] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
