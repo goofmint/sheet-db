@@ -39,6 +39,10 @@ const ClassSchema = z
   })
   .openapi("ClassSchema");
 
+const ParamsSchema = z.object({
+  className: z.string().openapi({ example: "GameScore" }),
+});
+
 const listRoute = createRoute({
   method: "get",
   path: "/schemas",
@@ -68,9 +72,7 @@ const getRoute = createRoute({
   description: "キャッシュは使わず、シートの 1〜2 行目を読む。",
   security: [{ [MASTER_KEY_SECURITY]: [] }],
   request: {
-    params: z.object({
-      className: z.string().openapi({ example: "GameScore" }),
-    }),
+    params: ParamsSchema,
   },
   responses: {
     200: {
@@ -100,8 +102,18 @@ export const schemas = new OpenAPIHono<ParseEnv>({
     return c.json(await getSchema(client, className), 200);
   });
 
-// 使えない操作なので、OpenAPI には載せない
-schemas.on(["POST", "PUT", "DELETE"], "/schemas/:className", (c) => {
-  requireMaster(c);
-  throw operationForbidden("Schema modification is not supported.");
-});
+for (const method of ["post", "put", "delete"] as const) {
+  const route = createRoute({
+    method,
+    path: "/schemas/{className}",
+    summary: "未対応: スキーマの変更",
+    description: "常に 119 を返す。スキーマはシート上で変更する。",
+    security: [{ [MASTER_KEY_SECURITY]: [] }],
+    request: { params: ParamsSchema },
+    responses: { 400: errorResponse(119), 403: errorResponse(119) },
+  });
+  schemas.openapi(route, (c) => {
+    requireMaster(c);
+    throw operationForbidden("Schema modification is not supported.");
+  });
+}

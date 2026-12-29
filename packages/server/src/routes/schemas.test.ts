@@ -152,7 +152,11 @@ describe("マスターキー", () => {
     });
     const security = [{ [MASTER_KEY_SECURITY]: [] }];
     expect(paths?.["/schemas"]?.get?.security).toEqual(security);
-    expect(paths?.["/schemas/{className}"]?.get?.security).toEqual(security);
+    for (const method of ["get", "post", "put", "delete"] as const) {
+      expect(paths?.["/schemas/{className}"]?.[method]?.security).toEqual(
+        security,
+      );
+    }
   });
 });
 
