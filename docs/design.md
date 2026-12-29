@@ -342,7 +342,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.1 共通
 
-- ベースパスは設定可能（既定 `/parse`）。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
+- ベースパスは設定可能（既定 `/parse`）。`/classes`、`/users`、`/roles`、`/files` で始まる値は、バッチの要素のパス（§4.2）と区別できないため、起動時にエラーにする。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。
@@ -513,6 +513,20 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
 - `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
 
+一括実行 `POST /batch` は次のように処理する。
+
+- 本文は `{ "requests": [{ "method", "path", "body"? }] }`。`method` は `GET` / `POST` / `PUT` / `DELETE`、`body` は JSON オブジェクトとする。
+- 要素を先頭から 1 件ずつ、同じ API の通常のリクエストとして実行する。同じシートへの書き込みは直列化される（§5.3）ため、並列にはしない。途中で失敗しても残りを続け、実行済みの書き込みは取り消さない。
+- 200 で、要素と同じ順の配列を返す。各要素は `{ "success": <通常の応答の本文> }` か `{ "error": { "code", "error" } }`。応答の本文が空なら `success` は `{}` とする。HTTP ステータスと `Location` は返さない。
+- App ID、キー、セッションなどの `X-Parse-*` ヘッダーは、バッチのリクエストの値をすべての要素に使う。要素の `body` では §4.1 の `_ApplicationId` や `_method` の変換を行わないため、要素ごとに認証情報を変えることはできない。
+- `GET` と `DELETE` の `body` は、§4.1 と同じ規則でクエリパラメータに移す。
+- `/files` へのアップロードは、`body` の JSON をファイルの内容として保存する。Base64 と `_ContentType` による形式は変換しないため、画像などは単独のリクエストで送る。
+- `path` は `/` で始め、ベースパスは付けても省いてもよい。`..` などを正規化した後のパスが `/classes`、`/users`、`/roles`、`/files` の配下でない要素は 107 とする。`/batch` の入れ子も 107。いずれもその要素だけの失敗とし、残りは実行する（Parse Server は全体を拒否する）。
+- 次の場合は、1 件も実行せずに全体を拒否する。
+  - 51 件以上: 107（Parse Server の件数超過と同じ `INVALID_JSON`）。マスターキー付きでも同じ。空の配列は `[]` を返す。
+  - `transaction: true`: 119。シートへの複数の書き込みは、まとめて取り消せないため。
+  - `requests` や要素の形式の誤り: §4.5 の入力検証と同じ 111 / 142。
+
 Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の将来のパスと衝突しないよう `/_sheetdb/` 以下に置く。
 
 - `POST /_sheetdb/cache/invalidate`: キャッシュを破棄し、`{"invalidated": ["<シート名>", ...]}` を返す。シートを手作業で編集し、TTL を待たずに反映したいときに使う。
@@ -615,6 +629,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 102 | 不正なクエリ |
 | 103 | 不正なクラス名（`_` 始まりなど） |
 | 105 | 不正なキー名 |
+| 107 | バッチの件数超過、バッチの要素のパスが不正（§4.2） |
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
 | 125 | メールアドレスの形式が不正 |

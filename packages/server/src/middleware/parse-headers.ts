@@ -15,3 +15,9 @@ export const PARSE_HEADERS = {
  * `Content-Type` とは区別する。
  */
 export const BODY_CONTENT_TYPE_HEADER = "X-Parse-Body-Content-Type";
+
+/**
+ * ベースパスをルートに渡す内部用のヘッダー。`mountParseApi()` が必ず上書きする
+ * ため、クライアントが送った値は使われない。
+ */
+export const BASE_PATH_HEADER = "X-SheetDB-Base-Path";
