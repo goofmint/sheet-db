@@ -103,7 +103,7 @@
 - [x] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
 - [ ] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
 - [ ] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得と削除に ACL が効くことをテストする
-- [ ] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
+- [x] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
 
 ## フェーズ 8: 付随 API とドキュメント
 
