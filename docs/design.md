@@ -729,7 +729,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
 
-- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。リポジトリの値は仮のもので、`sheetdb init` が Worker 名から決めた値に書き換える（§8.1.3）。`init` を使わずにデプロイする場合は手で変える。
 - `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
 - 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
 - セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
@@ -1128,7 +1128,7 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
 2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
-   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` を書き換える。ほかの内容は変えない。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。
    3. `wrangler d1 migrations apply DB --remote`。
    4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。
    5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。

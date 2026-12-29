@@ -7,7 +7,7 @@ import {
   deployWorker,
   putSecret,
 } from "../wrangler/commands.ts";
-import { writeDatabaseId } from "../wrangler/config-file.ts";
+import { updateWranglerConfig } from "../wrangler/config-file.ts";
 import type { SetupStep } from "./step.ts";
 
 /**
@@ -30,7 +30,10 @@ export const deployStep: SetupStep = {
       config.d1DatabaseId = await createDatabase(wrangler, name);
       await saveConfig();
     }
-    await writeDatabaseId(wrangler.configPath, config.d1DatabaseId);
+    await updateWranglerConfig(wrangler.configPath, {
+      databaseId: config.d1DatabaseId,
+      workerName,
+    });
 
     prompter.info("D1 のマイグレーションを適用しています。");
     await applyMigrations(wrangler);

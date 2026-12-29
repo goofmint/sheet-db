@@ -5,9 +5,10 @@ import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
   hasAccountId,
+  rateLimitNamespaceId,
   readWranglerConfig,
   replaceDatabaseId,
-  writeDatabaseId,
+  updateWranglerConfig,
 } from "./config-file.ts";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
@@ -66,23 +67,55 @@ describe("hasAccountId", () => {
   });
 });
 
-describe("writeDatabaseId", () => {
+describe("rateLimitNamespaceId", () => {
+  it("Worker 名ごとに決まった、別々の正の整数を返す", () => {
+    const names = Array.from({ length: 1000 }, (_, index) => `app-${index}`);
+    const ids = names.map(rateLimitNamespaceId);
+    expect(ids).toEqual(names.map(rateLimitNamespaceId));
+    expect(new Set(ids).size).toBe(names.length);
+    for (const id of ids) {
+      expect(id).toMatch(/^[1-9]\d*$/);
+      expect(Number(id)).toBeLessThanOrEqual(2 ** 31);
+    }
+  });
+});
+
+describe("updateWranglerConfig", () => {
+  const options = { databaseId: DATABASE_ID, workerName: "my-app" };
   const toml = `[[d1_databases]]\nbinding = "DB"\ndatabase_id = "${ZERO}"\n`;
 
   it("ファイルを書き換える。同じ ID なら書き込まない", async () => {
     const path = join(await tempDir(), "wrangler.toml");
     await writeFile(path, toml);
-    await writeDatabaseId(path, DATABASE_ID);
+    await updateWranglerConfig(path, options);
     expect(await readFile(path, "utf8")).toBe(toml.replace(ZERO, DATABASE_ID));
     await chmod(path, 0o444);
-    await expect(writeDatabaseId(path, DATABASE_ID)).resolves.toBeUndefined();
+    await expect(updateWranglerConfig(path, options)).resolves.toBeUndefined();
+  });
+
+  it("実際の wrangler.toml のレート制限を Worker 名から決めた値にする", async () => {
+    const original = await readFile(
+      new URL("../../../server/wrangler.toml", import.meta.url),
+      "utf8",
+    );
+    const path = join(await tempDir(), "wrangler.toml");
+    await writeFile(path, original);
+    await updateWranglerConfig(path, options);
+    const updated = await readFile(path, "utf8");
+    expect(updated).toContain(
+      `name = "RATE_LIMITER"\nnamespace_id = "${rateLimitNamespaceId("my-app")}"\n`,
+    );
+    const changed = updated
+      .split("\n")
+      .filter((line, index) => line !== original.split("\n")[index]);
+    expect(changed).toHaveLength(2);
   });
 
   it("対象が無い、または読めなければエラーにする", async () => {
     const path = join(await tempDir(), "wrangler.toml");
     await expect(readWranglerConfig(path)).rejects.toThrow("読み込めません");
     await writeFile(path, "");
-    await expect(writeDatabaseId(path, DATABASE_ID)).rejects.toThrow(
+    await expect(updateWranglerConfig(path, options)).rejects.toThrow(
       "d1_databases",
     );
   });
