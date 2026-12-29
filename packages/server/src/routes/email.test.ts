@@ -283,6 +283,22 @@ describe("パスワードの再設定", () => {
     expect(await passwordIs(NEW_PASSWORD)).toBe(true);
   });
 
+  it("変更前のアドレスに送ったリンクでは、パスワードを変えられない", async () => {
+    const token = await issue("reset");
+    const writer = await getSheetWriter(env);
+    await writer.updateRow(
+      "_Users",
+      ALICE,
+      { email: "new@example.com" },
+      { allowAddColumn: false },
+    );
+
+    expect((await submit({ token, new_password: NEW_PASSWORD })).status).toBe(
+      410,
+    );
+    expect(await passwordIs(OLD_PASSWORD)).toBe(true);
+  });
+
   it("短いパスワードはトークンを消費せずに拒否し、フォームを再表示する", async () => {
     const token = await issue("reset");
 

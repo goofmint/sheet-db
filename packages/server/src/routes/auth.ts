@@ -212,6 +212,12 @@ async function login(c: Context<ParseEnv>, input: LoginInput) {
     userObjectId: user.objectId,
     ttlSeconds: await getConfig(db, env, "session_ttl_seconds"),
   });
+  // 照合の後にパスワードの変更か削除が済んでいれば、その失効処理から漏れている
+  const latest = await getUser(ctx, user.objectId);
+  if (latest?._password_hash !== stored) {
+    await revokeSession(db, token);
+    throw objectNotFound("Invalid username/password.");
+  }
   return userWithSessionToken(user, token) as z.output<typeof UserSchema>;
 }
 
