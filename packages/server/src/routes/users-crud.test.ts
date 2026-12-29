@@ -3,6 +3,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import { ACL_COLUMNS, RESERVED_COLUMNS } from "@sheetdb/shared";
 import {
   afterEach,
