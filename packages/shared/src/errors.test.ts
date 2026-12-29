@@ -21,6 +21,7 @@ describe("PARSE_ERROR_CODES", () => {
       FileSaveError: 130,
       SheetCreationDisabled: 141,
       ValidationError: 142,
+      FileDeleteError: 153,
       UsernameMissing: 200,
       PasswordMissing: 201,
       UsernameTaken: 202,
