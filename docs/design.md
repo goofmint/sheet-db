@@ -957,7 +957,7 @@ CREATE TABLE email_tokens (
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
 3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
-4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。
+4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。続けて、Google Picker に渡すブラウザ API キー（`google_api_key`。`setDeveloperKey` 用）とプロジェクト番号（`google_project_number`。`setAppId` 用で、スコープ `drive.file` では必須）を入力。どちらもブラウザに公開される値なので `settings` に保存し、API キーは HTTP リファラー（Worker のホストと `https://docs.google.com/*`）で制限するよう案内する。
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。

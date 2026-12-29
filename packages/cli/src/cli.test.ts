@@ -10,10 +10,12 @@ import { CancelledError } from "./errors.ts";
 
 const FILE = "sheetdb.config.json";
 
-/** `--yes` で必須になる Secret のダミー値。 */
+/** `--yes` で必須になる項目のダミー値。 */
 const SECRET_ENV = {
   SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
   SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
+  SHEETDB_GOOGLE_API_KEY: "browser-key",
+  SHEETDB_GOOGLE_PROJECT_NUMBER: "123456",
 };
 
 function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
@@ -89,6 +91,8 @@ describe("init --yes", () => {
         storage_provider: "s3",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
+        google_api_key: "browser-key",
+        google_project_number: "123456",
       },
       secrets: [],
     });

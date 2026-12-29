@@ -51,6 +51,24 @@ const urlSchema = textSchema.refine((value) => {
   );
 }, "認証情報・クエリ・フラグメントを含まない http(s) の URL を指定してください");
 
+/** Google Picker の `setDeveloperKey` に渡す、ブラウザに公開される API キー。 */
+export const googleApiKeySchema = textSchema.regex(
+  /^\S*$/,
+  "API キーに空白を含めることはできません",
+);
+
+/** Google Picker の `setAppId` に渡す値。プロジェクト ID ではなく番号。 */
+export const googleProjectNumberSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^\d+$/,
+    "プロジェクト番号は数字だけで入力してください（プロジェクト ID ではありません）",
+  );
+
+/** サーバー側の対応（T9-7〜T9-10）で `ConfigKey` に加わる設定。 */
+type PickerConfigKey = "google_api_key" | "google_project_number";
+
 /**
  * D1 `configs` に入れる値のうち、CLI が扱う秘匿でないもの（キー名は設計 §8.3 と同じ）。
  * 省略したキーにはサーバー側の既定値が使われる。
@@ -70,7 +88,9 @@ export const settingsSchema = z.strictObject({
   app_name: textSchema.optional(),
   public_url: urlSchema.optional(),
   verify_user_emails: z.boolean().optional(),
-} satisfies Partial<Record<ConfigKey, z.ZodType>>);
+  google_api_key: googleApiKeySchema.optional(),
+  google_project_number: googleProjectNumberSchema.optional(),
+} satisfies Partial<Record<ConfigKey | PickerConfigKey, z.ZodType>>);
 
 /** `sheetdb.config.json` の内容（設計 §8.1.1）。秘匿情報の値は持たない。 */
 export const configSchema = z.strictObject({

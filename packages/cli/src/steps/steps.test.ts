@@ -61,6 +61,8 @@ describe("各ステップの質問", () => {
       "client-id",
       "with space",
       "client-secret",
+      "key",
+      "1",
       "-1",
       "60",
       false,
@@ -76,6 +78,8 @@ describe("各ステップの質問", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 60,
         allow_create_sheet_via_api: false,
+        google_api_key: "key",
+        google_project_number: "1",
       },
       secrets: [],
     });
@@ -85,7 +89,16 @@ describe("各ステップの質問", () => {
   });
 
   it("フラグや環境変数で渡された項目は質問しない", async () => {
-    const fake = createFakePrompter(["worker", "", "s3", "id", "secret", true]);
+    const fake = createFakePrompter([
+      "worker",
+      "",
+      "s3",
+      "id",
+      "secret",
+      "key",
+      "1",
+      true,
+    ]);
     await runSteps(
       SETUP_STEPS,
       context({
@@ -93,7 +106,7 @@ describe("各ステップの質問", () => {
         answers: { projectName: "App", cacheTtlSeconds: "10" },
       }),
     );
-    expect(fake.questions).toHaveLength(6);
+    expect(fake.questions).toHaveLength(8);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
@@ -104,6 +117,8 @@ describe("各ステップの質問", () => {
       "s3",
       "id",
       "secret",
+      "key",
+      "1",
       "5",
       true,
     ]);
@@ -128,6 +143,8 @@ describe("各ステップの質問", () => {
       "old",
       "old.example.com",
       "google_drive",
+      undefined,
+      undefined,
       undefined,
       undefined,
       "5",
