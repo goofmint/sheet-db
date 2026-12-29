@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import type { Context } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { html } from "hono/html";
 import { invalidateSheetCache } from "../cache/index.ts";
 import {
@@ -10,6 +11,7 @@ import {
   setConfig,
 } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
+import { prepareDefaultSheets } from "../do/index.ts";
 import type { AppEnv } from "../env.ts";
 import {
   handleValidation,
@@ -25,6 +27,7 @@ import {
 } from "../google/index.ts";
 import {
   consumeOAuthState,
+  finishSetup,
   issueOAuthState,
   isValidSetupToken,
   isWritableFolder,
@@ -171,7 +174,7 @@ const selectRoute = createRoute({
     },
   },
   responses: {
-    200: htmlResponse("保存した"),
+    200: htmlResponse("保存し、セットアップを完了した"),
     303: { description: "保存先フォルダの選択画面へのリダイレクト" },
     400: htmlResponse("選択したファイルを使えない"),
     ...commonResponses,
@@ -221,6 +224,13 @@ const missingPickerConfigPage = (keys: readonly string[]) =>
     `設定 ${keys.join(", ")} がありません。CLI で設定してから、このページを再読み込みしてください。`,
   );
 
+const preparationFailedPage = (message: string) =>
+  page(
+    "既定シートを準備できませんでした",
+    html`<p>${message}</p>
+      <p><a href="${pickerUrl("spreadsheet")}">選択からやり直す</a></p>`,
+  );
+
 /** スプレッドシートを読めるか。Google の障害など、選び直しで解決しない失敗は投げる。 */
 async function canOpenSpreadsheet(
   tokenProvider: GoogleTokenProvider,
@@ -241,6 +251,50 @@ async function canOpenSpreadsheet(
     }
     throw error;
   }
+}
+
+/**
+ * 既定シートを用意し、セットアップを完了する。途中で失敗してもトークンは残るため、
+ * 期限内ならやり直せる。用意済みのシートとカラムは変更されない。
+ */
+async function complete(c: Context<AppEnv>, token: string) {
+  const db = createDb(c.env.DB);
+  const { spreadsheet_id: spreadsheetId } = await getConfigs(db, c.env, [
+    "spreadsheet_id",
+  ]);
+  // フォルダだけが送られた場合など、選んでいなければ先に選んでもらう
+  if (spreadsheetId === undefined) {
+    return c.redirect(pickerUrl("spreadsheet"), 303);
+  }
+  const outcome = await prepareDefaultSheets(c.env, spreadsheetId);
+  if (!outcome.ok) {
+    // 閲覧だけできるスプレッドシートは、ここで初めて失敗する
+    if (outcome.reason && UNUSABLE_SPREADSHEET.has(outcome.reason)) {
+      return c.html(unusableFilePage("spreadsheet"), 400);
+    }
+    return outcome.error.code === PARSE_ERROR_CODES.InternalServerError
+      ? c.html(
+          preparationFailedPage("しばらくしてから、もう一度お試しください。"),
+          500,
+        )
+      : c.html(
+          preparationFailedPage(
+            `スプレッドシートの内容を確認してください（${outcome.error.error}）`,
+          ),
+          400,
+        );
+  }
+  // 準備の途中に読まれた、見出しの無い内容を残さない
+  await resetSheetCaches(db);
+  if (!(await finishSetup(db, token))) return c.html(invalidTokenPage(), 410);
+  deleteCookie(c, TOKEN_COOKIE, { path: "/setup" });
+  return c.html(
+    messagePage(
+      "セットアップが完了しました",
+      "このページを閉じて、CLI に戻ってください。",
+    ),
+    200,
+  );
 }
 
 /** Google Cloud のクライアントに登録しておくリダイレクト URI。 */
@@ -417,9 +471,5 @@ setupPages
       }
       await setConfig(db, c.env, "google_drive_folder_id", folderId);
     }
-    // TODO(T9-10): 既定シートを作成し、セットアップを完了する
-    return c.html(
-      messagePage("選択を保存しました", "既定シートの作成はまだ行われません。"),
-      200,
-    );
+    return complete(c, token);
   });
