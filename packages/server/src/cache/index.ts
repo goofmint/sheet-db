@@ -5,5 +5,4 @@ export * from "./errors.ts";
 export * from "./ingest.ts";
 export * from "./prefetch.ts";
 export * from "./read.ts";
-export * from "./reset.ts";
 export * from "./row.ts";

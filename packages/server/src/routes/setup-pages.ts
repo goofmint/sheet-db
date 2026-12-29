@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { html } from "hono/html";
-import { resetSheetCaches } from "../cache/index.ts";
+import { invalidateSheetCache } from "../cache/index.ts";
 import {
   getConfig,
   getConfigs,
@@ -406,7 +406,7 @@ setupPages
       }
       await setConfig(db, c.env, "spreadsheet_id", spreadsheetId);
       // 以前のスプレッドシートの内容を返さないようにする
-      await resetSheetCaches(db);
+      await invalidateSheetCache(db);
       const storage = await getConfig(db, c.env, "storage_provider");
       if (storage === "google_drive") {
         return c.redirect(pickerUrl("folder"), 303);
