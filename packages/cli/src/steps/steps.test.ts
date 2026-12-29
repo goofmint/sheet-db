@@ -61,9 +61,14 @@ describe("各ステップの質問", () => {
       "client-id",
       "with space",
       "client-secret",
+      "",
       "-1",
       "60",
       false,
+      false,
+      "",
+      "",
+      "",
     ]);
     const ctx = context({ prompter: fake.prompter });
     await runSteps(SETUP_STEPS, ctx);
@@ -76,6 +81,8 @@ describe("各ステップの質問", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 60,
         allow_create_sheet_via_api: false,
+        allow_add_column_via_api: false,
+        verify_user_emails: false,
       },
       secrets: [],
     });
@@ -91,7 +98,12 @@ describe("各ステップの質問", () => {
       "google_drive",
       "id",
       "secret",
+      "",
       true,
+      true,
+      "",
+      "",
+      "",
     ]);
     await runSteps(
       SETUP_STEPS,
@@ -100,7 +112,7 @@ describe("各ステップの質問", () => {
         answers: { projectName: "App", cacheTtlSeconds: "10" },
       }),
     );
-    expect(fake.questions).toHaveLength(6);
+    expect(fake.questions).toHaveLength(11);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
@@ -111,8 +123,13 @@ describe("各ステップの質問", () => {
       "google_drive",
       "id",
       "secret",
+      "",
       "5",
       true,
+      true,
+      "",
+      "",
+      "",
     ]);
     const ctx = context({
       prompter: fake.prompter,
@@ -137,8 +154,13 @@ describe("各ステップの質問", () => {
       "google_drive",
       undefined,
       undefined,
+      "",
       "5",
       false,
+      true,
+      "",
+      "",
+      "",
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");
   });

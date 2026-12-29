@@ -90,6 +90,8 @@ describe("init --yes", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
+        allow_add_column_via_api: true,
+        verify_user_emails: false,
       },
       secrets: [],
     });
@@ -164,9 +166,13 @@ describe("init（対話）", () => {
       "App",
       "app",
       "",
-      "s3",
+      "",
       "9",
       true,
+      true,
+      "",
+      "",
+      "",
     ]);
     const cli = harness(dir, { isTTY: true, createPrompter: () => prompter });
     expect(await cli.run("init")).toBe(0);
@@ -190,7 +196,7 @@ describe("init（対話）", () => {
   it("既存のファイルは確認してから更新する", async () => {
     const dir = await tempDir();
     await harness(dir).run("init", "--yes", "--project-name", "a");
-    const answers = ["b", "b", "", "s3", "9", true];
+    const answers = ["b", "b", "", "", "9", true, true, "", "", ""];
 
     const declined = createFakePrompter([false]);
     const no = harness(dir, {

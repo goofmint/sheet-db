@@ -65,6 +65,16 @@ const DEFINITIONS = {
     description:
       "S3 のシークレットアクセスキー（--yes の s3 では未登録なら必須）",
   },
+  auth0Domain: {
+    flag: "auth0-domain",
+    env: "SHEETDB_AUTH0_DOMAIN",
+    description: "Auth0 のドメイン（空文字で Auth0 を使わない）",
+  },
+  auth0ClientId: {
+    flag: "auth0-client-id",
+    env: "SHEETDB_AUTH0_CLIENT_ID",
+    description: "Auth0 の Client ID（Auth0 を使う場合は必須）",
+  },
   cacheTtlSeconds: {
     flag: "cache-ttl-seconds",
     env: "SHEETDB_CACHE_TTL_SECONDS",
@@ -74,6 +84,33 @@ const DEFINITIONS = {
     flag: "allow-create-sheet",
     env: "SHEETDB_ALLOW_CREATE_SHEET",
     description: "API からのシート作成: true / false（既定: true）",
+  },
+  allowAddColumn: {
+    flag: "allow-add-column",
+    env: "SHEETDB_ALLOW_ADD_COLUMN",
+    description: "API からのカラム追加: true / false（既定: true）",
+  },
+  emailFrom: {
+    flag: "email-from",
+    env: "SHEETDB_EMAIL_FROM",
+    description: "メールの送信元アドレス（空文字で解除）",
+  },
+  appName: {
+    flag: "app-name",
+    env: "SHEETDB_APP_NAME",
+    description: "メールに表示するアプリ名（空文字で解除）",
+  },
+  publicUrl: {
+    flag: "public-url",
+    env: "SHEETDB_PUBLIC_URL",
+    description:
+      "API の公開 URL。ベースパスまで含める（例: https://example.com/parse。空文字で解除）",
+  },
+  verifyUserEmails: {
+    flag: "verify-user-emails",
+    env: "SHEETDB_VERIFY_USER_EMAILS",
+    description:
+      "ログインにメール確認を必須にする: true / false（既定: false。true には送信元と公開 URL が必要）",
   },
   GOOGLE_CLIENT_ID: {
     flag: "google-client-id",
