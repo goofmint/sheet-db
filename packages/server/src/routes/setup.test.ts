@@ -168,6 +168,64 @@ describe("GET /setup", () => {
   });
 });
 
+describe("レート制限", () => {
+  const limited = () => {
+    const limit = vi.fn<RateLimit["limit"]>(() =>
+      Promise.resolve({ success: false }),
+    );
+    return { limit, bindings: { ...env, RATE_LIMITER: { limit } } };
+  };
+
+  it.each(["/setup", "/setup/oauth/start", "/setup/oauth/callback"])(
+    "%s は接続元 IP で数え、超過したら 429 の HTML を返す",
+    async (path) => {
+      const { token } = await issue();
+      const { limit, bindings } = limited();
+      const res = await app.request(
+        `${path}?token=${token}`,
+        { headers: { "CF-Connecting-IP": "192.0.2.1" } },
+        bindings,
+      );
+
+      expect(res.status).toBe(429);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("retry-after")).toBe("60");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(limit.mock.calls).toEqual([[{ key: "ip:192.0.2.1" }]]);
+    },
+  );
+
+  it("マスターキー付きの発行と状態の確認は数えない", async () => {
+    const { limit, bindings } = limited();
+    for (const [method, path] of [
+      ["POST", "token"],
+      ["GET", "status"],
+    ] as const) {
+      const res = await app.request(
+        `/parse/_sheetdb/setup/${path}`,
+        {
+          method,
+          headers: {
+            "X-Parse-Application-Id": APP_ID,
+            "X-Parse-Master-Key": MASTER_KEY,
+          },
+        },
+        bindings,
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it("rate_limit_enabled が false なら画面も制限しない", async () => {
+    const { token } = await issue();
+    await setConfig(db, env, "rate_limit_enabled", false);
+    const { limit, bindings } = limited();
+    expect((await open(`/setup?token=${token}`, bindings)).status).toBe(200);
+    expect(limit).not.toHaveBeenCalled();
+  });
+});
+
 it("GET /setup/oauth/start は、実装されるまで 501 を返す", async () => {
   const { token } = await issue();
   const res = await open(`/setup/oauth/start?token=${token}`);

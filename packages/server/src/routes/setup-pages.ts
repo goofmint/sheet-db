@@ -8,6 +8,7 @@ import {
   logInternalError,
   toParseError,
 } from "../errors/index.ts";
+import { rateLimitByIp } from "../middleware/rate-limit.ts";
 import { isValidSetupToken } from "../setup/index.ts";
 import { messagePage, page, setPageHeaders } from "../utils/html-page.ts";
 
@@ -44,6 +45,7 @@ const TokenQuerySchema = z.object({ token: z.string().optional() });
 
 const commonResponses = {
   410: htmlResponse("トークンが無効、期限切れ、またはセットアップ完了済み"),
+  429: htmlResponse("リクエスト数が上限を超えた"),
   500: htmlResponse("内部エラー"),
 };
 
@@ -83,9 +85,11 @@ setupPages.onError((error, c) => {
   return c.html(
     messagePage(
       "処理できませんでした",
-      status >= 500
-        ? "サーバーの設定を確認し、もう一度お試しください。"
-        : "入力内容を確認してください。",
+      status === 429
+        ? "アクセスが集中しています。1 分ほど待ってから、もう一度お試しください。"
+        : status >= 500
+          ? "サーバーの設定を確認し、もう一度お試しください。"
+          : "入力内容を確認してください。",
     ),
     status,
   );
@@ -96,6 +100,8 @@ for (const path of ["/setup", "/setup/*"]) {
     setPageHeaders(c);
     await next();
   });
+  // 超過時のページにも共通のヘッダーが付くよう、後に登録する
+  setupPages.use(path, rateLimitByIp);
 }
 
 setupPages
