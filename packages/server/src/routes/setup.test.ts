@@ -1,5 +1,5 @@
 import { env as testEnv } from "cloudflare:workers";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import { getConfig, setConfig, updateConfigs } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
@@ -242,8 +242,186 @@ describe("レート制限", () => {
   });
 });
 
-it("GET /setup/oauth/start は、実装されるまで 501 を返す", async () => {
-  const { token } = await issue();
-  const res = await open(`/setup/oauth/start?token=${token}`);
-  expect(res.status).toBe(501);
+describe("Google OAuth", () => {
+  const SCOPE = "https://www.googleapis.com/auth/drive.file";
+  const oauthEnv: Bindings = {
+    ...env,
+    GOOGLE_CLIENT_ID: "client-id",
+    GOOGLE_CLIENT_SECRET: crypto.randomUUID(),
+    CONFIG_ENCRYPTION_KEY: btoa(
+      String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
+    ),
+  };
+  const ORIGIN = "https://api.example.com";
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
+  const granted = (body: Record<string, unknown> = {}) =>
+    Response.json({
+      access_token: "dummy-access",
+      expires_in: 3600,
+      scope: SCOPE,
+      refresh_token: "dummy-refresh",
+      ...body,
+    });
+
+  beforeEach(() => {
+    fetchSpy.mockReset();
+  });
+  afterAll(() => {
+    fetchSpy.mockRestore();
+  });
+
+  /** 同意画面へ進み、`state` と Cookie を取り出す。 */
+  async function start(origin = ORIGIN) {
+    const { token } = await issue();
+    const res = await open(
+      `${origin}/setup/oauth/start?token=${token}`,
+      oauthEnv,
+    );
+    expect(res.status).toBe(302);
+    const url = new URL(res.headers.get("location")!);
+    const setCookie = res.headers.get("set-cookie")!;
+    return {
+      token,
+      url,
+      setCookie,
+      cookie: setCookie.split(";")[0]!,
+      state: url.searchParams.get("state")!,
+    };
+  }
+  const callback = (query: Record<string, string>, cookie = "") =>
+    app.request(
+      `${ORIGIN}/setup/oauth/callback?${new URLSearchParams(query).toString()}`,
+      { headers: { cookie } },
+      oauthEnv,
+    );
+  const savedToken = () => getConfig(db, oauthEnv, "google_refresh_token");
+
+  it("必要なパラメータを付けて、同意画面へリダイレクトする", async () => {
+    const { token, url, setCookie, state } = await start();
+
+    expect(url.origin + url.pathname).toBe(
+      "https://accounts.google.com/o/oauth2/v2/auth",
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      response_type: "code",
+      client_id: "client-id",
+      redirect_uri: `${ORIGIN}/setup/oauth/callback`,
+      scope: SCOPE,
+      access_type: "offline",
+      prompt: "consent",
+      state,
+    });
+    expect(url.href).not.toContain(token);
+    for (const attribute of [
+      "HttpOnly",
+      "SameSite=Lax",
+      "Path=/setup",
+      "Secure",
+    ]) {
+      expect(setCookie).toContain(attribute);
+    }
+  });
+
+  it("http の開発環境では、Cookie に Secure を付けない", async () => {
+    const { setCookie } = await start("http://localhost:8787");
+    expect(setCookie).not.toContain("Secure");
+  });
+
+  it("認可コードを交換し、リフレッシュトークンを暗号化して保存する", async () => {
+    const { state, cookie } = await start();
+    fetchSpy.mockResolvedValueOnce(granted());
+
+    const res = await callback({ state, code: "dummy-code" }, cookie);
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toMatch(/dummy-(access|refresh|code)/);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe("https://oauth2.googleapis.com/token");
+    expect(Object.fromEntries(init?.body as URLSearchParams)).toEqual({
+      grant_type: "authorization_code",
+      client_id: "client-id",
+      client_secret: oauthEnv.GOOGLE_CLIENT_SECRET,
+      code: "dummy-code",
+      redirect_uri: `${ORIGIN}/setup/oauth/callback`,
+    });
+    expect(await savedToken()).toBe("dummy-refresh");
+    expect(JSON.stringify(await db.select().from(configs))).not.toContain(
+      "dummy-refresh",
+    );
+
+    // state は 1 回しか使えない
+    const again = await callback({ state, code: "dummy-code" }, cookie);
+    expect(again.status).toBe(400);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("Cookie が無いか、トークンが再発行されていれば 410 にする", async () => {
+    const { state, cookie } = await start();
+    expect((await callback({ state, code: "c" })).status).toBe(410);
+    await issue();
+    expect((await callback({ state, code: "c" }, cookie)).status).toBe(410);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("state が違えば、コードを交換しない", async () => {
+    const { cookie } = await start();
+    for (const query of [{ code: "c" }, { state: "wrong", code: "c" }]) {
+      expect((await callback(query, cookie)).status).toBe(400);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("利用者が拒否したら、やり直しのリンクを表示する", async () => {
+    const { token, state, cookie } = await start();
+    const res = await callback({ state, error: "access_denied" }, cookie);
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain(`/setup/oauth/start?token=${token}`);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["スコープ不足", () => granted({ scope: "openid" })],
+    ["リフレッシュトークン無し", () => granted({ refresh_token: undefined })],
+    [
+      "コードの失効",
+      () => Response.json({ error: "invalid_grant" }, { status: 400 }),
+    ],
+    ["Google の障害", () => new Response(null, { status: 503 })],
+  ])("%s なら保存せず、やり直しを案内する", async (_name, reply) => {
+    const { state, cookie } = await start();
+    fetchSpy.mockResolvedValueOnce(reply());
+
+    const res = await callback({ state, code: "c" }, cookie);
+
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain("もう一度ログインする");
+    expect(await savedToken()).toBeUndefined();
+  });
+
+  it("クライアントの設定の誤りは 500 にし、秘匿情報を出さない", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { state, cookie } = await start();
+      fetchSpy.mockResolvedValueOnce(
+        Response.json(
+          { error: "invalid_client", error_description: "dummy-detail" },
+          { status: 401 },
+        ),
+      );
+      const res = await callback({ state, code: "dummy-code" }, cookie);
+
+      expect(res.status).toBe(500);
+      const output = (await res.text()) + JSON.stringify(log.mock.calls);
+      for (const secret of [
+        "dummy-detail",
+        "dummy-code",
+        oauthEnv.GOOGLE_CLIENT_SECRET!,
+      ]) {
+        expect(output).not.toContain(secret);
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

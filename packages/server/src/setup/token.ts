@@ -50,6 +50,7 @@ export async function issueSetupToken(
       setup_token_hash: await hashSetupSecret(token),
       setup_token_expires_at: expiresAt,
     },
+    remove: ["setup_oauth_state_hash"],
   });
   return { token, expiresAt: new Date(expiresAt * 1000) };
 }
