@@ -211,6 +211,23 @@ describe("File 型のフィールド", () => {
     expect(await request("DELETE", path)).toMatchObject(NOT_FOUND);
     expect(storage.files.has(photo.name)).toBe(true);
   });
+
+  it("ファイルを削除しても、フィールドの参照は残す", async () => {
+    const photo = await upload("a.png");
+    const path = await create("Post", { photo });
+    await ingest("_Files");
+
+    expect(
+      await request("DELETE", `/files/${photo.name}`, undefined, {
+        "X-Parse-Master-Key": MASTER_KEY,
+      }),
+    ).toEqual({ status: 200, body: {} });
+
+    expect(storage.files.has(photo.name)).toBe(false);
+    expect((await get(path)).body.photo).toEqual(photo);
+    await ingest("Post");
+    expect((await get(path)).body.photo).toEqual(photo);
+  });
 });
 
 describe("検索", () => {

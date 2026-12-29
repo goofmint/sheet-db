@@ -179,6 +179,70 @@ describe("POST /classes/:className", () => {
   });
 });
 
+describe("原子操作", () => {
+  it("値が無いものとして適用し、足りないカラムも追加する", async () => {
+    const { status, body } = await post("Todo", {
+      title: "a",
+      score: { __op: "Increment", amount: 2.5 },
+      tags: { __op: "Add", objects: ["x", "x"] },
+      missing: { __op: "Delete" },
+    });
+
+    expect(status).toBe(201);
+    expect(Object.keys(body).sort()).toEqual(["createdAt", "objectId"]);
+    // 既定値の 5 には足さない
+    expect(rowOf("Todo", 4)).toMatchObject({ score: 2.5, tags: '["x","x"]' });
+    expect(rowOf("Todo", 2).tags).toBe('{"type":"array"}');
+    expect(rowOf("Todo", 1)).not.toHaveProperty("missing");
+  });
+
+  it("シートが無ければ、適用後の値の型でカラムを作る", async () => {
+    expect(
+      await post("Fresh", {
+        count: { __op: "Increment", amount: 1 },
+        tags: { __op: "Add", objects: ["x"] },
+        missing: { __op: "Delete" },
+      }),
+    ).toMatchObject({ status: 201 });
+
+    expect(rowOf("Fresh", 2)).toMatchObject({
+      count: '{"type":"number"}',
+      tags: '{"type":"array"}',
+    });
+    expect(rowOf("Fresh", 3)).toMatchObject({ count: 1, tags: '["x"]' });
+    expect(rowOf("Fresh", 1)).not.toHaveProperty("missing");
+  });
+
+  it.each([
+    ["入れ子", 111, { extra: { a: { __op: "Increment", amount: 1 } } }],
+    [
+      "objects の中の操作",
+      111,
+      { tags: { __op: "Add", objects: [{ __op: "Delete" }] } },
+    ],
+    ["string の Increment", 111, { title: { __op: "Increment", amount: 1 } }],
+    ["required の Delete", 142, { title: { __op: "Delete" } }],
+    ["AddRelation", 119, { likes: { __op: "AddRelation", objects: [] } }],
+    ["ACL", 105, { ACL: { __op: "Delete" } }],
+    ["objectId", 105, { objectId: { __op: "Delete" } }],
+    ["createdAt", 105, { createdAt: { __op: "Delete" } }],
+    ["updatedAt", 105, { updatedAt: { __op: "Delete" } }],
+  ])("%s は %i で、シートも行も書かない", async (_, code, fields) => {
+    const body = { title: "a", ...fields };
+    expect(await post("Todo", body, master)).toMatchObject({
+      status: 400,
+      body: { code },
+    });
+    if (code !== 142 && !("title" in fields)) {
+      expect(await post("Fresh", body, master)).toMatchObject({
+        status: 400,
+        body: { code },
+      });
+    }
+    expectNothingWritten();
+  });
+});
+
 describe("ACL", () => {
   it("省略時と null では、既定の公開 ACL を書く", async () => {
     await post("Todo", { title: "a" });

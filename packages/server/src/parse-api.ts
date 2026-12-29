@@ -9,15 +9,19 @@ import {
 import { normalizeBodyTransport } from "./middleware/body-transport.ts";
 import { parseCors } from "./middleware/cors.ts";
 import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
-import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
+import { BASE_PATH_HEADER, PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { unsupported } from "./routes/unsupported.ts";
 import { auth } from "./routes/auth.ts";
+import { createBatch } from "./routes/batch.ts";
+import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 import { roles } from "./routes/roles.ts";
 import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
 import { files } from "./routes/files.ts";
+import { schemas } from "./routes/schemas.ts";
 import { users } from "./routes/users.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
@@ -47,6 +51,7 @@ export function createParseApi() {
   );
   api.route("/", emailPages);
   api.use(parseAuth);
+  api.route("/", unsupported);
   api.route("/", auth);
   api.route("/", usersCrud);
   api.route("/", email);
@@ -54,11 +59,21 @@ export function createParseApi() {
   api.route("/", classes);
   api.route("/", roles);
   api.route("/", files);
+  api.route("/", schemas);
+  api.route(
+    "/",
+    createBatch((request, c) =>
+      api.fetch(request, c.env, executionContextOf(c)),
+    ),
+  );
+  api.route("/", cache);
   return api;
 }
 
 /** Workers 以外（テストなど）では実行コンテキストが無く、参照すると例外になる。 */
-function executionContextOf(c: Context<AppEnv>): ExecutionContext | undefined {
+function executionContextOf<E extends AppEnv>(
+  c: Context<E>,
+): ExecutionContext | undefined {
   try {
     return c.executionCtx;
   } catch {
@@ -83,6 +98,7 @@ export function mountParseApi(
     const url = new URL(c.req.url);
     url.pathname = url.pathname.slice(basePath.length) || "/";
     const request = await normalizeBodyTransport(c.req.raw, url);
+    request.headers.set(BASE_PATH_HEADER, basePath);
     const response = await api.fetch(request, c.env, executionContextOf(c));
     const location = response.headers.get("location");
     if (location?.startsWith("/")) {
