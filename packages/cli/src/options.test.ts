@@ -1,0 +1,16 @@
+import { expect, it } from "vitest";
+import { collectAnswers } from "./options.ts";
+
+it("フラグを環境変数より優先し、空の環境変数は無視する", () => {
+  expect(
+    collectAnswers(
+      { "project-name": "flag", "custom-domain": "", yes: true },
+      {
+        SHEETDB_PROJECT_NAME: "env",
+        SHEETDB_WORKER_NAME: "worker",
+        SHEETDB_CUSTOM_DOMAIN: "env.example.com",
+        SHEETDB_STORAGE_PROVIDER: "",
+      },
+    ),
+  ).toEqual({ projectName: "flag", workerName: "worker", customDomain: "" });
+});

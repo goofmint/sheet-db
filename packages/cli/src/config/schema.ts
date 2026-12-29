@@ -1,0 +1,127 @@
+import {
+  SECRET_NAMES,
+  STORAGE_PROVIDERS,
+  type ConfigKey,
+} from "@sheetdb/shared";
+import { z } from "zod";
+
+export const projectNameSchema = z
+  .string()
+  .trim()
+  .min(1, "プロジェクト名を入力してください")
+  .max(100, "プロジェクト名は 100 文字以内にしてください");
+
+/** Worker 名は `<name>.workers.dev` のラベルになるため、DNS ラベルの規則に従う。 */
+export const workerNameSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/,
+    "Worker 名は英小文字・数字・ハイフンの 1〜63 文字にしてください（先頭と末尾にハイフンは使えません）",
+  );
+
+export const customDomainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(253, "カスタムドメインは 253 文字以内にしてください")
+  .regex(
+    /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/,
+    "カスタムドメインは api.example.com のようなホスト名で入力してください",
+  );
+
+export const storageProviderSchema = z.enum(STORAGE_PROVIDERS);
+
+export const cacheTtlSecondsSchema = z
+  .int("キャッシュ TTL は 0 以上の整数にしてください")
+  .min(0, "キャッシュ TTL は 0 以上の整数にしてください");
+
+const textSchema = z.string().trim().min(1, "空文字は指定できません");
+
+/** 認証情報やトークンが紛れ込まないよう、認証情報・クエリ・フラグメント付きの URL は拒否する。 */
+const urlSchema = textSchema.refine((value) => {
+  const url = URL.parse(value);
+  return (
+    url !== null &&
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash
+  );
+}, "認証情報・クエリ・フラグメントを含まない http(s) の URL を指定してください");
+
+/**
+ * D1 `configs` に入れる値のうち、CLI が扱う秘匿でないもの（キー名は設計 §8.3 と同じ）。
+ * 省略したキーにはサーバー側の既定値が使われる。
+ */
+export const settingsSchema = z.strictObject({
+  storage_provider: storageProviderSchema.optional(),
+  s3_endpoint: urlSchema.optional(),
+  s3_bucket: textSchema.optional(),
+  s3_region: textSchema.optional(),
+  s3_public_base_url: urlSchema.optional(),
+  cache_ttl_seconds: cacheTtlSecondsSchema.optional(),
+  allow_create_sheet_via_api: z.boolean().optional(),
+  allow_add_column_via_api: z.boolean().optional(),
+  auth0_domain: textSchema.optional(),
+  auth0_client_id: textSchema.optional(),
+  email_from: textSchema.optional(),
+  app_name: textSchema.optional(),
+  public_url: urlSchema.optional(),
+  verify_user_emails: z.boolean().optional(),
+} satisfies Partial<Record<ConfigKey, z.ZodType>>);
+
+/** `sheetdb.config.json` の内容（設計 §8.1.1）。秘匿情報の値は持たない。 */
+export const configSchema = z.strictObject({
+  version: z.literal(1),
+  projectName: projectNameSchema,
+  workerName: workerNameSchema,
+  customDomain: customDomainSchema.optional(),
+  settings: settingsSchema,
+  /** 登録済みの Workers Secret の名前。値は決して入れない。 */
+  secrets: z
+    .array(z.enum(SECRET_NAMES))
+    .refine(
+      (names) => new Set(names).size === names.length,
+      "Secret 名が重複しています",
+    ),
+});
+
+export type SheetDbConfig = z.output<typeof configSchema>;
+
+/** ウィザードの途中の設定。必須項目は対応するステップが埋める。 */
+export type ConfigDraft = Partial<
+  Pick<SheetDbConfig, "projectName" | "workerName" | "customDomain">
+> &
+  Pick<SheetDbConfig, "version" | "settings" | "secrets">;
+
+export function createDraft(existing?: SheetDbConfig): ConfigDraft {
+  return existing
+    ? structuredClone(existing)
+    : { version: 1, settings: {}, secrets: [] };
+}
+
+const { localeError } = z.locales.ja();
+
+/**
+ * 値を検証し、失敗したら `{ message }` を返す。
+ * メッセージには項目名と理由だけを入れ、入力値は含めない。
+ */
+export function validate<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+): { ok: true; value: T } | { ok: false; message: string } {
+  const result = schema.safeParse(value, { error: localeError });
+  if (result.success) {
+    return { ok: true, value: result.data };
+  }
+  const message = result.error.issues
+    .map((issue) =>
+      issue.path.length > 0
+        ? `${issue.path.join(".")}: ${issue.message}`
+        : issue.message,
+    )
+    .join("\n");
+  return { ok: false, message };
+}
