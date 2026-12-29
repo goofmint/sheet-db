@@ -92,6 +92,61 @@ afterEach(() => {
 });
 
 describe("createRow", () => {
+  it("原子操作を、値の無いフィールドに適用して書く", async () => {
+    const { posts } = setup();
+    const writer = await getSheetWriter(env);
+
+    const write = await writer.createRow(
+      "Posts",
+      {
+        email: { __op: "Delete" },
+        score: { __op: "Increment", amount: 2.5 },
+        tags: { __op: "Add", objects: ["x", "x"] },
+        labels: { __op: "AddUnique", objects: ["y", "y"] },
+        missing: { __op: "Delete" },
+      },
+      ALLOW,
+    );
+
+    expect(write.values).toMatchObject({
+      score: 2.5,
+      tags: ["x", "x"],
+      labels: ["y"],
+    });
+    expect(write.values).not.toHaveProperty("email");
+    expect(write.columns).toEqual([...COLUMNS, "labels"]);
+    expect(posts()[1]?.[6]).toBe('{"type":"array"}');
+    expect(posts()[5]?.slice(3)).toEqual(["", 2.5, '["x","x"]', '["y"]']);
+  });
+
+  it("Increment は既定値に足さず、Delete には既定値を適用する", async () => {
+    const target = posts();
+    target.cells[1]![4] = '{"type":"number","default":5}';
+    setup(target);
+    const writer = await getSheetWriter(env);
+    const create = async (score: unknown) =>
+      (await writer.createRow("Posts", { score }, DENY)).values.score;
+
+    expect(await create({ __op: "Increment", amount: 1 })).toBe(1);
+    expect(await create({ __op: "Delete" })).toBe(5);
+  });
+
+  it.each([
+    [105, { createdAt: { __op: "Delete" } }],
+    [105, { objectId: { __op: "Increment", amount: 1 } }],
+    [111, { email: { __op: "Increment", amount: 1 } }],
+    [111, { score: { __op: "Add", objects: [1] } }],
+    [119, { likes: { __op: "AddRelation", objects: [] } }],
+    [142, { score: { __op: "Increment", amount: 11 } }],
+  ])("不正な原子操作は %i で、何も書かない: %j", async (code, values) => {
+    const { posts: cells } = setup();
+    const writer = await getSheetWriter(env);
+    await expect(
+      writer.createRow("Posts", values, ALLOW),
+    ).rejects.toMatchObject({ code });
+    expect(cells()).toEqual(posts().cells);
+  });
+
   it("最終行の次に書き、読み直したときと同じ形式の行を返す", async () => {
     const { posts, client } = setup();
     const writer = await getSheetWriter(env);
@@ -411,6 +466,40 @@ describe("updateRow", () => {
     expect(posts()[2]?.[4]).toBe(5);
   });
 
+  it("型の無いカラムでも、有限でない結果は max の違反より先に 111 にする", async () => {
+    const target = posts();
+    target.cells[1]![4] = '{"max":10}';
+    target.cells[2]![4] = 1e308;
+    setup(target);
+    const writer = await getSheetWriter(env);
+    const increment = (amount: number) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: { __op: "Increment", amount } },
+        DENY,
+      );
+
+    await expect(increment(1e308)).rejects.toMatchObject({ code: 111 });
+    await expect(increment(1)).rejects.toMatchObject({ code: 142 });
+  });
+
+  it("同時の配列の操作をどちらも反映する", async () => {
+    const { posts } = setup();
+    const writer = await getSheetWriter(env);
+    const addUnique = (objects: string[]) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { tags: { __op: "AddUnique", objects } },
+        DENY,
+      );
+
+    await Promise.all([addUnique(["x", "y"]), addUnique(["y", "z"])]);
+
+    expect(posts()[2]?.[5]).toBe('["x","y","z"]');
+  });
+
   it("値を消し、復号できないセルも空にする", async () => {
     const { posts } = setup();
     const writer = await getSheetWriter(env);
@@ -482,6 +571,29 @@ describe("updateRow", () => {
     await expect(
       writer.updateRow("Posts", "zzzzzzzzzz", {}, DENY),
     ).rejects.toMatchObject({ code: 101 });
+  });
+});
+
+describe("updateRow の expected", () => {
+  it("値が一致する行だけを更新し、違えば書かずに 101", async () => {
+    const { client } = setup();
+    const writer = await getSheetWriter(env);
+    const update = (email: string) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: 5 },
+        {
+          ...DENY,
+          expected: { email },
+        },
+      );
+
+    await expect(update("other@example.com")).rejects.toMatchObject({
+      code: 101,
+    });
+    expect(client.batchUpdateValues).not.toHaveBeenCalled();
+    expect((await update("a@example.com")).values.score).toBe(5);
   });
 });
 

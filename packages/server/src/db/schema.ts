@@ -42,6 +42,8 @@ export const emailTokens = sqliteTable(
     token: text("token").primaryKey(),
     userObjectId: text("user_object_id").notNull(),
     kind: text("kind", { enum: EMAIL_TOKEN_KINDS }).notNull(),
+    /** `verify` のリンクを送った宛先。`reset` と、カラム追加前の行では NULL。 */
+    email: text("email"),
     expiresAt: integer("expires_at").notNull(),
   },
   (t) => [check("email_tokens_kind", sql`${t.kind} IN ('reset', 'verify')`)],

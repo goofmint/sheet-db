@@ -35,6 +35,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+      - name: CLI をビルドして起動を確認
+        run: |
+          pnpm --filter @sheetdb/cli run build
+          node packages/cli/dist/index.js --version
+
       - name: マイグレーションの生成漏れを確認
         run: |
           pnpm --filter @sheetdb/server run db:generate

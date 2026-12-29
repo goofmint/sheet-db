@@ -16,6 +16,7 @@ import {
   createCacheReader,
   ensureSheetCache,
   getCacheRow,
+  getCacheRowSizes,
   getSheetRowsFromCache,
   markRefreshStarted,
   queryCacheRows,
@@ -94,6 +95,26 @@ describe("キャッシュが無いとき", () => {
       cached: { fetchedAt: START, expiresAt: START + 60 },
       fresh: true,
       refreshing: false,
+    });
+  });
+
+  it("TTL の変更は、保存済みの期限を変えずに次の取り込みから反映する", async () => {
+    const t = setup();
+    await t.reader.getSheet("Todo");
+    await setConfig(db, {}, "cache_ttl_seconds", 60);
+
+    t.advance(TTL - 1);
+    expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
+      cached: { expiresAt: START + TTL },
+      fresh: true,
+    });
+
+    t.advance(1);
+    await ensureSheetCache(t.ctx, "Todo");
+    await t.settle();
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      fetchedAt: START + TTL,
+      expiresAt: START + TTL + 60,
     });
   });
 
@@ -382,6 +403,15 @@ describe("queryCacheRows", () => {
       }),
     ).toEqual([]);
     expect(await getCacheRow(db, "Memo", id(1))).toBeUndefined();
+  });
+
+  it("バインド変数の上限を超える数の行の大きさを、シートごとに返す", async () => {
+    const others = Array.from({ length: 200 }, (_, i) => id(i + 100));
+    const sizes = await getCacheRowSizes(db, "Todo", [id(1), ...others]);
+
+    const row = await getCacheRow(db, "Todo", id(1));
+    expect([...sizes]).toEqual([[id(1), JSON.stringify(row?.data).length]]);
+    expect((await getCacheRowSizes(db, "Memo", [id(1)])).size).toBe(0);
   });
 
   it("SQL の失敗は内容を含まないエラーにする", async () => {
