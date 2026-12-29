@@ -15,6 +15,8 @@ const REQUIRED_ENV = {
   SHEETDB_STORAGE_PROVIDER: "google_drive",
   SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
   SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
+  SHEETDB_GOOGLE_API_KEY: "browser-key",
+  SHEETDB_GOOGLE_PROJECT_NUMBER: "123456",
 };
 
 function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
@@ -90,6 +92,8 @@ describe("init --yes", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
+        google_api_key: "browser-key",
+        google_project_number: "123456",
         allow_add_column_via_api: true,
         verify_user_emails: false,
       },

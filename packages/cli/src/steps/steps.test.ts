@@ -61,6 +61,8 @@ describe("各ステップの質問", () => {
       "client-id",
       "with space",
       "client-secret",
+      "key",
+      "1",
       "",
       "-1",
       "60",
@@ -81,6 +83,8 @@ describe("各ステップの質問", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 60,
         allow_create_sheet_via_api: false,
+        google_api_key: "key",
+        google_project_number: "1",
         allow_add_column_via_api: false,
         verify_user_emails: false,
       },
@@ -98,6 +102,8 @@ describe("各ステップの質問", () => {
       "google_drive",
       "id",
       "secret",
+      "key",
+      "1",
       "",
       true,
       true,
@@ -112,7 +118,7 @@ describe("各ステップの質問", () => {
         answers: { projectName: "App", cacheTtlSeconds: "10" },
       }),
     );
-    expect(fake.questions).toHaveLength(11);
+    expect(fake.questions).toHaveLength(13);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
@@ -123,6 +129,8 @@ describe("各ステップの質問", () => {
       "google_drive",
       "id",
       "secret",
+      "key",
+      "1",
       "",
       "5",
       true,
@@ -152,6 +160,8 @@ describe("各ステップの質問", () => {
       "old",
       "old.example.com",
       "google_drive",
+      undefined,
+      undefined,
       undefined,
       undefined,
       "",

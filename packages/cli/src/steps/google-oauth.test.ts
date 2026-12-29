@@ -42,7 +42,12 @@ describe("oauthRedirectUri", () => {
 
 describe("googleOAuthStep", () => {
   it("手順を示し、シークレットは非表示で受け取ってメモリにだけ残す", async () => {
-    const { fake, password, ctx } = setup([" dummy-id ", "dummy-secret"]);
+    const { fake, password, ctx } = setup([
+      " dummy-id ",
+      "dummy-secret",
+      "browser-key",
+      "123456",
+    ]);
     await googleOAuthStep.run(ctx);
 
     expect(ctx.answers).toEqual({
@@ -50,18 +55,23 @@ describe("googleOAuthStep", () => {
       GOOGLE_CLIENT_SECRET: "dummy-secret",
     });
     expect(password).toHaveBeenCalledTimes(1);
+    expect(ctx.config.settings).toEqual({
+      google_api_key: "browser-key",
+      google_project_number: "123456",
+    });
     expect(fake.messages.join()).toContain("/setup/oauth/callback");
+    expect(fake.messages.join()).toContain("https://docs.google.com/*");
     expect(fake.messages.join()).not.toContain("dummy-");
     expect(JSON.stringify(ctx.config)).not.toContain("dummy-");
     expect(ctx.config.secrets).toEqual([]);
   });
 
   it("カスタムドメインが無いときだけ、サブドメインの置き換えを案内する", async () => {
-    const workersDev = setup(["id", "secret"]);
+    const workersDev = setup(["id", "secret", "key", "1"]);
     await googleOAuthStep.run(workersDev.ctx);
     expect(workersDev.fake.messages.join()).toContain("置き換える");
 
-    const custom = setup(["id", "secret"]);
+    const custom = setup(["id", "secret", "key", "1"]);
     custom.ctx.config.customDomain = "api.example.com";
     await googleOAuthStep.run(custom.ctx);
     expect(custom.fake.messages.join()).toContain(
@@ -71,16 +81,27 @@ describe("googleOAuthStep", () => {
   });
 
   it("空の値と空白を含む値は聞き直す", async () => {
-    const { fake, ctx } = setup(["", "id", "a b", "secret"]);
+    const { fake, ctx } = setup([
+      "",
+      "id",
+      "a b",
+      "secret",
+      "a b",
+      "key",
+      "my-project",
+      "1",
+    ]);
     await googleOAuthStep.run(ctx);
     expect(fake.rejected).toEqual([
       "値を入力してください",
       "空白を含めることはできません",
+      "API キーに空白を含めることはできません",
+      expect.stringContaining("プロジェクト番号は数字だけ"),
     ]);
   });
 
   it("登録済みなら空の入力で変更せずに進める", async () => {
-    const { ctx } = setup(["", "new-secret"], {}, [
+    const { ctx } = setup(["", "new-secret", "key", "1"], {}, [
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
     ]);
@@ -91,20 +112,28 @@ describe("googleOAuthStep", () => {
   it("非対話モードでは渡された値を使い、質問しない", async () => {
     const { fake, ctx } = setup([], {
       interactive: false,
-      answers: { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" },
+      answers: {
+        GOOGLE_CLIENT_ID: "id",
+        GOOGLE_CLIENT_SECRET: "secret",
+        googleApiKey: "key",
+        googleProjectNumber: "1",
+      },
     });
     await googleOAuthStep.run(ctx);
     expect(fake.questions).toEqual([]);
     expect(fake.messages.join()).toContain("リダイレクト URI");
   });
 
-  it("非対話モードでも登録済みの Secret は省略できる", async () => {
+  it("非対話モードでも登録済みの Secret と設定済みの値は省略できる", async () => {
     const { ctx } = setup([], { interactive: false }, [
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
     ]);
+    const settings = { google_api_key: "key", google_project_number: "1" };
+    Object.assign(ctx.config.settings, settings);
     await googleOAuthStep.run(ctx);
     expect(ctx.answers).toEqual({});
+    expect(ctx.config.settings).toEqual(settings);
   });
 
   it.each([
@@ -113,6 +142,11 @@ describe("googleOAuthStep", () => {
     [
       { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "dummy value" },
       "SHEETDB_GOOGLE_CLIENT_SECRETが不正です: 空白を",
+    ],
+    [{ GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "s" }, "--google-api-key"],
+    [
+      { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "s", googleApiKey: "k" },
+      "--google-project-number",
     ],
   ])("非対話モードの不足や不正はエラーにする: %j", async (answers, message) => {
     const { ctx } = setup([], { interactive: false, answers });
