@@ -35,6 +35,7 @@ export const CONFIG_KEYS = [
   "verify_user_emails",
   "google_drive_folder_id",
   "require_rest_api_key",
+  "rate_limit_enabled",
   "auth0_domain",
   "auth0_client_id",
 ] as const;
@@ -52,6 +53,7 @@ export const CONFIG_DEFAULTS = {
   storage_provider: "s3",
   verify_user_emails: false,
   require_rest_api_key: false,
+  rate_limit_enabled: true,
 } as const satisfies Partial<ConfigValueTypes>;
 export type ConfigKeyWithDefault = keyof typeof CONFIG_DEFAULTS;
 
@@ -70,6 +72,7 @@ interface NonStringConfigValues {
   storage_provider: StorageProviderName;
   verify_user_emails: boolean;
   require_rest_api_key: boolean;
+  rate_limit_enabled: boolean;
 }
 
 /** 設定キーごとの（復号・デコード後の）値の型。 */
