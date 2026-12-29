@@ -34,6 +34,7 @@ import { MASTER_KEY_SECURITY } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { SESSION_TOKEN_SECURITY } from "../middleware/session.ts";
 import { isValidObjectId } from "../parse/index.ts";
+import { includePointers } from "../query/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
 import { updateUser } from "../users/update.ts";
 import {
@@ -43,6 +44,7 @@ import {
   FindObjectsQuerySchema,
   FindResultSchema,
   operationResults,
+  sheetNameOf,
 } from "./classes.ts";
 
 // 形式の誤りは 142 ではなく Parse と同じ 101 にするため、ハンドラで検証する
@@ -59,6 +61,12 @@ const GetUserQuerySchema = z.object({
   excludeKeys: fieldListSchema.openapi({
     type: "string",
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
+  }),
+  include: fieldListSchema.openapi({
+    type: "string",
+    description:
+      "展開する Pointer（カンマ区切り）。`manager.team` のように 3 段まで指定できる",
+    example: "manager",
   }),
 });
 
@@ -111,7 +119,7 @@ const getUserRoute = createRoute({
       description: "取得したユーザー",
       content: { "application/json": { schema: UserSchema } },
     },
-    400: errorResponse(209),
+    400: errorResponse(102, 111, 209),
     404: errorResponse(101),
     ...commonErrors,
   },
@@ -302,13 +310,17 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
     if (!isValidObjectId(objectId)) throw objectNotFound();
     const principal = await principalFromContext(c);
     const user = await findPermittedUser(c, objectId, "read", principal);
-    return c.json(
-      userToParseObject(user, {
-        ...c.req.valid("query"),
-        forOwner: isOwnerOrMaster(principal, objectId),
-      }),
-      200,
-    );
+    const { include = [], ...options } = c.req.valid("query");
+    const object = userToParseObject(user, {
+      ...options,
+      forOwner: isOwnerOrMaster(principal, objectId),
+    });
+    await includePointers([object], include, {
+      cacheCtx: cacheContextFromHono(c),
+      principal,
+      sheetNameOf,
+    });
+    return c.json(object, 200);
   })
   .openapi(updateUserRoute, async (c) => {
     const { objectId } = c.req.valid("param");
