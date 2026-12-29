@@ -19,6 +19,6 @@ export function setFileStorageFactory(
   factory = override;
 }
 
-/** 設定中の保存先を返す。設定の不足は `StorageError`。 */
+/** `config.storage_provider` の保存先を返す。設定の不足は `StorageError`。 */
 export const getFileStorage: FileStorageFactory = (config, env) =>
   factory(config, env);

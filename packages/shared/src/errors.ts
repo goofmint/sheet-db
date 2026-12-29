@@ -18,6 +18,8 @@ export const PARSE_ERROR_CODES = {
   /** Parse では Cloud Code の失敗（ScriptFailed）。SheetDB では設定によるシート作成の禁止を表す。 */
   SheetCreationDisabled: 141,
   ValidationError: 142,
+  /** ストレージか `_Files` からの削除の失敗と、削除するファイルが無い場合。 */
+  FileDeleteError: 153,
   /** レート制限の超過（設計 §4.6）。 */
   RequestLimitExceeded: 155,
   UsernameMissing: 200,
@@ -48,6 +50,7 @@ export const PARSE_ERROR_MESSAGES = {
   130: "Could not save the file.",
   141: "Sheet creation via API is disabled.",
   142: "Validation failed.",
+  153: "Could not delete the file.",
   155: "Too many requests",
   200: "Username is required.",
   201: "Password is required.",

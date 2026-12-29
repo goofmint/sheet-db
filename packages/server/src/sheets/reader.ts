@@ -55,9 +55,35 @@ export async function readHeader(
   client: Pick<SheetsClient, "getValues">,
   sheetName: string,
 ): Promise<SheetHeader> {
-  const range = `${quoteSheetName(sheetName)}!1:${HEADER_ROWS}`;
-  return parseHeader(sheetName, await client.getValues(range));
+  return parseHeader(sheetName, await client.getValues(headerRange(sheetName)));
 }
+
+/**
+ * 複数のシートのカラム名とメタデータを、まとめて読む。結果は `sheetNames` の順。
+ * 1 シートでも不備があれば全体を失敗とし、MetadataError の理由にシート名を含める。
+ */
+export async function readHeaders(
+  client: Pick<SheetsClient, "batchGetValues">,
+  sheetNames: string[],
+): Promise<SheetHeader[]> {
+  const grids = await client.batchGetValues(sheetNames.map(headerRange));
+  return sheetNames.map((sheetName, i) => {
+    try {
+      return parseHeader(sheetName, grids[i] ?? []);
+    } catch (error) {
+      if (error instanceof MetadataError) {
+        throw new MetadataError(
+          `${error.reason} (sheet "${sheetName}")`,
+          error.column,
+        );
+      }
+      throw error;
+    }
+  });
+}
+
+const headerRange = (sheetName: string) =>
+  `${quoteSheetName(sheetName)}!1:${HEADER_ROWS}`;
 
 /**
  * シート全体を 1 リクエストで読む。空欄行（削除済み）は除き、識別できない行は `skipped` に分ける。

@@ -153,7 +153,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
 
 - ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
-- メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
+- メタデータ行の内容は `/schemas` エンドポイント（マスターキー必須、§4.2）で読める。変更はシート上で行う。API からの変更は未対応。
 
 ### 2.2 値のエンコード
 
@@ -391,7 +391,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック（ベースパス外） |
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
-| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
 | POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
 | GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
@@ -483,6 +483,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
 - ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
 
+削除 `DELETE /files/:fileName` は次のように処理する。処理の順序は §7 を参照。
+
+- 成功すると 200 で `{}` を返す。
+- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。`_Files` の行の ACL は使わない。
+- `:fileName` は `_Files` の `name` と完全に一致するものだけを対象とする。該当する行が無ければ、101 ではなく 153（HTTP 400、`File not found.`）とする。Parse Server がファイルの削除の失敗をすべて 153 で返すのに合わせる。削除済みのファイルの再削除も同じ。
+- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
+- JavaScript SDK の形式（`POST` + 本文の `_method: "DELETE"`、§4.1）も受け付ける。`X-Parse-Application-Id` ヘッダーを付けた POST は、本文がファイルの内容になるためアップロードとして扱う。
+
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
 - `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
@@ -547,6 +555,31 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
+
+`/schemas` は、シートの 1 行目と 2 行目から Parse 形式のスキーマを作る。すべてマスターキー必須で、無ければシートを読まずに 403（119）とする。
+
+```json
+{
+  "className": "GameScore",
+  "fields": {
+    "objectId": {"type": "String"},
+    "createdAt": {"type": "Date"},
+    "updatedAt": {"type": "Date"},
+    "ACL": {"type": "ACL"},
+    "score": {"type": "Number", "required": true, "defaultValue": 0}
+  }
+}
+```
+
+- `GET /schemas` は `{"results": [...]}` をシートの並び順で、`GET /schemas/:className` は 1 件をそのまま返す。
+- **対象**: `_Users`（`_User` として）、`_Groups`（`_Role` として）と、§2.1 のシート名の制約を満たすシート。`_Files` などその他の `_` 始まりのシート、クラス名に使えない名前のシート、グラフだけのシートは一覧に含めない。
+- **フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL` は、シートの内容にかかわらず常に上の型で返す。ACL の 9 カラムや `_password_hash` など、`_` 始まりのカラムは返さない。`_Role` の `groups` カラムは、`/roles` と同じく `roles` として返す。
+- **型**: §2.1.1 の `type` を `String` / `Number` / `Boolean` / `Date` / `Array` / `Object` / `Pointer` / `File` / `GeoPoint` にする。メタデータに型の無いカラムでは `type` を省略する。参照先クラスはメタデータに無いため、`Pointer` に `targetClass` は付けない。
+- **制約**: `required` は true のときだけ、`defaultValue` は `null` 以外の `default` があるときだけ付ける。`unique`、`min`、`max`、`format` は Parse のスキーマに無いため返さない。`classLevelPermissions` も、権限を行単位の ACL だけで管理するため返さない。
+- **読み取り**: 2 行目は D1 にキャッシュしていないため、常にシートを読む。シート数によらず、一覧の取得とまとめ読み（`values:batchGet`、40 シートごとに 1 回）だけで済ませる。
+- **エラー**: 使えないクラス名は 103、シートの無いクラスは 101（404）。カラム名の重複やメタデータの不備は、シート名とカラム名を示して 142 とする。一覧では 1 シートでも不備があれば全体を 142 とし、部分的な結果は返さない。
+- **変更**: `/schemas/:className` への `POST` / `PUT` / `DELETE` は未対応で、119 とする。
+
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
 - `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
@@ -659,6 +692,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 125 | メールアドレスの形式が不正 |
 | 129 / 130 | ファイルが上限サイズを超過 / ファイルの保存に失敗 |
 | 141 | 設定によりシート作成が禁止されている |
+| 153 | 削除するファイルが無い / ファイルの削除に失敗 |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
 | 202 / 203 | username / email 重複 |
@@ -1023,6 +1057,9 @@ CREATE TABLE email_tokens (
   - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
+  - 保存先は現在の `storage_provider` ではなく、行の `provider` で選び、`storageKey` のファイルを削除する。保存先を切り替えた後も、以前のファイルを削除するには元の保存先の設定と Secret を残しておく。
+  - ストレージ、`_Files` の順に消す。ストレージからの削除に失敗したら行を変更しない。行の空欄化に失敗したら、ファイルは消えて行だけが残る。`delete` は既に無いファイルも成功とするため、同じリクエストを再送すれば行を消せる。
+  - 行がキャッシュにだけ残り、シートに無ければ、キャッシュから除いて成功とする。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
 
 ## 8. セットアップ
