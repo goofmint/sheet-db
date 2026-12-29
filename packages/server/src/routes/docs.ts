@@ -1,6 +1,6 @@
-import type { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Handler } from "hono";
 import { Scalar } from "@scalar/hono-api-reference";
-import { Hono } from "hono";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { AppEnv } from "../env.ts";
@@ -14,13 +14,41 @@ import { buildOpenApiDocument } from "../openapi.ts";
 export const SCALAR_CDN_URL =
   "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0";
 
+const openApiRoute = createRoute({
+  method: "get",
+  path: "/openapi.json",
+  summary: "OpenAPI の文書",
+  responses: {
+    200: {
+      description: "実装済みのルートを載せた OpenAPI 3.1 の文書",
+      content: {
+        "application/json": {
+          schema: z.looseObject({ openapi: z.string() }),
+        },
+      },
+    },
+  },
+});
+
+const docsRoute = createRoute({
+  method: "get",
+  path: "/docs",
+  summary: "API ドキュメントの画面",
+  responses: {
+    200: {
+      description: "`/openapi.json` を表示する HTML",
+      content: { "text/html": { schema: z.string() } },
+    },
+  },
+});
+
 /**
  * API ドキュメントのルート（設計 §4.2）。認証は不要。
  * サーバーの URL は設定 `public_url` とし、未設定なら同じホストの `basePath` にする。
  */
 export function createDocs(parseApi: OpenAPIHono<ParseEnv>, basePath: string) {
-  return new Hono<AppEnv>()
-    .get("/openapi.json", async (c) => {
+  return new OpenAPIHono<AppEnv>()
+    .openapi(openApiRoute, async (c) => {
       const db = createDb(c.env.DB);
       const [publicUrl, requireRestApiKey] = await Promise.all([
         getConfig(db, c.env, "public_url"),
@@ -29,10 +57,11 @@ export function createDocs(parseApi: OpenAPIHono<ParseEnv>, basePath: string) {
       const serverUrl = publicUrl?.replace(/\/+$/, "") || basePath || "/";
       return c.json(
         buildOpenApiDocument(parseApi, { serverUrl, requireRestApiKey }),
+        200,
       );
     })
-    .get(
-      "/docs",
+    .openapi(
+      docsRoute,
       Scalar({
         url: "/openapi.json",
         pageTitle: "SheetDB API",
@@ -40,7 +69,9 @@ export function createDocs(parseApi: OpenAPIHono<ParseEnv>, basePath: string) {
         // 入力されたキーや API の内容を外部のサービスに送らない
         telemetry: false,
         agent: { disabled: true },
+        hideOpenInAiLinks: true,
         showDeveloperTools: "never",
-      }),
+        // ミドルウェア型だが、next() を呼ばず必ず HTML を返す
+      }) as Handler<AppEnv, string, object, Promise<Response>>,
     );
 }

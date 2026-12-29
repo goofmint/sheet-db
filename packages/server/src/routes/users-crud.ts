@@ -30,7 +30,9 @@ import {
   usernameMissing,
 } from "../errors/index.ts";
 import type { Bindings } from "../env.ts";
+import { MASTER_KEY_SECURITY } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
+import { SESSION_TOKEN_SECURITY } from "../middleware/session.ts";
 import { isValidObjectId } from "../parse/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
 import { updateUser } from "../users/update.ts";
@@ -154,10 +156,17 @@ const UpdateUserSchema = z
       "変更するフィールドと、任意の `ACL`。その他のフィールドには原子操作（`__op`）も指定できる",
   });
 
+/** 本人のセッションかマスターキーが必要（`requireOwner()`）。 */
+const ownerSecurity = [
+  { [SESSION_TOKEN_SECURITY]: [] },
+  { [MASTER_KEY_SECURITY]: [] },
+];
+
 const updateUserRoute = createRoute({
   method: "put",
   path: "/users/{objectId}",
   summary: "ユーザーの更新",
+  security: ownerSecurity,
   description:
     "本人のセッションかマスターキーが必要。パスワードを変えると、このリクエストに使ったもの以外のセッションを失効させる。`authData` と `emailVerified` の指定にはマスターキーが必要。",
   request: {
@@ -206,6 +215,7 @@ const deleteUserRoute = createRoute({
   method: "delete",
   path: "/users/{objectId}",
   summary: "ユーザーの削除",
+  security: ownerSecurity,
   description:
     "本人のセッションかマスターキーが必要。ユーザーの全セッションも失効させる。",
   request: { params: UserParamsSchema },

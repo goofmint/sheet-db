@@ -1,10 +1,10 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import packageJson from "../package.json" with { type: "json" };
 import type { AppEnv } from "./env.ts";
+import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import type { ParseEnv } from "./middleware/parse.ts";
 import { SESSION_TOKEN_SECURITY } from "./middleware/session.ts";
-import { MASTER_KEY_SECURITY } from "./parse-api.ts";
 import { health } from "./routes/health.ts";
 
 /** App ID の OpenAPI セキュリティスキーム名。 */

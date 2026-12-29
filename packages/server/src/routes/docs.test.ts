@@ -1,12 +1,13 @@
 import { validate } from "@readme/openapi-parser";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createApp, type AppOptions } from "../app.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
+import { MASTER_KEY_SECURITY } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
-import { createParseApi, MASTER_KEY_SECURITY } from "../parse-api.ts";
+import { createParseApi } from "../parse-api.ts";
 import type { buildOpenApiDocument } from "../openapi.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import { SCALAR_CDN_URL } from "./docs.ts";
@@ -19,6 +20,11 @@ async function fetchDocument(options?: AppOptions): Promise<OpenApiDocument> {
   expect(res.headers.get("content-type")).toContain("application/json");
   return res.json();
 }
+
+// D1 の内容は同じファイルのテストで共有される
+afterEach(async () => {
+  await env.DB.prepare("DELETE FROM configs").run();
+});
 
 describe("GET /openapi.json", () => {
   it("仕様に沿った OpenAPI 3.1 の文書を認証なしで返す", async () => {
@@ -102,6 +108,17 @@ describe("GET /openapi.json", () => {
     ]);
   });
 
+  it.each(["put", "delete"] as const)(
+    "%s /users/{objectId} は、セッションかマスターキーを必須と示す",
+    async (method) => {
+      const { paths } = await fetchDocument();
+      expect(paths?.["/users/{objectId}"]?.[method]?.security).toEqual([
+        { applicationId: [], sessionToken: [] },
+        { applicationId: [], masterKey: [] },
+      ]);
+    },
+  );
+
   it("追加したルートの指定を残し、未知のパスは Other に分類する", async () => {
     const parseApi = createParseApi();
     const responses = {
@@ -171,6 +188,7 @@ it("GET /docs は、固定したバージョンの画面を認証なしの HTML 
   const html = await res.text();
   expect(html).toContain('"url": "/openapi.json"');
   expect(html).toContain('"telemetry": false');
+  expect(html).toContain('"hideOpenInAiLinks": true');
   expect(html).toContain(`<script src="${SCALAR_CDN_URL}"`);
   expect(SCALAR_CDN_URL).toMatch(/@\d+\.\d+\.\d+$/);
 });
