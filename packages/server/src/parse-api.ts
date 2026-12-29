@@ -13,6 +13,7 @@ import { BASE_PATH_HEADER, PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { createBatch } from "./routes/batch.ts";
+import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 import { roles } from "./routes/roles.ts";
 import { usersCrud } from "./routes/users-crud.ts";
@@ -61,6 +62,7 @@ export function createParseApi() {
       api.fetch(request, c.env, executionContextOf(c)),
     ),
   );
+  api.route("/", cache);
   return api;
 }
 
