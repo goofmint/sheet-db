@@ -23,6 +23,9 @@ const SUPPORTED = new Set<unknown>(
   operationSchema.options.map((option) => option.shape.__op.value),
 );
 
+/** Relation は第 2 フェーズで扱う。 */
+const RELATION_OPERATIONS = new Set(["AddRelation", "RemoveRelation"]);
+
 /** 値をサーバーが決めるか、専用の形式で受け取るフィールド。 */
 const PROTECTED_FIELDS = ["ACL", ...RESERVED_COLUMNS];
 
@@ -49,6 +52,7 @@ export function assertOperationTargets(
  * `changes` の原子操作を、最新の行に適用した後の値に置き換える。操作でない値はそのまま返す。
  * `Delete` は値が無いことを表す `null` にし、`columns` に無いカラムなら何もしない。
  * 未対応の操作は 119、操作の形式や対象の値の型が合わなければ 111。
+ * 値や `objects` の内側にある操作は適用できないため、保存せずに 111 とする。
  */
 export function resolveOperations(
   changes: Readonly<Record<string, unknown>>,
@@ -59,6 +63,7 @@ export function resolveOperations(
   for (const [column, value] of Object.entries(changes)) {
     const operation = parseOperation(column, value);
     if (operation === undefined) {
+      assertNoNestedOperation(column, value);
       resolved.push([column, value]);
     } else if (operation.__op === "Delete") {
       if (columns.includes(column)) resolved.push([column, null]);
@@ -75,15 +80,33 @@ export function resolveOperations(
 }
 
 function parseOperation(column: string, value: unknown): Operation | undefined {
-  if (typeof value !== "object" || value === null || !("__op" in value)) {
-    return undefined;
-  }
-  if (!SUPPORTED.has(value.__op)) {
-    throw operationForbidden(`${column}: unsupported operation.`);
+  if (!isOperation(value)) return undefined;
+  if (typeof value.__op === "string" && !SUPPORTED.has(value.__op)) {
+    throw operationForbidden(
+      RELATION_OPERATIONS.has(value.__op)
+        ? `${column}: Relation operations are not supported.`
+        : `${column}: unsupported operation.`,
+    );
   }
   const parsed = operationSchema.safeParse(value);
   if (!parsed.success) throw incorrectType(`${column}: invalid operation.`);
+  if ("objects" in parsed.data) {
+    assertNoNestedOperation(column, parsed.data.objects);
+  }
   return parsed.data;
+}
+
+/** 入れ子の深さを検証する前に呼ぶため、再帰を使わずに調べる。 */
+function assertNoNestedOperation(column: string, value: unknown): void {
+  const pending = [value];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (typeof current !== "object" || current === null) continue;
+    if (isOperation(current)) {
+      throw incorrectType(`${column}: nested operations are not supported.`);
+    }
+    for (const child of Object.values(current)) pending.push(child);
+  }
 }
 
 function apply(
@@ -96,7 +119,12 @@ function apply(
     if (typeof before !== "number") {
       throw incorrectType(`${column} must be a number to increment.`);
     }
-    return before + operation.amount;
+    const sum = before + operation.amount;
+    // `type` の無いカラムでは、有限でない値が `max` の違反（142）と判定されてしまう
+    if (!Number.isFinite(sum)) {
+      throw incorrectType(`${column}: result must be a finite number.`);
+    }
+    return sum;
   }
 
   if (before !== undefined && !Array.isArray(before)) {

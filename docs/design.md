@@ -342,7 +342,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.1 共通
 
-- ベースパスは設定可能（既定 `/parse`）。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
+- ベースパスは設定可能（既定 `/parse`）。`/classes`、`/users`、`/roles`、`/files` で始まる値は、バッチの要素のパス（§4.2）と区別できないため、起動時にエラーにする。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。
@@ -354,7 +354,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - 対象は `Content-Type` が `text/plain` または `application/json` の POST で、本文が次のいずれかの項目を含む JSON オブジェクトの場合。それ以外の本文は変更しない。
   - 認証前にメモリへ読み込む本文は 20 MiB まで（Parse Server の `maxUploadSize` の既定値相当）。超えた場合、`X-Parse-Application-Id` ヘッダーがあれば本文を変更せずに渡し、無ければ 413（code 142）で拒否する。そのため SDK が Base64 で送るファイルは約 15 MiB が上限になり、それより大きいファイルはヘッダー認証でバイナリのまま送る。
   - `_ApplicationId`、`_RestAPIKey`、`_MasterKey`、`_SessionToken`、`_RevocableSession`、`_InstallationId`、`_ClientVersion` は対応するヘッダーに移す。ヘッダーにも値があればヘッダーを優先する。
-  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文は JSON のままとする。
+  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。`/files/:fileName` で省略されていれば `application/octet-stream` を渡す。受け渡しに使う内部用のヘッダーは、クライアントが送ってきても取り除く。本文は JSON のままとする。
+  - `/files/:fileName` への POST に `X-Parse-Application-Id` ヘッダーがあれば、本文はファイルの内容とみなし、JSON でもこの変換をしない（Parse Server 準拠）。
   - `_JavaScriptKey`、`_context`、`_noBody` は取り除いて無視する。
   - `_method` は `GET` / `POST` / `PUT` / `DELETE` を受け付け、それ以外は 142。`GET` と `DELETE` では残りの項目をクエリパラメータに移す（文字列以外は JSON 文字列にする。同名のパラメータが URL にあれば URL を優先する）。
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
@@ -391,6 +392,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
+| GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
@@ -467,6 +470,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `GET /roles` は `{"results": [...]}` を返し、`/classes` の検索と同じパラメータに対応する（§4.3）。読み取れないグループは、結果にも `count` にも含めない。`where` の `users` と `roles` には Pointer も指定できる。`include` は独自のフィールドの Pointer だけを展開し、文字列の配列である `users` と `roles` は展開しない。サブクエリの中で `_Role` を対象にするときは、読み替えを行わないため、`where` にカラム名（`groups`）と保存形式の値を使う。
 - `/roles/:objectId` で調べる順序と 101 の扱いは `/classes` と同じで、権限は GET が `read`、PUT が `update`、DELETE が `delete` で判定する。PUT は、SDK が持つ Relation を配列で上書きしないよう、操作の結果を含めず `updatedAt` だけを返す。
 
+アップロード `POST /files/:fileName` は次のように処理する。保存の流れは §7 を参照。
+
+- 成功すると 201 で `{ url, name }` を返し、`Location` に `url` と同じストレージ直結の URL を設定する（Parse 準拠）。
+- 有効なセッションかマスターキーを必須とする（Parse Server の `fileUpload` の既定に準拠）。トークンが無ければ 206、無効なら 209。
+- 本文はファイルの内容そのもの、または JavaScript SDK が送る `{ "base64": "..." }`とする。どちらかは `X-Parse-Application-Id` の場所で決め（Parse Server 準拠）、ヘッダーなら JSON も含めて本文をそのまま保存し、本文（`_ApplicationId`、§4.1）なら Base64 をデコードする。SDK の `fileData`（メタデータとタグ）は無視する。
+- MIME タイプは `Content-Type`（SDK の形式では `_ContentType`）を使い、無ければ `application/octet-stream` とする。
+- `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
+- 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
+- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
 - `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
@@ -496,6 +509,31 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
 - `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
 - `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
+
+一括実行 `POST /batch` は次のように処理する。
+
+- 本文は `{ "requests": [{ "method", "path", "body"? }] }`。`method` は `GET` / `POST` / `PUT` / `DELETE`、`body` は JSON オブジェクトとする。
+- 要素を先頭から 1 件ずつ、同じ API の通常のリクエストとして実行する。同じシートへの書き込みは直列化される（§5.3）ため、並列にはしない。途中で失敗しても残りを続け、実行済みの書き込みは取り消さない。
+- 200 で、要素と同じ順の配列を返す。各要素は `{ "success": <通常の応答の本文> }` か `{ "error": { "code", "error" } }`。応答の本文が空なら `success` は `{}` とする。HTTP ステータスと `Location` は返さない。
+- App ID、キー、セッションなどの `X-Parse-*` ヘッダーは、バッチのリクエストの値をすべての要素に使う。要素の `body` では §4.1 の `_ApplicationId` や `_method` の変換を行わないため、要素ごとに認証情報を変えることはできない。
+- `GET` と `DELETE` の `body` は、§4.1 と同じ規則でクエリパラメータに移す。
+- `/files` へのアップロードは、`body` の JSON をファイルの内容として保存する。Base64 と `_ContentType` による形式は変換しないため、画像などは単独のリクエストで送る。
+- `path` は `/` で始め、ベースパスは付けても省いてもよい。`..` などを正規化した後のパスが `/classes`、`/users`、`/roles`、`/files` の配下でない要素は 107 とする。`/batch` の入れ子も 107。いずれもその要素だけの失敗とし、残りは実行する（Parse Server は全体を拒否する）。
+- 次の場合は、1 件も実行せずに全体を拒否する。
+  - 51 件以上: 107（Parse Server の件数超過と同じ `INVALID_JSON`）。マスターキー付きでも同じ。空の配列は `[]` を返す。
+  - `transaction: true`: 119。シートへの複数の書き込みは、まとめて取り消せないため。
+  - `requests` や要素の形式の誤り: §4.5 の入力検証と同じ 111 / 142。
+
+Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の将来のパスと衝突しないよう `/_sheetdb/` 以下に置く。
+
+- `POST /_sheetdb/cache/invalidate`: キャッシュを破棄し、`{"invalidated": ["<シート名>", ...]}` を返す。シートを手作業で編集し、TTL を待たずに反映したいときに使う。
+  - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。`Content-Type: application/json` を付けて本文を空にした場合も、不正な JSON として 142（HTTP 400）になる。
+  - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
+  - 行を削除し、`cache_sheets` は「未取得」（`fetched_at` が 0、§5.3）に戻す。期限切れにするのとは異なり、次の読み取りは古い内容を返さずにシートからの取得を待つ。
+  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
+  - 無効化の前に始まっていた取得は、行単位の更新と競合した場合（§5.3）と同じく期限切れとして保存し、次の読み取りで再取得する。判定のため `last_write_at` を無効化の 1 秒前まで進める。無効化の時刻としないのは、同じ秒に始まる取り直しまで期限切れにしないため。
+  - 既知の制約: 無効化と同じ秒に始まっていた取得と、初めてのシートの取得は、期限内として保存されることがある。同時に処理中の読み取りは、対象が見つからない応答や内部エラー（1）になることがある。いずれも、もう一度実行すれば解消する。
+- `GET /_sheetdb/cache/status`: `{"results": [{"sheetName", "fetchedAt", "expiresAt", "rowCount", "refreshing"}]}` をシート名の順に返す。期限切れのシートも含む。日時は ISO 8601 文字列、`rowCount` は最終行番号（§5.1 の `row_count`）、`refreshing` は再取得中か（開始から 2 分を過ぎたものは中断とみなし false）。
 
 API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
 
@@ -582,7 +620,26 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 
 ### 4.4 原子操作
 
-`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。
+`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。演算は `packages/server/src/do/operations.ts` に集約する。
+
+| 操作 | 値がある場合 | 値が無い場合（作成時、空セル、無いカラム） |
+|---|---|---|
+| `{"__op":"Increment","amount":数値}` | `amount` を足す。数値でなければ 111 | `amount` |
+| `{"__op":"Add","objects":[…]}` | すべて末尾に加える。配列でなければ 111 | `objects` |
+| `{"__op":"AddUnique","objects":[…]}` | 等しい要素が無いものだけを末尾に加える。配列でなければ 111 | 重複を除いた `objects` |
+| `{"__op":"Remove","objects":[…]}` | 等しい要素をすべて除く。配列でなければ 111 | `[]` |
+| `{"__op":"Delete"}` | セルを空にする | 何もしない（無いカラムは追加しない） |
+
+- **検証**: 適用後の値を、通常の値と同じくメタデータで検証する。`string` のカラムへの `Increment` や、配列でないカラムへの配列の操作は、値が無くても 111。`min` / `max` / `unique` の違反と、`required` のカラムの `Delete` は 142。1 つでも誤りがあれば、他のフィールドも書かない。
+- **作成時**: `Increment` は `default` に足さず、`amount` を値とする。`Delete` は値の指定が無いものとして扱い、`default` があれば適用する。
+- **数値の精度**: `amount` は小数や負数でもよい。計算は IEEE 754 の倍精度で行い、丸めない（`0.1` に `0.2` を足すと `0.30000000000000004`）。整数が正確なのは ±(2^53 − 1) まで。金額などは最小単位の整数で持つ。結果が有限の数値でなければ、`type` の有無や `min` / `max` にかかわらず 111。
+- **要素の比較**: 保存形式に揃えた JSON の値で比べる。オブジェクトはキーの順序を無視し、配列は順序も比べる。`1` と `"1"` は区別する。`Pointer` は `className` と `objectId`、`Date` は UTC の日時で比べる。`AddUnique` は、既にある要素同士の重複は除かない。
+- **復号できないセル**: `Delete` は受け付け、ほかの操作は 111 とする。
+- **形式の誤り**: `amount` や `objects` の欠落と型の誤り、文字列でない `__op` は 111。
+- **入れ子**: 操作を指定できるのは最上位のフィールドだけとする。オブジェクトや配列の中、`objects` の要素に `__op` キーがあれば、データとして保存せずに 111 とする。値を使わずに無視する `createdAt` と `updatedAt` の中は調べない。
+- **予約フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL`、`_` 始まりのキーへの操作は 105。
+- **未対応の操作**: `AddRelation`、`RemoveRelation`、`Batch` などは 119（§4.5）。
+- 応答に含める値は §4.2 を参照。
 
 ### 4.5 エラーコード（抜粋）
 
@@ -593,9 +650,11 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 102 | 不正なクエリ |
 | 103 | 不正なクラス名（`_` 始まりなど） |
 | 105 | 不正なキー名 |
+| 107 | バッチの件数超過、バッチの要素のパスが不正（§4.2） |
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
 | 125 | メールアドレスの形式が不正 |
+| 129 / 130 | ファイルが上限サイズを超過 / ファイルの保存に失敗 |
 | 141 | 設定によりシート作成が禁止されている |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
@@ -618,6 +677,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - `X-Parse-Application-Id` の不一致など、認証前の拒否: 119 を 403 で返す（§4.1）。
 - マスターキー必須の操作にマスターキーが無い場合: 119 を 403 で返す（§6.4）。
 - 未定義のルート: 119 を 404 で返す。
+- ファイルの上限サイズの超過: 129 を 413 で返す（§4.2）。
 
 #### 例外の変換
 
@@ -689,7 +749,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
 4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす（後述）。
 
-TTL は設定 `cache_ttl_seconds`（既定 1800）。
+TTL は設定 `cache_ttl_seconds`（既定 1800、範囲は §8.3）。取り込みのたびに読み出すため、変更は次の取り込みから反映され、保存済みの `expires_at` は変わらない。すぐに反映するにはキャッシュを無効化する（§4.2）。
 
 読み取りは `packages/server/src/cache/read.ts` に集約し、次の取り決めに従う。
 
@@ -729,7 +789,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。呼び出し側が `uniqueColumns` で指定したカラムは、メタデータに `unique` が無くても検査する（`_Groups.name` で使う）。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
-- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
+- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。操作ごとの結果とエラーは §4.4 を参照。
 - **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
@@ -932,6 +992,9 @@ CREATE TABLE email_tokens (
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+  - 行の ACL は `default_acl`（§3.3）とする。アップロードしたユーザーは記録しない。
+  - ストレージ、`_Files` の順に書く。ストレージへの保存に失敗したら行を追加せず、途中まで保存されたファイルが残らないよう削除を試みる。
+  - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
@@ -950,6 +1013,45 @@ CREATE TABLE email_tokens (
 8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
+
+#### 8.1.1 設定ファイル（`sheetdb.config.json`）
+
+```json
+{
+  "version": 1,
+  "projectName": "My App",
+  "workerName": "my-app",
+  "customDomain": "api.example.com",
+  "settings": {
+    "storage_provider": "s3",
+    "cache_ttl_seconds": 1800,
+    "allow_create_sheet_via_api": true
+  },
+  "secrets": ["MASTER_KEY", "GOOGLE_CLIENT_SECRET"]
+}
+```
+
+| 項目 | 必須 | 内容 |
+|---|---|---|
+| `version` | ○ | ファイル形式のバージョン。現在は `1` |
+| `projectName` | ○ | プロジェクト名（1〜100 文字） |
+| `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
+| `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
+| `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
+
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
+- このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
+
+#### 8.1.2 CLI の実行方法
+
+- `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
+- 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
+- 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 終了コードは成功 0、エラー 1、利用者による中断 130。
+- 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
 
 ### 8.2 Google の Web 画面
 
@@ -976,7 +1078,7 @@ CREATE TABLE configs (
 |---|---|---|
 | `spreadsheet_id` | - | 対象スプレッドシート |
 | `google_refresh_token` | - | 暗号化済み |
-| `cache_ttl_seconds` | 1800 | キャッシュ TTL |
+| `cache_ttl_seconds` | 1800 | キャッシュ TTL。60〜86400（1 分〜1 日） |
 | `allow_create_sheet_via_api` | true | API からのシート作成 |
 | `allow_add_column_via_api` | true | API からのカラム追加 |
 | `default_acl` | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠） |
@@ -1009,6 +1111,7 @@ Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、
 
 - 既定値は行が無い場合だけ適用する。既定値の無いキーは未設定（`undefined`）になる。
 - 保存されている値が不正な場合は既定値で代用せず、エラーにする。
+- `cache_ttl_seconds` は範囲外の値も不正とする。短すぎると Sheets API のクォータ（§5.4）を使い切り、長すぎるとシートでの編集が反映されないため。範囲は `@sheetdb/shared` の `CACHE_TTL_SECONDS_RANGE` で定義する。
 - 必須の Secret は、それを使う機能が読み出す時点で検査する。空文字は未設定として扱う。
 
 #### 秘匿値の暗号化
