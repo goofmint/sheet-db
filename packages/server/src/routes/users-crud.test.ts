@@ -362,6 +362,32 @@ describe("GET /users/:objectId", () => {
     ]);
   });
 
+  it("include で Pointer を展開し、参照先の email は本人以外に返さない", async () => {
+    await db
+      .update(cacheRows)
+      .set({
+        data: {
+          username: "alice",
+          manager: { __type: "Pointer", className: "_User", objectId: BOB },
+        },
+      })
+      .where(eq(cacheRows.objectId, ALICE));
+
+    const { status, body } = await get(
+      `/${ALICE}?include=manager`,
+      await login(ALICE),
+    );
+
+    expect(status).toBe(200);
+    expect(body.manager).toMatchObject({
+      __type: "Object",
+      className: "_User",
+      username: "bob",
+    });
+    expect(body.manager).not.toHaveProperty("email");
+    expect(await get(`/${ALICE}?include=a.b.c.d`)).toMatchObject(failure(102));
+  });
+
   it("存在しない、形式が誤っている、読めないユーザーは 101", async () => {
     for (const objectId of ["missing001", "short", CAROL]) {
       expect(await get(`/${objectId}`, await login(ALICE))).toMatchObject(

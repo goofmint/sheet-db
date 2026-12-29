@@ -60,7 +60,7 @@ const BUILT_IN_CLASSES: ReadonlyMap<string, string> = new Map([
  * `_` 始まりで受け付けるのは `_User` と `_Role` だけで、`_Users` などのシート名も拒否する。
  */
 // TODO(T3-10): `/users` と `/roles` の実装後、組み込みクラスはその処理に渡す
-function sheetNameOf(className: string): string {
+export function sheetNameOf(className: string): string {
   const builtIn = BUILT_IN_CLASSES.get(className);
   if (builtIn !== undefined) return builtIn;
   assertSheetName(className);
