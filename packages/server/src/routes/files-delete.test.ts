@@ -23,7 +23,11 @@ import { setFileStorageFactory } from "../files/index.ts";
 import { createParseApi } from "../parse-api.ts";
 import { DEFAULT_SHEETS } from "../sheets/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
-import { MemoryStorageProvider, StorageError } from "../storage/index.ts";
+import {
+  GoogleDriveStorageProvider,
+  MemoryStorageProvider,
+  StorageError,
+} from "../storage/index.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -179,6 +183,40 @@ describe("DELETE /files/:fileName", () => {
 
     expect(storages.google_drive.files.has(DRIVE)).toBe(false);
     expect(storages.s3.files.has(DRIVE)).toBe(true);
+  });
+
+  it("Google Drive では storageKey の名前で探したファイルを消す", async () => {
+    const sent: string[] = [];
+    setFileStorageFactory(
+      () =>
+        new GoogleDriveStorageProvider({
+          folderId: "folder-1",
+          getTokenProvider: () =>
+            Promise.resolve({
+              getAccessToken: () => Promise.resolve("dummy-token"),
+              invalidate: () => undefined,
+            }),
+          fetch: (url, init) => {
+            const { pathname, searchParams } = new URL(url);
+            sent.push(
+              [init.method, pathname, searchParams.get("q")].join(" ").trim(),
+            );
+            return Promise.resolve(
+              init.method === "GET"
+                ? Response.json({ files: [{ id: "drive-1" }] })
+                : new Response(null, { status: 204 }),
+            );
+          },
+        }),
+    );
+
+    expect(await remove(DRIVE)).toEqual(OK);
+
+    expect(sent).toEqual([
+      `GET /drive/v3/files name = '${DRIVE}' and 'folder-1' in parents`,
+      "DELETE /drive/v3/files/drive-1",
+    ]);
+    expect(names()[2]).toBe("");
   });
 
   it("SDK の _method 形式でも削除できる", async () => {
