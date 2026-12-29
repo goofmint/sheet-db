@@ -18,6 +18,13 @@ const PUBLIC_KEY = "*";
 const ROLE_PREFIX = "role:";
 
 /** グループ名に使える文字。Parse SDK の `Parse.Role` の制約に合わせる。 */
+export const groupNameSchema = z
+  .string()
+  .regex(
+    /^[0-9A-Za-z_\- ]+$/,
+    "Must contain only alphanumeric characters, _, -, and spaces",
+  );
+/** ACL のキーに書くグループ名。使える文字は `groupNameSchema` と同じ。 */
 const roleKeySchema = z.string().regex(/^role:[0-9A-Za-z_\- ]+$/);
 
 const flag = z.boolean().exactOptional();

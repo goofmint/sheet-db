@@ -50,7 +50,7 @@ export function compileOrder(order: readonly OrderKey[]): SQL[] {
 }
 
 /**
- * キャッシュの行を検索する（設計 §4.3）。`$nearSphere` があれば `order` を使わず距離順に並べる。
+ * キャッシュの行を検索する（設計 §4.3）。`$nearSphere` があり、`order` が空なら距離順に並べる。
  * 鮮度は確かめないため、先に `ensureSheetCache()` を呼ぶ。
  */
 export async function executeQuery(
@@ -64,17 +64,21 @@ export async function executeQuery(
   }: Pick<QueryParams, "order" | "limit" | "skip" | "count">,
   { aclSql, compiled }: ExecuteQueryOptions,
 ): Promise<QueryResult> {
-  const { postFilter, distanceSort } = compiled;
+  if (limit === 0 && !withCount) return { results: [] };
+
+  const { postFilter } = compiled;
+  // Parse と同じく、order の指定を距離順より優先する
+  const distanceSort = order.length === 0 ? compiled.distanceSort : undefined;
   const candidates = {
     where: and(aclSql && sql`(${aclSql})`, compiled.sql),
-    // 距離順は SQL で並べられないため、絞り込んだ後に並べ替える
-    orderBy: distanceSort ? [] : compileOrder(order),
+    orderBy: compileOrder(order),
   };
 
   if (postFilter) {
     // SQL の結果は候補にすぎないため、件数もページングも絞り込んだ後に求める
     const rows = await queryCacheRows(db, sheetName, candidates);
     const filtered = rows.filter(postFilter);
+    // 距離順は SQL で並べられないため、絞り込んだ後に並べ替える
     const matched = distanceSort
       ? sortByDistance(filtered, distanceSort)
       : filtered;

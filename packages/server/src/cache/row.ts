@@ -1,4 +1,12 @@
-import { and, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  getTableColumns,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import { guard } from "./guard.ts";
@@ -82,6 +90,37 @@ export async function deleteCacheRow(
   return toResult(touched);
 }
 
+/**
+ * 書き込んだ値がキャッシュに反映されていることを確実にする。反映の失敗は書き込みの
+ * 失敗にならないため、古い値を使われては困る書き込みの後に呼ぶ。
+ * `expected` と異なる行はキャッシュから除き、次の読み取りでシートを再取得させる。
+ * 書き込み時刻は常に記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。
+ */
+export async function ensureCachedValues(
+  db: Db,
+  sheetName: string,
+  objectId: string,
+  expected: Readonly<Record<string, string | boolean>>,
+  { now = new Date() }: Pick<CacheWriteOptions, "now"> = {},
+): Promise<void> {
+  const target = and(
+    eq(cacheRows.sheetName, sheetName),
+    eq(cacheRows.objectId, objectId),
+  );
+  const differs = Object.entries(expected).map(
+    ([column, value]) =>
+      sql`json_extract(${cacheRows.data}, ${`$.${JSON.stringify(column)}`}) IS NOT json_extract(${JSON.stringify(value)}, '$')`,
+  );
+  await guard(
+    db.batch([
+      db.delete(cacheRows).where(and(target, or(...differs))),
+      touchSheetCache(db, sheetName, now, {
+        expiresAt: sql`CASE WHEN ${exists(db.select().from(cacheRows).where(target))} THEN ${cacheSheets.expiresAt} ELSE 0 END`,
+      }),
+    ]),
+  );
+}
+
 /** シートへの書き込み結果を、操作に応じてキャッシュに反映する。 */
 export function applyWriteToCache(
   db: Db,
@@ -127,8 +166,9 @@ function touchSheetCache(
   sheetName: string,
   now: Date,
   changes: {
-    columns: string[] | undefined;
-    rowCount: number | SQL | undefined;
+    columns?: string[] | undefined;
+    rowCount?: number | SQL | undefined;
+    expiresAt?: SQL;
   },
 ) {
   const lastWriteAt = Math.floor(now.getTime() / 1000);
@@ -144,7 +184,11 @@ function touchSheetCache(
     })
     .onConflictDoUpdate({
       target: cacheSheets.sheetName,
-      set: { ...changes, lastWriteAt },
+      set: {
+        ...changes,
+        // 並行する更新が前後して確定しても、時刻を後退させない
+        lastWriteAt: sql`max(coalesce(${cacheSheets.lastWriteAt}, 0), ${lastWriteAt})`,
+      },
     })
     .returning({ fetchedAt: cacheSheets.fetchedAt });
 }

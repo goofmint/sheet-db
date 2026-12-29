@@ -309,6 +309,7 @@ describe("メールの確認", () => {
     expect(token).toMatchObject({
       userObjectId: body.objectId,
       kind: "verify",
+      email,
     });
     expect(send.mock.calls[0]![0].text).toContain(token!.token);
   });
