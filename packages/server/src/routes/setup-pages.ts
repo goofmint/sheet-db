@@ -95,14 +95,13 @@ setupPages.onError((error, c) => {
   );
 });
 
-for (const path of ["/setup", "/setup/*"]) {
-  setupPages.use(path, async (c, next) => {
-    setPageHeaders(c);
-    await next();
-  });
-  // 超過時のページにも共通のヘッダーが付くよう、後に登録する
-  setupPages.use(path, rateLimitByIp);
-}
+// `/setup/*` は `/setup` にも一致する。両方に登録すると、1 リクエストを 2 回数えてしまう
+setupPages.use("/setup/*", async (c, next) => {
+  setPageHeaders(c);
+  await next();
+});
+// 超過時のページにも共通のヘッダーが付くよう、後に登録する
+setupPages.use("/setup/*", rateLimitByIp);
 
 setupPages
   .openapi(startRoute, async (c) => {

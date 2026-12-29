@@ -195,6 +195,22 @@ describe("レート制限", () => {
     },
   );
 
+  it.each(["/setup", "/setup/oauth/start"])(
+    "%s を 1 リクエストにつき 1 回だけ数える",
+    async (path) => {
+      const { token } = await issue();
+      const limit = vi.fn<RateLimit["limit"]>(() =>
+        Promise.resolve({ success: true }),
+      );
+      const res = await open(`${path}?token=${token}`, {
+        ...env,
+        RATE_LIMITER: { limit },
+      });
+      expect(res.status).not.toBe(429);
+      expect(limit).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("マスターキー付きの発行と状態の確認は数えない", async () => {
     const { limit, bindings } = limited();
     for (const [method, path] of [
