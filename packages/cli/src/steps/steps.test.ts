@@ -1,18 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
-import { runSteps, SETUP_STEPS, type SetupContext } from "./index.ts";
-import { suggestWorkerName } from "./project.ts";
-
-function context(overrides: Partial<SetupContext> = {}): SetupContext {
-  return {
-    interactive: true,
-    prompter: createFakePrompter([]).prompter,
-    answers: {},
-    config: { version: 1, settings: {}, secrets: [] },
-    saveConfig: () => Promise.resolve(),
-    ...overrides,
-  };
-}
+import { DATABASE_ID } from "../../test/fake-wrangler.ts";
+import { setupContext } from "../../test/setup-context.ts";
+import { runSteps, SETUP_STEPS } from "./index.ts";
+import { projectStep, suggestWorkerName } from "./project.ts";
 
 describe("SETUP_STEPS", () => {
   it("設計 §8.1 の順に並び、ID が重複しない", () => {
@@ -23,6 +14,7 @@ describe("SETUP_STEPS", () => {
       "storage",
       "google-oauth",
       "settings",
+      "deploy",
     ]);
   });
 });
@@ -42,11 +34,14 @@ describe("runSteps", () => {
       },
     });
     await expect(
-      runSteps([step("a"), step("b", true), step("c")], context()),
+      runSteps([step("a"), step("b", true), step("c")], await setupContext()),
     ).rejects.toThrow("b");
     expect(log).toEqual(["a:start", "a:end", "b:start"]);
   });
 });
+
+/** 質問だけを行うステップ。 */
+const QUESTION_STEPS = SETUP_STEPS.filter((step) => step.id !== "deploy");
 
 describe("各ステップの質問", () => {
   it("回答を検証して設定に反映し、不正な入力は聞き直す", async () => {
@@ -61,8 +56,8 @@ describe("各ステップの質問", () => {
       "60",
       false,
     ]);
-    const ctx = context({ prompter: fake.prompter });
-    await runSteps(SETUP_STEPS, ctx);
+    const ctx = await setupContext({ prompter: fake.prompter });
+    await runSteps(QUESTION_STEPS, ctx);
 
     expect(ctx.config).toEqual({
       version: 1,
@@ -83,8 +78,8 @@ describe("各ステップの質問", () => {
   it("フラグや環境変数で渡された項目は質問しない", async () => {
     const fake = createFakePrompter(["worker", "", "s3", true]);
     await runSteps(
-      SETUP_STEPS,
-      context({
+      QUESTION_STEPS,
+      await setupContext({
         prompter: fake.prompter,
         answers: { projectName: "App", cacheTtlSeconds: "10" },
       }),
@@ -94,7 +89,7 @@ describe("各ステップの質問", () => {
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
     const fake = createFakePrompter(["App", "app", "", "s3", "5", true]);
-    const ctx = context({
+    const ctx = await setupContext({
       prompter: fake.prompter,
       config: {
         version: 1,
@@ -109,7 +104,7 @@ describe("各ステップの質問", () => {
         secrets: [],
       },
     });
-    await runSteps(SETUP_STEPS, ctx);
+    await runSteps(QUESTION_STEPS, ctx);
     expect(fake.questions.map((question) => question.initialValue)).toEqual([
       "Old",
       "old",
@@ -119,6 +114,43 @@ describe("各ステップの質問", () => {
       false,
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");
+  });
+});
+
+describe("Worker 名の変更", () => {
+  const existing = () => ({
+    version: 1 as const,
+    projectName: "App",
+    workerName: "old",
+    d1DatabaseId: DATABASE_ID,
+    endpoint: "https://old.example.workers.dev",
+    settings: {},
+    secrets: ["MASTER_KEY" as const],
+  });
+
+  it("前の Worker の D1 と Secret の登録状況を引き継がない", async () => {
+    const fake = createFakePrompter([]);
+    const ctx = await setupContext({
+      interactive: false,
+      prompter: fake.prompter,
+      answers: { workerName: "new" },
+      config: existing(),
+    });
+    await projectStep.run(ctx);
+    expect(ctx.config).toEqual({
+      version: 1,
+      projectName: "App",
+      workerName: "new",
+      settings: {},
+      secrets: [],
+    });
+    expect(fake.messages.join()).toContain(DATABASE_ID);
+  });
+
+  it("同じ名前なら引き継ぐ", async () => {
+    const ctx = await setupContext({ interactive: false, config: existing() });
+    await projectStep.run(ctx);
+    expect(ctx.config).toEqual(existing());
   });
 });
 

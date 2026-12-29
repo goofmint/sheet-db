@@ -1,12 +1,24 @@
+import { CliError } from "../errors.ts";
+import { getAccounts } from "../wrangler/commands.ts";
+import { readWranglerConfig } from "../wrangler/config-file.ts";
 import type { SetupStep } from "./step.ts";
 
-/** Cloudflare のログイン確認。T9-2 で `wrangler whoami` による確認に置き換える。 */
+/** Cloudflare にログイン済みで、操作するアカウントが 1 つに決まることを確認する。 */
 export const cloudflareAccountStep: SetupStep = {
   id: "cloudflare-account",
-  run({ prompter }) {
-    prompter.info(
-      "Cloudflare のログイン状態はまだ自動で確認しません。`wrangler whoami` で確認してください。",
-    );
-    return Promise.resolve();
+  async run({ prompter, wrangler }) {
+    const accounts = await getAccounts(wrangler);
+    if (accounts.length > 1 && !process.env["CLOUDFLARE_ACCOUNT_ID"]) {
+      const toml = await readWranglerConfig(wrangler.configPath);
+      if (!/^\s*account_id\s*=/m.test(toml)) {
+        throw new CliError(
+          [
+            "利用できる Cloudflare アカウントが複数あります。使うアカウントの ID を環境変数 CLOUDFLARE_ACCOUNT_ID に設定してから、もう一度実行してください。",
+            ...accounts.map(({ id, name }) => `  ${id}  ${name}`),
+          ].join("\n"),
+        );
+      }
+    }
+    prompter.info("Cloudflare へのログインを確認しました。");
   },
 };

@@ -1,0 +1,61 @@
+import { SECRET_NAMES } from "@sheetdb/shared";
+import { CliError } from "../errors.ts";
+import { ensureGeneratedSecrets } from "../secrets/generate.ts";
+import {
+  applyMigrations,
+  createDatabase,
+  deployWorker,
+  putSecret,
+} from "../wrangler/commands.ts";
+import { writeDatabaseId } from "../wrangler/config-file.ts";
+import type { SetupStep } from "./step.ts";
+
+/**
+ * D1 の作成・マイグレーション・Secret の登録・デプロイを行う。
+ * 途中で失敗しても再実行で続きから進めるよう、外部の状態が変わるたびに設定を保存する。
+ */
+export const deployStep: SetupStep = {
+  id: "deploy",
+  async run(ctx) {
+    const { config, interactive, prompter, saveConfig, wrangler } = ctx;
+    const { workerName, customDomain } = config;
+    if (workerName === undefined) {
+      throw new CliError("Worker 名が決まっていません。");
+    }
+    await saveConfig();
+
+    if (config.d1DatabaseId === undefined) {
+      const name = `${workerName}-db`;
+      prompter.info(`D1 データベース ${name} を作成しています。`);
+      config.d1DatabaseId = await createDatabase(wrangler, name);
+      await saveConfig();
+    }
+    await writeDatabaseId(wrangler.configPath, config.d1DatabaseId);
+
+    prompter.info("D1 のマイグレーションを適用しています。");
+    await applyMigrations(wrangler);
+
+    ensureGeneratedSecrets(ctx);
+    for (const name of SECRET_NAMES) {
+      const value = ctx.secretValues[name];
+      if (value === undefined) {
+        continue;
+      }
+      prompter.info(`Secret ${name} を登録しています。`);
+      await putSecret(wrangler, workerName, name, value);
+      if (!config.secrets.includes(name)) {
+        config.secrets.push(name);
+        await saveConfig();
+      }
+    }
+
+    prompter.info("Worker をデプロイしています。");
+    config.endpoint = await deployWorker(wrangler, {
+      workerName,
+      customDomain,
+      interactive,
+    });
+    await saveConfig();
+    prompter.info(`デプロイしました: ${config.endpoint}`);
+  },
+};

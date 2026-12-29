@@ -973,6 +973,8 @@ CREATE TABLE email_tokens (
   "projectName": "My App",
   "workerName": "my-app",
   "customDomain": "api.example.com",
+  "d1DatabaseId": "11111111-2222-4333-8444-555555555555",
+  "endpoint": "https://api.example.com",
   "settings": {
     "storage_provider": "s3",
     "cache_ttl_seconds": 1800,
@@ -988,6 +990,8 @@ CREATE TABLE email_tokens (
 | `projectName` | ○ | プロジェクト名（1〜100 文字） |
 | `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
 | `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `d1DatabaseId` | - | 作成した D1 データベースの ID。あれば再実行時に作成せず、これを使う |
+| `endpoint` | - | デプロイ先のオリジン（`https://` とホスト名のみ） |
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
@@ -1003,6 +1007,23 @@ CREATE TABLE email_tokens (
 - 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
+
+#### 8.1.3 Cloudflare の自動設定
+
+wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
+
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
+   1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` を書き換える。ほかの内容は変えない。
+   3. `wrangler d1 migrations apply DB --remote`。
+   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。
+   5. 値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。
+   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。公開 URL は `WRANGLER_OUTPUT_FILE_PATH` の構造化出力から取得し、`endpoint` に保存する。
+
+- D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
+- Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
+- 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
 
 ### 8.2 Google の Web 画面
 
