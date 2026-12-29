@@ -57,7 +57,7 @@
 - [x] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
 - [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
 - [x] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
-- [ ] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
+- [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
 
@@ -108,8 +108,8 @@
 ## フェーズ 8: 付随 API とドキュメント
 
 - [x] T8-1 `POST /batch`（最大 50 件、各要素の成功・失敗を Parse 形式で返す）を実装する
-- [ ] T8-2 `GET /schemas`、`GET /schemas/:className`（マスターキー必須。ヘッダー行とメタデータ行から生成）を実装する。`PUT` によるメタデータ更新は任意
-- [ ] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
+- [x] T8-2 `GET /schemas`、`GET /schemas/:className`（マスターキー必須。ヘッダー行とメタデータ行から生成）を実装する。`PUT` によるメタデータ更新は任意
+- [x] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
 - [x] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
 - [ ] T8-5 Parse JavaScript SDK を接続した E2E テスト（サインアップ → オブジェクト作成 → クエリ → ファイル → ACL 拒否 → 削除）を作成する
 

@@ -153,7 +153,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
 
 - ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
-- メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
+- メタデータ行の内容は `/schemas` エンドポイント（マスターキー必須、§4.2）で読める。変更はシート上で行う。API からの変更は未対応。
 
 ### 2.2 値のエンコード
 
@@ -393,7 +393,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック（ベースパス外） |
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
-| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
 | POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
 | GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
@@ -549,7 +549,37 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
+
+`/schemas` は、シートの 1 行目と 2 行目から Parse 形式のスキーマを作る。すべてマスターキー必須で、無ければシートを読まずに 403（119）とする。
+
+```json
+{
+  "className": "GameScore",
+  "fields": {
+    "objectId": {"type": "String"},
+    "createdAt": {"type": "Date"},
+    "updatedAt": {"type": "Date"},
+    "ACL": {"type": "ACL"},
+    "score": {"type": "Number", "required": true, "defaultValue": 0}
+  }
+}
+```
+
+- `GET /schemas` は `{"results": [...]}` をシートの並び順で、`GET /schemas/:className` は 1 件をそのまま返す。
+- **対象**: `_Users`（`_User` として）、`_Groups`（`_Role` として）と、§2.1 のシート名の制約を満たすシート。`_Files` などその他の `_` 始まりのシート、クラス名に使えない名前のシート、グラフだけのシートは一覧に含めない。
+- **フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL` は、シートの内容にかかわらず常に上の型で返す。ACL の 9 カラムや `_password_hash` など、`_` 始まりのカラムは返さない。`_Role` の `groups` カラムは、`/roles` と同じく `roles` として返す。
+- **型**: §2.1.1 の `type` を `String` / `Number` / `Boolean` / `Date` / `Array` / `Object` / `Pointer` / `File` / `GeoPoint` にする。メタデータに型の無いカラムでは `type` を省略する。参照先クラスはメタデータに無いため、`Pointer` に `targetClass` は付けない。
+- **制約**: `required` は true のときだけ、`defaultValue` は `null` 以外の `default` があるときだけ付ける。`unique`、`min`、`max`、`format` は Parse のスキーマに無いため返さない。`classLevelPermissions` も、権限を行単位の ACL だけで管理するため返さない。
+- **読み取り**: 2 行目は D1 にキャッシュしていないため、常にシートを読む。シート数によらず、一覧の取得とまとめ読み（`values:batchGet`、40 シートごとに 1 回）だけで済ませる。
+- **エラー**: 使えないクラス名は 103、シートの無いクラスは 101（404）。カラム名の重複やメタデータの不備は、シート名とカラム名を示して 142 とする。一覧では 1 シートでも不備があれば全体を 142 とし、部分的な結果は返さない。
+- **変更**: `/schemas/:className` への `POST` / `PUT` / `DELETE` は未対応で、119 とする。
+
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
+
+- `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
+- HTTP ステータスは 400、メッセージは `<機能名> is not supported by SheetDB` とする。機能名は固定で、リクエストの内容は含めない。
+- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと下位のパス（`/push` を除く）も、実際には同じエラーで拒否する。
+- §4.1 のヘッダーの検証を先に行う。App ID やマスターキーが一致しなければ 403。
 
 ### 4.3 クエリ
 
@@ -620,7 +650,26 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 
 ### 4.4 原子操作
 
-`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。
+`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。演算は `packages/server/src/do/operations.ts` に集約する。
+
+| 操作 | 値がある場合 | 値が無い場合（作成時、空セル、無いカラム） |
+|---|---|---|
+| `{"__op":"Increment","amount":数値}` | `amount` を足す。数値でなければ 111 | `amount` |
+| `{"__op":"Add","objects":[…]}` | すべて末尾に加える。配列でなければ 111 | `objects` |
+| `{"__op":"AddUnique","objects":[…]}` | 等しい要素が無いものだけを末尾に加える。配列でなければ 111 | 重複を除いた `objects` |
+| `{"__op":"Remove","objects":[…]}` | 等しい要素をすべて除く。配列でなければ 111 | `[]` |
+| `{"__op":"Delete"}` | セルを空にする | 何もしない（無いカラムは追加しない） |
+
+- **検証**: 適用後の値を、通常の値と同じくメタデータで検証する。`string` のカラムへの `Increment` や、配列でないカラムへの配列の操作は、値が無くても 111。`min` / `max` / `unique` の違反と、`required` のカラムの `Delete` は 142。1 つでも誤りがあれば、他のフィールドも書かない。
+- **作成時**: `Increment` は `default` に足さず、`amount` を値とする。`Delete` は値の指定が無いものとして扱い、`default` があれば適用する。
+- **数値の精度**: `amount` は小数や負数でもよい。計算は IEEE 754 の倍精度で行い、丸めない（`0.1` に `0.2` を足すと `0.30000000000000004`）。整数が正確なのは ±(2^53 − 1) まで。金額などは最小単位の整数で持つ。結果が有限の数値でなければ、`type` の有無や `min` / `max` にかかわらず 111。
+- **要素の比較**: 保存形式に揃えた JSON の値で比べる。オブジェクトはキーの順序を無視し、配列は順序も比べる。`1` と `"1"` は区別する。`Pointer` は `className` と `objectId`、`Date` は UTC の日時で比べる。`AddUnique` は、既にある要素同士の重複は除かない。
+- **復号できないセル**: `Delete` は受け付け、ほかの操作は 111 とする。
+- **形式の誤り**: `amount` や `objects` の欠落と型の誤り、文字列でない `__op` は 111。
+- **入れ子**: 操作を指定できるのは最上位のフィールドだけとする。オブジェクトや配列の中、`objects` の要素に `__op` キーがあれば、データとして保存せずに 111 とする。値を使わずに無視する `createdAt` と `updatedAt` の中は調べない。
+- **予約フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL`、`_` 始まりのキーへの操作は 105。
+- **未対応の操作**: `AddRelation`、`RemoveRelation`、`Batch` などは 119（§4.5）。
+- 応答に含める値は §4.2 を参照。
 
 ### 4.5 エラーコード（抜粋）
 
@@ -770,7 +819,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。呼び出し側が `uniqueColumns` で指定したカラムは、メタデータに `unique` が無くても検査する（`_Groups.name` で使う）。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
-- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
+- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。操作ごとの結果とエラーは §4.4 を参照。
 - **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
