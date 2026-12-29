@@ -9,8 +9,12 @@ import {
   handleValidation,
 } from "../errors/index.ts";
 import { type FileBody, readFileBody, uploadFile } from "../files/index.ts";
+import { MASTER_KEY_SECURITY } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
-import { requireSession } from "../middleware/session.ts";
+import {
+  requireSession,
+  SESSION_TOKEN_SECURITY,
+} from "../middleware/session.ts";
 
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
@@ -29,6 +33,7 @@ const uploadRoute = createRoute({
   method: "post",
   path: "/files/{fileName}",
   summary: "ファイルのアップロード",
+  security: [{ [SESSION_TOKEN_SECURITY]: [] }, { [MASTER_KEY_SECURITY]: [] }],
   description:
     '有効なセッションかマスターキーが必要。本文はファイルの内容で、`Content-Type` がそのまま配信時の MIME タイプになる。JavaScript SDK が認証情報とともに JSON で送る Base64（`{"base64": "..."}`）も受け付ける。',
   request: {

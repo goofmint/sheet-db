@@ -175,15 +175,29 @@ describe("POST /files/:fileName", () => {
     expect(rows()).toMatchObject([{ contentType: "application/octet-stream" }]);
   });
 
-  it("JSON ファイルを、変更せずに保存する", async () => {
-    const { status, body } = await upload("a.json", '{"a": 1}', {
+  it("同じ名前で送っても、別の名前で保存する", async () => {
+    const first = await upload("a.png");
+    const second = await upload("a.png");
+
+    expect(first.body.name).not.toBe(second.body.name);
+    expect(storage.files.size).toBe(2);
+  });
+
+  it.each([
+    '{"a": 1}',
+    '{"_context": {"x": 1}, "_method": "GET"}',
+    '{"base64": "AA==", "_ContentType": "image/png"}',
+  ])("ヘッダー認証の JSON ファイル %s を、変更せずに保存する", async (json) => {
+    await setConfig(db, env, "max_file_size_bytes", 100);
+
+    const { status, body } = await upload("a.json", json, {
       ...master,
       "Content-Type": "application/json",
     });
 
     expect(status).toBe(201);
     const saved = storage.files.get(String(body.name));
-    expect(new TextDecoder().decode(saved?.bytes)).toBe('{"a": 1}');
+    expect(new TextDecoder().decode(saved?.bytes)).toBe(json);
     expect(saved?.contentType).toBe("application/json");
   });
 
@@ -216,9 +230,18 @@ describe("POST /files/:fileName", () => {
       info: { title: "t", version: "1" },
     });
 
-    expect(
-      Object.keys(paths?.["/files/{fileName}"]?.post?.responses ?? {}),
-    ).toEqual(["201", "400", "403", "413", "500"]);
+    const operation = paths?.["/files/{fileName}"]?.post;
+    expect(operation?.security).toEqual([
+      { sessionToken: [] },
+      { masterKey: [] },
+    ]);
+    expect(Object.keys(operation?.responses ?? {})).toEqual([
+      "201",
+      "400",
+      "403",
+      "413",
+      "500",
+    ]);
   });
 });
 
@@ -252,6 +275,7 @@ describe("SDK の Base64", () => {
   it.each([
     ["不正な Base64", { base64: "***" }, 142],
     ["文字列でない", { base64: 1 }, 111],
+    ["項目が無い", { value: 1 }, 111],
     ["base64 が無い", { _ContentType: "image/png" }, 111],
   ])("%s なら %o は %i", async (_, fields, code) => {
     expect(await sdkUpload("a.png", fields)).toMatchObject({
