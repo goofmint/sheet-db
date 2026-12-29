@@ -33,6 +33,7 @@ describe("設定の定数", () => {
       "public_url",
       "verify_user_emails",
       "google_drive_folder_id",
+      "google_api_key",
       "require_rest_api_key",
       "rate_limit_enabled",
       "auth0_domain",
