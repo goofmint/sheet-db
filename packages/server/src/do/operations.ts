@@ -1,5 +1,10 @@
+import { RESERVED_COLUMNS } from "@sheetdb/shared";
 import { z } from "zod";
-import { incorrectType, operationForbidden } from "../errors/index.ts";
+import {
+  incorrectType,
+  invalidKeyName,
+  operationForbidden,
+} from "../errors/index.ts";
 import type { SheetRow } from "../sheets/index.ts";
 import { decodeCell, encodeCell } from "../sheets/values.ts";
 import { canonicalJson } from "../utils/canonical-json.ts";
@@ -17,6 +22,28 @@ type Operation = z.output<typeof operationSchema>;
 const SUPPORTED = new Set<unknown>(
   operationSchema.options.map((option) => option.shape.__op.value),
 );
+
+/** 値をサーバーが決めるか、専用の形式で受け取るフィールド。 */
+const PROTECTED_FIELDS = ["ACL", ...RESERVED_COLUMNS];
+
+/** 原子操作（未対応のものを含む）の形をしているか。 */
+export function isOperation(value: unknown): value is { __op: unknown } {
+  return (
+    typeof value === "object" && value !== null && Object.hasOwn(value, "__op")
+  );
+}
+
+/** 予約フィールドに原子操作を指定していれば 105。 */
+export function assertOperationTargets(
+  fields: Readonly<Record<string, unknown>>,
+): void {
+  const name = PROTECTED_FIELDS.find(
+    (field) => Object.hasOwn(fields, field) && isOperation(fields[field]),
+  );
+  if (name !== undefined) {
+    throw invalidKeyName(`${name} does not support atomic operations.`);
+  }
+}
 
 /**
  * `changes` の原子操作を、最新の行に適用した後の値に置き換える。操作でない値はそのまま返す。
