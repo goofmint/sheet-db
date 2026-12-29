@@ -10,6 +10,7 @@ import {
   DEFAULT_PARSE_BASE_PATH,
   mountParseApi,
 } from "./parse-api.ts";
+import { createDocs } from "./routes/docs.ts";
 import { health } from "./routes/health.ts";
 
 export interface AppOptions {
@@ -29,6 +30,7 @@ export function createApp({
   app.onError(handleError);
   app.notFound(handleNotFound);
   app.route("/", health);
+  app.route("/", createDocs(parseApi, parseBasePath));
   mountParseApi(app, parseApi, parseBasePath);
   return app;
 }

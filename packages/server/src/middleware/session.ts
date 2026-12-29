@@ -5,6 +5,12 @@ import { invalidSessionToken, sessionMissing } from "../errors/index.ts";
 import type { ParseEnv } from "./parse.ts";
 
 /**
+ * セッショントークンの OpenAPI セキュリティスキーム名。セッション必須のルートは
+ * `createRoute()` に `security: [{ [SESSION_TOKEN_SECURITY]: [] }]` を指定する。
+ */
+export const SESSION_TOKEN_SECURITY = "sessionToken";
+
+/**
  * リクエストのセッションを検証し、`c.var.session` に設定して返す。
  *
  * トークンが無ければ undefined（匿名）、無効または期限切れなら 209。
