@@ -1101,6 +1101,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
+  - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 
 ## 10. 今後の拡張候補
 
