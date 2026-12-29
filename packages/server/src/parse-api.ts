@@ -14,6 +14,7 @@ import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
+import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
 import { users } from "./routes/users.ts";
@@ -46,6 +47,7 @@ export function createParseApi() {
   api.route("/", emailPages);
   api.use(parseAuth);
   api.route("/", auth);
+  api.route("/", usersCrud);
   api.route("/", email);
   api.route("/", users);
   api.route("/", classes);

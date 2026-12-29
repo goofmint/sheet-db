@@ -18,7 +18,7 @@ export const EMAIL_TOKEN_TTL_SECONDS = 3600;
 /** メールトークンの形式（32 バイトの base64url）を検証するスキーマ。 */
 export const emailTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
-/** `verify` では、確認の対象になる宛先を必ず渡す。`reset` では保存しない。 */
+/** `verify` では、確認の対象になる宛先を必ず渡す。 */
 export type CreateEmailTokenOptions = CreateEmailTokenBase &
   ({ kind: "reset"; email?: string } | { kind: "verify"; email: string });
 
@@ -45,7 +45,7 @@ const unixSeconds = (now: Clock) => Math.floor(now().getTime() / 1000);
 
 /** 消費したトークンの情報。 */
 export interface ConsumedEmailToken extends EmailTokenOwner {
-  /** `verify` のリンクを送った宛先。記録が無ければ省く。 */
+  /** リンクを送った宛先。記録が無ければ省く。 */
   email?: string;
 }
 
@@ -105,7 +105,7 @@ export async function createEmailToken(
     token,
     userObjectId,
     kind,
-    email: kind === "verify" ? email : null,
+    email,
     expiresAt,
   });
   // 同時に発行しても 1 件だけが残るよう、失効と発行を不可分に行う
