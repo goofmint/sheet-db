@@ -29,21 +29,27 @@ import {
   errorResponse,
   handleValidation,
   invalidClassName,
-  invalidKeyName,
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { resolveSession } from "../middleware/session.ts";
-import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
+import { isValidObjectId } from "../parse/index.ts";
 import {
   assertSearchableUserOrder,
   assertSearchableUserWhere,
   compileWhere,
+  assertInclude,
   executeQuery,
+  includePointers,
   parseQueryParams,
   rewriteSubqueries,
 } from "../query/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
+import {
+  assertNoReservedKeys,
+  assertSameObjectId,
+  parseCustomObjectId,
+} from "./_fields.ts";
 
 const USERS_SHEET = "_Users";
 
@@ -58,7 +64,7 @@ const BUILT_IN_CLASSES: ReadonlyMap<string, string> = new Map([
  * `_` 始まりで受け付けるのは `_User` と `_Role` だけで、`_Users` などのシート名も拒否する。
  */
 // TODO(T3-10): `/users` と `/roles` の実装後、組み込みクラスはその処理に渡す
-function sheetNameOf(className: string): string {
+export function sheetNameOf(className: string): string {
   const builtIn = BUILT_IN_CLASSES.get(className);
   if (builtIn !== undefined) return builtIn;
   assertSheetName(className);
@@ -98,9 +104,11 @@ const GetObjectQuerySchema = z.object({
     type: "string",
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
   }),
-  // TODO(T5-4): Pointer の展開を実装する
-  include: z.string().optional().openapi({
-    description: "展開する Pointer（カンマ区切り）。未実装のため無視する",
+  include: fieldListSchema.openapi({
+    type: "string",
+    description:
+      "展開する Pointer（カンマ区切り）。`author.company` のように 3 段まで指定できる",
+    example: "author,author.company",
   }),
 });
 
@@ -146,9 +154,10 @@ export const FindObjectsQuerySchema = z.object({
   excludeKeys: z.string().optional().openapi({
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
   }),
-  // TODO(T5-4): Pointer の展開を実装する
   include: z.string().optional().openapi({
-    description: "展開する Pointer（カンマ区切り）。未実装のため無視する",
+    description:
+      "展開する Pointer（カンマ区切り）。`author.company` のように 3 段まで指定できる",
+    example: "author,author.company",
   }),
 });
 
@@ -189,7 +198,7 @@ const getObjectRoute = createRoute({
       description: "取得したオブジェクト",
       content: { "application/json": { schema: ParseObjectSchema } },
     },
-    400: errorResponse(103, 111, 209),
+    400: errorResponse(102, 103, 111, 209),
     403: errorResponse(119),
     404: errorResponse(101),
     500: errorResponse(1),
@@ -295,24 +304,6 @@ const deleteObjectRoute = createRoute({
   },
 });
 
-/** ACL カラムや `_password_hash` を、クライアントから直接書けないようにする。 */
-export function assertNoReservedKeys(
-  fields: Readonly<Record<string, unknown>>,
-): void {
-  const name = Object.keys(fields).find((key) => key.startsWith("_"));
-  if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
-}
-
-/** クライアントが指定した objectId を検証する。マスターキーが無ければ 105。 */
-export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
-  if (!isMaster) {
-    throw invalidKeyName("objectId is an invalid field name.");
-  }
-  // エラーに項目名を含めるため、オブジェクトとして検証する
-  return z.object({ objectId: objectIdSchema }).parse({ objectId: value })
-    .objectId;
-}
-
 /** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
 export function operationResults(
   fields: Readonly<Record<string, unknown>>,
@@ -360,6 +351,8 @@ export async function findObjects(
     assertSearchableUserOrder(params.order);
   }
 
+  assertInclude(params.include);
+
   // 不正な条件は、シートの有無にかかわらず 102 にする
   const aclSql = aclReadFilterSql(principal);
   const compiled = compileWhere(
@@ -374,17 +367,19 @@ export async function findObjects(
     return { results: [], ...(params.count && { count: 0 }) };
   }
 
-  const { results, ...rest } = await executeQuery(db, sheetName, params, {
+  const { results: rows, ...rest } = await executeQuery(db, sheetName, params, {
     aclSql,
     compiled,
   });
-  // TODO(T5-4): `includePointers()` で `params.include` の Pointer を展開する
-  return {
-    results: results.map((row) =>
-      toResponseObject(sheetName, row, principal, params),
-    ),
-    ...rest,
-  };
+  const results = rows.map((row) =>
+    toResponseObject(sheetName, row, principal, params),
+  );
+  await includePointers(results, params.include, {
+    cacheCtx,
+    principal,
+    sheetNameOf,
+  });
+  return { results, ...rest };
 }
 
 /** `/classes` 配下のルート。 */
@@ -446,9 +441,7 @@ classes.openapi(updateObjectRoute, async (c) => {
 
   const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
   assertNoReservedKeys(fields);
-  if (bodyId !== undefined && bodyId !== objectId) {
-    throw invalidKeyName("objectId cannot be changed.");
-  }
+  assertSameObjectId(bodyId, objectId);
 
   const context = cacheContextFromHono(c);
   const row = await createCacheReader(context).getObject(sheetName, objectId);
@@ -485,22 +478,29 @@ classes.openapi(findObjectsRoute, async (c) => {
 
 classes.openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
-  const { keys, excludeKeys } = c.req.valid("query");
+  const { keys, excludeKeys, include = [] } = c.req.valid("query");
   const sheetName = sheetNameOf(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   // 無効なセッションでは、オブジェクトの有無にかかわらず 209 を返す
   const principal = await principalFromContext(c);
-  const reader = createCacheReader(cacheContextFromHono(c));
+  const cacheCtx = cacheContextFromHono(c);
+  const reader = createCacheReader(cacheCtx);
   const row = await reader.getObject(sheetName, objectId);
   if (!row) throw objectNotFound();
 
   assertCan(splitAclColumns(fromCacheRow(row)).acl, "read", principal);
 
-  return c.json(
-    toResponseObject(sheetName, row, principal, { keys, excludeKeys }),
-    200,
-  );
+  const object = toResponseObject(sheetName, row, principal, {
+    keys,
+    excludeKeys,
+  });
+  await includePointers([object], include, {
+    cacheCtx,
+    principal,
+    sheetNameOf,
+  });
+  return c.json(object, 200);
 });
 
 classes.openapi(deleteObjectRoute, async (c) => {

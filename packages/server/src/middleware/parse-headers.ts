@@ -10,7 +10,7 @@ export const PARSE_HEADERS = {
 } as const;
 
 /**
- * 本文の `_ContentType`（SDK が Base64 で送るファイルの MIME タイプ）を
+ * 本文の `_ContentType`（SDK が Base64 で送るファイルの MIME タイプ。省略時は補う）を
  * 認証ミドルウェアへ渡す内部用のヘッダー。本文自体は JSON のままなので、
  * `Content-Type` とは区別する。
  */

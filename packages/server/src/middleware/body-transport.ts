@@ -104,6 +104,9 @@ function mayCarryTransport(request: Request): boolean {
   );
 }
 
+/** ファイルのアップロードか。`url` はベースパスを除いた転送先。 */
+const isFileUpload = (url: URL) => url.pathname.startsWith("/files/");
+
 /**
  * 本文の項目をクエリパラメータに移した URL を返す。文字列以外は JSON 文字列にし、
  * 同名のパラメータが URL にあれば URL を優先する。
@@ -132,17 +135,23 @@ export async function normalizeBodyTransport(
   request: Request,
   url: URL,
 ): Promise<Request> {
-  if (!request.body || !mayCarryTransport(request)) {
-    return new Request(url, request);
+  // 内部用のヘッダーをクライアントから指定させない。
+  // 通すと、上限を確かめていない本文を Base64 の JSON として読み込んでしまう
+  const originalHeaders = new Headers(request.headers);
+  originalHeaders.delete(BODY_CONTENT_TYPE_HEADER);
+  // ヘッダーで認証するアップロードの本文は、JSON でもファイルの内容そのもの（Parse 準拠）
+  const isRawFile =
+    isFileUpload(url) && originalHeaders.has(PARSE_HEADERS.applicationId);
+  if (!request.body || !mayCarryTransport(request) || isRawFile) {
+    return new Request(new Request(url, request), { headers: originalHeaders });
   }
 
-  const { headers: originalHeaders } = request;
   const raw = await readUpTo(
     request.body as ReadableStream<Uint8Array>,
     MAX_TRANSPORT_BYTES,
   );
   const tooLarge = raw instanceof ReadableStream;
-  // ヘッダーで認証するリクエスト（ファイルの送信など）は大きくてもそのまま渡す
+  // ヘッダーで認証するリクエストは大きくてもそのまま渡す
   if (tooLarge && !originalHeaders.has(PARSE_HEADERS.applicationId)) {
     await raw.cancel();
     throw validationError("Request body is too large.", 413);
@@ -180,6 +189,10 @@ export async function normalizeBodyTransport(
     return new Request(withQueryParams(url, data), { method, headers });
   }
 
+  // 型の無いファイルでも、本文が Base64 の JSON であることをルートに伝える
+  if (isFileUpload(url) && !headers.has(BODY_CONTENT_TYPE_HEADER)) {
+    headers.set(BODY_CONTENT_TYPE_HEADER, "application/octet-stream");
+  }
   headers.set("content-type", "application/json");
   return new Request(url, {
     method,

@@ -33,7 +33,7 @@ const ALICE = "alice00001";
 
 // 要素に届いたリクエストを確かめるためのルートを加える
 const api = createParseApi();
-api.all("/files/echo", async (c) =>
+api.all("/files/test/echo", async (c) =>
   c.json({
     method: c.req.method,
     query: c.req.query(),
@@ -111,7 +111,7 @@ const create = (title: unknown, path = "/parse/classes/Todo") => ({
 });
 const echo = (method = "GET", body?: unknown) => ({
   method,
-  path: "/files/echo",
+  path: "/files/test/echo",
   body,
 });
 const titles = () => {
@@ -216,10 +216,13 @@ describe("POST /batch", () => {
 
 describe("要素のパス", () => {
   it.each([
-    ["/parse", "/parse/files/echo"],
-    ["/parse", "/files/echo"],
-    ["/api/v1", "/api/v1/files/echo"],
-    ["/api/v1", "/files/echo"],
+    ["/parse", "/parse/files/test/echo"],
+    ["/parse", "/files/test/echo"],
+    ["/api/v1", "/api/v1/files/test/echo"],
+    ["/api/v1", "/files/test/echo"],
+    // ベースパスが要素のパスと重なる場合
+    ["/files", "/files/files/test/echo"],
+    ["/files", "/files/test/echo"],
   ])("ベースパス %s で %s を実行する", async (parseBasePath, path) => {
     const [result] = await batch(
       [{ method: "GET", path }],
@@ -288,7 +291,7 @@ describe("要素への引き継ぎ", () => {
     const [result] = await batch([
       {
         method,
-        path: "/parse/files/echo?limit=1",
+        path: "/parse/files/test/echo?limit=1",
         body: { where: { a: 1 }, keys: "a", limit: 5 },
       },
     ]);

@@ -223,7 +223,9 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 - `name`: 一意。ACL の `_groups_*` から参照されるキー。
 - `users`: メンバーの objectId の JSON 配列。
-- `groups`: 子グループ名の JSON 配列（Parse の Role 継承に対応。初期は 1 段のみ解決）。
+- `groups`: 子グループ名の JSON 配列（Parse の Role 継承に対応。初期は 1 段のみ解決）。API では Parse に合わせて `roles` と呼ぶ（§4.2）。
+- API で付ける `name` は、`ACL` のキーに書ける文字（英数字・`_`・`-`・半角スペース。§3.1）に限る。シートで直接付けた名前は制限しない。
+- グループは名前で参照されるため、`name` の変更や削除をしても、ACL や他のグループの `groups` に残る以前の名前は書き換えない。同じ名前のグループを作ると、残っている参照による権限がそのまま有効になる。
 
 継承の向きは Parse の Role と同じで、子グループのメンバーが親グループの権限を得る。親のメンバーは子の権限を得ない。
 
@@ -333,6 +335,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 既定 ACL で作成者に権限を付与することはしない（Parse Server 準拠）。`default_acl` に作成者を表す特別なキーは無く、使えるキーは §3.1 の入力と同じ。
 - `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
 - `_Users` の作成で `ACL` が送られた場合は、`{}` や本人の権限を外す指定であっても、本人の `read` / `write` を必ず加える（Parse Server 準拠）。本人以外は送られた内容だけを使い、public read は補わない。
+- `_Groups` にも `default_acl` を使わない。`POST /roles` は `ACL` を必須とし（Parse 準拠）、マスターキーで省略した場合だけ `{"*":{"read":true}}`（変更と削除はマスターキーのみ）とする。誰でも `users` を書き換えられるグループがあると、そのグループに与えた権限を誰でも得られるため。
 - `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
 
 ## 4. Parse 互換 API
@@ -351,7 +354,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - 対象は `Content-Type` が `text/plain` または `application/json` の POST で、本文が次のいずれかの項目を含む JSON オブジェクトの場合。それ以外の本文は変更しない。
   - 認証前にメモリへ読み込む本文は 20 MiB まで（Parse Server の `maxUploadSize` の既定値相当）。超えた場合、`X-Parse-Application-Id` ヘッダーがあれば本文を変更せずに渡し、無ければ 413（code 142）で拒否する。そのため SDK が Base64 で送るファイルは約 15 MiB が上限になり、それより大きいファイルはヘッダー認証でバイナリのまま送る。
   - `_ApplicationId`、`_RestAPIKey`、`_MasterKey`、`_SessionToken`、`_RevocableSession`、`_InstallationId`、`_ClientVersion` は対応するヘッダーに移す。ヘッダーにも値があればヘッダーを優先する。
-  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。本文は JSON のままとする。
+  - `_ContentType`（Base64 で送るファイルの MIME タイプ）はリクエストの情報としてルートに渡す。`/files/:fileName` で省略されていれば `application/octet-stream` を渡す。受け渡しに使う内部用のヘッダーは、クライアントが送ってきても取り除く。本文は JSON のままとする。
+  - `/files/:fileName` への POST に `X-Parse-Application-Id` ヘッダーがあれば、本文はファイルの内容とみなし、JSON でもこの変換をしない（Parse Server 準拠）。
   - `_JavaScriptKey`、`_context`、`_noBody` は取り除いて無視する。
   - `_method` は `GET` / `POST` / `PUT` / `DELETE` を受け付け、それ以外は 142。`GET` と `DELETE` では残りの項目をクエリパラメータに移す（文字列以外は JSON 文字列にする。同名のパラメータが URL にあれば URL を優先する）。
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
@@ -414,7 +418,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
 - `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
-- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+- `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
 
 検索 `GET /classes/:className` は次のように処理する。クエリの解釈は §4.3 に従う。
 
@@ -424,7 +428,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 読み取り権限の無い行は、`results` にも `count` にも含めない。
 - `_User` の検索では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
 - SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
-- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+- `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
 
@@ -455,6 +459,28 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
 - `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
+グループの `/roles` は、`_Groups` シートに対して次のように処理する。
+
+- 応答の形は Parse の `_Role` に合わせ、`groups` カラムを `roles` として返す。`users`（ユーザーの objectId）と `roles`（グループ名）は、Parse の Relation ではなく文字列の配列で返す。空のセルは `[]` とする。Relation は第 2 フェーズで扱う。
+- 作成・更新では `name`、`ACL`、`users`、`roles`（別名 `groups`。両方を送ると 142）と、独自のフィールドを受け付ける。`users` は objectId か `_User` の Pointer、`roles` はグループ名か `_Role` の Pointer の配列とし、重複を除いて保存する。
+- `users` と `roles` の操作は、`AddRelation` / `Add` / `AddUnique` を `AddUnique`、`RemoveRelation` / `Remove` を `Remove` として適用する。`Delete` は空の配列にする。追加と削除を 1 回にまとめる `Batch` など、ほかの操作は 119 とする。
+- 新しい `Parse.Role` や `createWithoutData()` で作った `Parse.Role` では、`role.getUsers().add(user)` と `role.save()` がそのまま使える。サーバーから取得した `Parse.Role` では、`users` が配列なので `getUsers()` は使えない。代わりに `role.addUnique("users", user)` などを使う。
+- `_User` の Pointer が指すユーザーの有無は確かめない。`_Role` の Pointer は `_Groups` のキャッシュでグループ名に直し、指すグループが無いか読み取れなければ 142 とする。
+- `POST /roles` は `name` と `ACL` を必須とし、どちらかが無ければ 142 とする。マスターキーでは `ACL` を省略できる（§3.3）。作成自体に権限は要らない（Parse Server の既定に準拠）。成功すると 201 で `objectId` と `createdAt` だけを返し、`Location` に作成したグループのパスを設定する。
+- `name` の重複は、書き込みの直列化の中で調べて 142 とする（Parse Server の 137 は使わない。§4.5）。所属グループは名前で解決するため、同じ名前のグループを作れると他のグループの権限を得られてしまう。そのため、`name` の必須と一意は、シートの 2 行目のメタデータから外されていても API で検査する。
+- `GET /roles` は `{"results": [...]}` を返し、`/classes` の検索と同じパラメータに対応する（§4.3）。読み取れないグループは、結果にも `count` にも含めない。`where` の `users` と `roles` には Pointer も指定できる。`include` は独自のフィールドの Pointer だけを展開し、文字列の配列である `users` と `roles` は展開しない。サブクエリの中で `_Role` を対象にするときは、読み替えを行わないため、`where` にカラム名（`groups`）と保存形式の値を使う。
+- `/roles/:objectId` で調べる順序と 101 の扱いは `/classes` と同じで、権限は GET が `read`、PUT が `update`、DELETE が `delete` で判定する。PUT は、SDK が持つ Relation を配列で上書きしないよう、操作の結果を含めず `updatedAt` だけを返す。
+
+アップロード `POST /files/:fileName` は次のように処理する。保存の流れは §7 を参照。
+
+- 成功すると 201 で `{ url, name }` を返し、`Location` に `url` と同じストレージ直結の URL を設定する（Parse 準拠）。
+- 有効なセッションかマスターキーを必須とする（Parse Server の `fileUpload` の既定に準拠）。トークンが無ければ 206、無効なら 209。
+- 本文はファイルの内容そのもの、または JavaScript SDK が送る `{ "base64": "..." }`とする。どちらかは `X-Parse-Application-Id` の場所で決め（Parse Server 準拠）、ヘッダーなら JSON も含めて本文をそのまま保存し、本文（`_ApplicationId`、§4.1）なら Base64 をデコードする。SDK の `fileData`（メタデータとタグ）は無視する。
+- MIME タイプは `Content-Type`（SDK の形式では `_ContentType`）を使い、無ければ `application/octet-stream` とする。
+- `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
+- 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
+- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
 - `/login`: GET はクエリ文字列、POST は JSON で `username`（または `email`）と `password` を受け取る。応答は本人向けのユーザー情報に `sessionToken` を加えたもの。照合の手順は §6.1 を参照。
@@ -466,7 +492,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 ユーザーの一覧と、`/users/:objectId` は次のように処理する。ここに無い点は `/classes` の対応する操作と同じで、`_Users` の ACL を適用する。
 
 - 一覧 `GET /users`: `GET /classes/:className`（上記）と同じ処理で `_Users` を検索する。`where` と `order` の `email` と `authData` の制限、応答での除外も同じ。
-- 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。
+- 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。`include` も使える。
 - 更新と削除は、本人のセッションかマスターキーを必要とする。それ以外は、ACL で許可されていても 206 とする（Parse 準拠）。行を探す前に判定し、ユーザーの有無を明かさない。本人でも、ACL の `update` / `delete` が無ければ 101 とする。
 - 更新 `PUT /users/:objectId`: `{ updatedAt }` と、原子操作を適用したフィールドの値を返す。`password`、`username`、`email` を変えたときの処理は §6.1 と §6.3 を参照。
   - `username` が空文字列か `null` なら 200、`password` が空文字列か `null` なら 201。どちらも原子操作は使えない（111）。
@@ -492,6 +518,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 200 で、要素と同じ順の配列を返す。各要素は `{ "success": <通常の応答の本文> }` か `{ "error": { "code", "error" } }`。応答の本文が空なら `success` は `{}` とする。HTTP ステータスと `Location` は返さない。
 - App ID、キー、セッションなどの `X-Parse-*` ヘッダーは、バッチのリクエストの値をすべての要素に使う。要素の `body` では §4.1 の `_ApplicationId` や `_method` の変換を行わないため、要素ごとに認証情報を変えることはできない。
 - `GET` と `DELETE` の `body` は、§4.1 と同じ規則でクエリパラメータに移す。
+- `/files` へのアップロードは、`body` の JSON をファイルの内容として保存する。Base64 と `_ContentType` による形式は変換しないため、画像などは単独のリクエストで送る。
 - `path` は `/` で始め、ベースパスは付けても省いてもよい。`..` などを正規化した後のパスが `/classes`、`/users`、`/roles`、`/files` の配下でない要素は 107 とする。`/batch` の入れ子も 107。いずれもその要素だけの失敗とし、残りは実行する（Parse Server は全体を拒否する）。
 - 次の場合は、1 件も実行せずに全体を拒否する。
   - 51 件以上: 107（Parse Server の件数超過と同じ `INVALID_JSON`）。マスターキー付きでも同じ。空の配列は `[]` を返す。
@@ -566,6 +593,16 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
 - **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする。それ以外の知らないパラメータは無視する。
 
+`include` による Pointer の展開は `packages/server/src/query/include.ts` に集約し、次の取り決めに従う。
+
+- **パス**: `author.company` のように、展開した先の Pointer もドット区切りで指定できる。`author.company` は `author` の指定を兼ねる。1 つのパスは 3 段までとし、超えたものと、空の名前を含むもの（`a..b`）は 102 とする。Parse Server の既定には段数の上限が無いが、1 リクエストで読むシートと行の数を抑えるために設ける。
+- **対象**: Pointer と、配列の要素の Pointer を展開する。存在しないフィールドと Pointer 以外の値は、エラーにせずそのまま返す。オブジェクトの中の Pointer と、すべてを展開する `*` には対応しない。
+- **展開後の形**: 参照先の応答（§4.2）に `"__type": "Object"` と `className` を加える。`className` は Pointer の値（`_User` など）をそのまま使う。
+- **権限**: 参照先の行ごとに読み取り権限を評価する。読み取れない行、存在しない行やシート、使えないクラス名への参照、後述の上限を超えた参照は、区別せずに Pointer のまま返す。`_Users` の行には §4.2 の規則を適用する。
+- **読み取り**: 1 段ごとに参照先をクラス別にまとめ、キャッシュを用意（§5.2）してから、1 文あたり 90 件までの `objectId` で検索する。キャッシュを用意できなければ（Sheets API の障害など）、リクエスト全体をエラーにする。読むシートは、すべての段を合わせて 1 リクエストあたり 10 種類までとし、参照が現れた順に数える。存在しないシートはキャッシュされず、参照のたびに Sheets API を呼ぶため、行の内容によってクォータ（§5.4）を使い切られないようにする。
+- **応答の大きさ**: 1 リクエストで展開して加える参照先は、JSON にした文字数の合計で 1,000 万文字までとする。同じ参照先も展開するたびに数え、浅い段から順に、残りに収まるものだけを展開する。参照先を読む前に行の大きさを調べ、残りに収まらない行は読まない。残りの行も、合計が残りに収まる分ずつ読む。読む前の判定には応答から除くフィールド（`authData` など）の大きさも含み、同じ段の参照先は重複を除いて先に読むため、上限の近くでは、応答に収まる参照も Pointer のまま残ることがある。Pointer の配列を重ねると、少ない行からでも応答が Workers のメモリの上限（128 MB）を超えうるため。
+- **`keys` / `excludeKeys`**: 展開の前に、最上位のオブジェクトだけに適用する。`keys` に含まれない Pointer は展開しない。展開したオブジェクトのフィールドは絞り込まない。
+
 ### 4.4 原子操作
 
 `Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。
@@ -583,6 +620,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
 | 125 | メールアドレスの形式が不正 |
+| 129 / 130 | ファイルが上限サイズを超過 / ファイルの保存に失敗 |
 | 141 | 設定によりシート作成が禁止されている |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
@@ -605,6 +643,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - `X-Parse-Application-Id` の不一致など、認証前の拒否: 119 を 403 で返す（§4.1）。
 - マスターキー必須の操作にマスターキーが無い場合: 119 を 403 で返す（§6.4）。
 - 未定義のルート: 119 を 404 で返す。
+- ファイルの上限サイズの超過: 129 を 413 で返す（§4.2）。
 
 #### 例外の変換
 
@@ -714,7 +753,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
 - **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
-- **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。
+- **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。呼び出し側が `uniqueColumns` で指定したカラムは、メタデータに `unique` が無くても検査する（`_Groups.name` で使う）。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
 - **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
 - **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
@@ -919,6 +958,9 @@ CREATE TABLE email_tokens (
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+  - 行の ACL は `default_acl`（§3.3）とする。アップロードしたユーザーは記録しない。
+  - ストレージ、`_Files` の順に書く。ストレージへの保存に失敗したら行を追加せず、途中まで保存されたファイルが残らないよう削除を試みる。
+  - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
@@ -937,6 +979,45 @@ CREATE TABLE email_tokens (
 8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
+
+#### 8.1.1 設定ファイル（`sheetdb.config.json`）
+
+```json
+{
+  "version": 1,
+  "projectName": "My App",
+  "workerName": "my-app",
+  "customDomain": "api.example.com",
+  "settings": {
+    "storage_provider": "s3",
+    "cache_ttl_seconds": 1800,
+    "allow_create_sheet_via_api": true
+  },
+  "secrets": ["MASTER_KEY", "GOOGLE_CLIENT_SECRET"]
+}
+```
+
+| 項目 | 必須 | 内容 |
+|---|---|---|
+| `version` | ○ | ファイル形式のバージョン。現在は `1` |
+| `projectName` | ○ | プロジェクト名（1〜100 文字） |
+| `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
+| `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
+| `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
+
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
+- このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
+
+#### 8.1.2 CLI の実行方法
+
+- `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
+- 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
+- 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 終了コードは成功 0、エラー 1、利用者による中断 130。
+- 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
 
 ### 8.2 Google の Web 画面
 

@@ -24,6 +24,7 @@ export const MAX_BATCH_REQUESTS = 50;
 
 /** 要素として実行できるパス。ベースパスを除き、正規化した後の値と照合する。 */
 const ROUTABLE_PATH = /^\/(?:classes|users|roles|files)(?:\/|$)/;
+const BATCH_PATH = /^\/batch\/?$/;
 
 const BatchElementSchema = z.object({
   method: z.enum(["GET", "POST", "PUT", "DELETE"]),
@@ -101,9 +102,13 @@ function routableUrl(path: string, c: Context<ParseEnv>): URL {
   const url = new URL(`${new URL(c.req.url).origin}${path}`);
   const basePath = c.req.header(BASE_PATH_HEADER) ?? "";
   if (url.pathname.startsWith(`${basePath}/`)) {
-    url.pathname = url.pathname.slice(basePath.length);
+    const stripped = url.pathname.slice(basePath.length);
+    // ベースパスが `/classes` などと重なる場合は、省いたパスとして扱えるよう残す
+    if (ROUTABLE_PATH.test(stripped) || BATCH_PATH.test(stripped)) {
+      url.pathname = stripped;
+    }
   }
-  if (/^\/batch\/?$/.test(url.pathname)) {
+  if (BATCH_PATH.test(url.pathname)) {
     throw invalidJson("Nested batch requests are not allowed.");
   }
   if (!ROUTABLE_PATH.test(url.pathname)) {
