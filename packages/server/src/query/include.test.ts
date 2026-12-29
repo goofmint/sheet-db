@@ -1,4 +1,5 @@
 import { env as testEnv } from "cloudflare:workers";
+import { drizzle } from "drizzle-orm/d1";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "../acl/index.ts";
 import {
@@ -7,7 +8,7 @@ import {
   replaceSheetCache,
 } from "../cache/index.ts";
 import { createDb } from "../db/index.ts";
-import { cacheRows, cacheSheets } from "../db/schema.ts";
+import * as schema from "../db/schema.ts";
 import { invalidClassName } from "../errors/index.ts";
 import { SheetsApiError } from "../sheets/index.ts";
 import {
@@ -83,8 +84,8 @@ async function include(
 }
 
 beforeEach(async () => {
-  await db.delete(cacheRows);
-  await db.delete(cacheSheets);
+  await db.delete(schema.cacheRows);
+  await db.delete(schema.cacheSheets);
   getSheetsClient.mockReset().mockRejectedValue(new Error("unexpected"));
   await seed("Author", {
     ann: {
@@ -335,6 +336,52 @@ describe("応答の大きさの上限", () => {
       "Pointer",
       "Object",
     ]);
+  });
+});
+
+describe("読み取る量の上限", () => {
+  // 1 行で上限の 1/10 近くになる大きさ
+  const text = "a".repeat(MAX_INCLUDE_CHARS / 10 - 1000);
+  const ids = Array.from({ length: 30 }, (_, i) => `row${String(i)}`);
+  const items = ids.map((id) => pointer("Wide", id));
+
+  /** 展開しながら、1 回の検索で D1 から読む `Wide` の行数を記録する。 */
+  async function run() {
+    const reads: number[] = [];
+    const logged = drizzle(testEnv.DB, {
+      schema,
+      logger: {
+        logQuery: (query, params) => {
+          if (!query.includes('"public_read"')) return;
+          reads.push(ids.filter((id) => params.includes(id)).length);
+        },
+      },
+    });
+    const result: Record<string, unknown> = { items };
+    await includePointers([result], ["items"], {
+      cacheCtx: { ...cacheCtx, db: logged },
+      principal: anonymous,
+      sheetNameOf,
+    });
+    const types = (result.items as { __type: string }[]).map((i) => i.__type);
+    return { reads, expanded: types.filter((t) => t === "Object").length };
+  }
+
+  it("収まらない行は読まない", async () => {
+    await seed("Wide", Object.fromEntries(ids.map((id) => [id, { text }])));
+
+    expect(await run()).toEqual({ reads: [10], expanded: 10 });
+  });
+
+  it("読み取れない行は上限に数えず、分けて読み進める", async () => {
+    await seed(
+      "Wide",
+      Object.fromEntries(
+        ids.map((id, i) => [id, { text, _public_read: i >= 20 }]),
+      ),
+    );
+
+    expect(await run()).toEqual({ reads: [10, 10, 10], expanded: 10 });
   });
 });
 

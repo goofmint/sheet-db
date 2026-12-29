@@ -12,6 +12,7 @@ import {
 import {
   type CacheContext,
   ensureSheetCache,
+  getCacheRowSizes,
   queryCacheRows,
 } from "../cache/index.ts";
 import { cacheRows } from "../db/schema.ts";
@@ -115,23 +116,49 @@ function pointerFields(object: ParseObject, tree: IncludeTree): PointerField[] {
     .map(([name, children]) => ({ object, name, children }));
 }
 
+/** 件数と大きさの上限に収まるよう、`ids` の先頭から 1 回に読む分を取り出す。 */
+function takeBatch(
+  ids: string[],
+  sizes: ReadonlyMap<string, number>,
+  maxChars: number,
+): string[] {
+  const batch: string[] = [];
+  let chars = 0;
+  while (batch.length < MAX_IDS_PER_QUERY) {
+    const id = ids[0];
+    if (id === undefined) break;
+    const size = sizes.get(id);
+    // 存在しない行と、1 行だけで上限を超える行は読まない
+    if (size !== undefined && size <= maxChars) {
+      if (chars + size > maxChars) break;
+      batch.push(id);
+      chars += size;
+    }
+    ids.shift();
+  }
+  return batch;
+}
+
 /**
  * 行を読み、読み取れるものだけを展開後の形にして `targets` に加える。
- * 大きい行が多くてもメモリを使い切らないよう、`maxChars` に収まらない行は保持しない。
- * 残りの文字数を返す。
+ * 大きい行が多くてもメモリを使い切らないよう、先に行の大きさを調べ、
+ * `maxChars` に収まる分ずつ読む。収まらない行は保持しない。残りの文字数を返す。
  */
 async function loadTargets(
-  { cacheCtx, principal }: IncludeContext,
+  { cacheCtx: { db }, principal }: IncludeContext,
   className: string,
   sheetName: string,
   objectIds: readonly string[],
   targets: Map<string, Target>,
   maxChars: number,
 ): Promise<number> {
+  const sizes = await getCacheRowSizes(db, sheetName, objectIds);
+  const pending = [...objectIds];
   let remaining = maxChars;
-  for (let i = 0; i < objectIds.length; i += MAX_IDS_PER_QUERY) {
-    const ids = objectIds.slice(i, i + MAX_IDS_PER_QUERY);
-    const rows = await queryCacheRows(cacheCtx.db, sheetName, {
+  for (;;) {
+    const ids = takeBatch(pending, sizes, remaining);
+    if (ids.length === 0) return remaining;
+    const rows = await queryCacheRows(db, sheetName, {
       where: inArray(cacheRows.objectId, ids),
     });
     for (const row of rows) {
@@ -152,7 +179,6 @@ async function loadTargets(
       targets.set(objectId, { object, chars });
     }
   }
-  return remaining;
 }
 
 /**
