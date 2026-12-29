@@ -115,7 +115,7 @@ describe("各ステップの質問", () => {
       SETUP_STEPS,
       context({
         prompter: fake.prompter,
-        answers: { projectName: "App", cacheTtlSeconds: "10" },
+        answers: { projectName: "App", cacheTtlSeconds: "100" },
       }),
     );
     expect(fake.questions).toHaveLength(13);
@@ -132,7 +132,7 @@ describe("各ステップの質問", () => {
       "key",
       "1",
       "",
-      "5",
+      "75",
       true,
       true,
       "",
@@ -148,7 +148,7 @@ describe("各ステップの質問", () => {
         customDomain: "old.example.com",
         settings: {
           storage_provider: "google_drive",
-          cache_ttl_seconds: 5,
+          cache_ttl_seconds: 75,
           allow_create_sheet_via_api: false,
         },
         secrets: [],
@@ -165,7 +165,7 @@ describe("各ステップの質問", () => {
       undefined,
       undefined,
       "",
-      "5",
+      "75",
       false,
       true,
       "",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
-import type { SheetDbConfig } from "../config/schema.ts";
+import { CACHE_TTL_MESSAGE, type SheetDbConfig } from "../config/schema.ts";
 import { settingsStep } from "./settings.ts";
 import type { SetupContext } from "./step.ts";
 
@@ -82,7 +82,8 @@ describe("settingsStep（対話）", () => {
       "",
       "client",
       "1.5",
-      "99999999999999999999",
+      "59",
+      "86401",
       "60",
       true,
       true,
@@ -94,7 +95,10 @@ describe("settingsStep（対話）", () => {
       "https://example.com/parse",
       false,
     ]);
-    expect(fake.rejected).toHaveLength(7);
+    expect(fake.rejected).toHaveLength(8);
+    expect(
+      fake.rejected.filter((reason) => reason === CACHE_TTL_MESSAGE),
+    ).toHaveLength(3);
     expect(fake.rejected.join()).not.toContain("dummy");
   });
 });

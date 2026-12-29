@@ -2,6 +2,7 @@ import { CONFIG_DEFAULTS } from "@sheetdb/shared";
 import { z } from "zod";
 import {
   appNameSchema,
+  CACHE_TTL_MESSAGE,
   auth0DomainSchema,
   cacheTtlSecondsSchema,
   emailFromSchema,
@@ -16,7 +17,7 @@ import type { SetupContext, SetupStep } from "./step.ts";
 const ttlAnswerSchema = z
   .string()
   .trim()
-  .regex(/^\d+$/, "キャッシュ TTL は 0 以上の整数にしてください")
+  .regex(/^\d+$/, CACHE_TTL_MESSAGE)
   .transform(Number)
   .pipe(cacheTtlSecondsSchema);
 

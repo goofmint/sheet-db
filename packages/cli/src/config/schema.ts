@@ -1,4 +1,5 @@
 import {
+  CACHE_TTL_SECONDS_RANGE,
   SECRET_NAMES,
   STORAGE_PROVIDERS,
   type ConfigKey,
@@ -44,9 +45,13 @@ export const auth0DomainSchema = hostnameSchema(
 
 export const storageProviderSchema = z.enum(STORAGE_PROVIDERS);
 
+const { min: TTL_MIN, max: TTL_MAX } = CACHE_TTL_SECONDS_RANGE;
+export const CACHE_TTL_MESSAGE = `キャッシュ TTL は ${TTL_MIN}〜${TTL_MAX} の整数にしてください`;
+
 export const cacheTtlSecondsSchema = z
-  .int("キャッシュ TTL は 0 以上の整数にしてください")
-  .min(0, "キャッシュ TTL は 0 以上の整数にしてください");
+  .int(CACHE_TTL_MESSAGE)
+  .min(TTL_MIN, CACHE_TTL_MESSAGE)
+  .max(TTL_MAX, CACHE_TTL_MESSAGE);
 
 export const textSchema = z.string().trim().min(1, "空文字は指定できません");
 
