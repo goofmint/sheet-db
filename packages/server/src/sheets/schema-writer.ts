@@ -50,17 +50,19 @@ export interface AddColumnsOptions extends NameOptions {
   allowAdd: boolean;
 }
 
-/** 新しく作るシートの名前を検証する。使えなければ 103。 */
-export function assertSheetName(
+/** シート名として使えるかを返す。`_` 始まりは `system` を指定したときだけ使える。 */
+export function isValidSheetName(
   name: string,
   { system = false }: NameOptions = {},
-): void {
-  if (
-    !sheetNameSchema.safeParse(name).success ||
-    (!system && name.startsWith("_"))
-  ) {
-    throw invalidClassName();
-  }
+): boolean {
+  return (
+    sheetNameSchema.safeParse(name).success && (system || !name.startsWith("_"))
+  );
+}
+
+/** 新しく作るシートの名前を検証する。使えなければ 103。 */
+export function assertSheetName(name: string, options?: NameOptions): void {
+  if (!isValidSheetName(name, options)) throw invalidClassName();
 }
 
 /** 新しく追加するカラムの名前を検証する。使えなければ 105。 */

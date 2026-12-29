@@ -101,6 +101,38 @@ describe("値の読み書き", () => {
     expect(await client.getValues("Posts!A1:B2")).toEqual([]);
   });
 
+  it("batchGetValues は 40 個ずつに分けて読み、指定した順に返す", async () => {
+    const ranges = Array.from({ length: 41 }, (_, i) => `'S${i}'!1:2`);
+    const { client, fetchFn } = setup(
+      ok({ valueRanges: ranges.slice(0, 40).map((r) => ({ values: [[r]] })) }),
+      ok({ valueRanges: [{ range: "S40!A1:Z2" }] }),
+    );
+
+    expect(await client.batchGetValues(ranges)).toEqual([
+      ...ranges.slice(0, 40).map((r) => [[r]]),
+      [],
+    ]);
+    const urls = fetchFn.mock.calls.map(([input]) => new URL(input as string));
+    expect(urls.map((url) => url.searchParams.getAll("ranges"))).toEqual([
+      ranges.slice(0, 40),
+      ranges.slice(40),
+    ]);
+    expect(urls[0]?.origin + (urls[0]?.pathname ?? "")).toBe(
+      `${BASE}/values:batchGet`,
+    );
+    expect(urls[0]?.searchParams.get("valueRenderOption")).toBe(
+      "UNFORMATTED_VALUE",
+    );
+  });
+
+  it("batchGetValues は範囲が無ければ要求せず、数の違う応答は拒否する", async () => {
+    const { client, fetchFn } = setup(ok({ valueRanges: [] }));
+    expect(await client.batchGetValues([])).toEqual([]);
+    expect(fetchFn).not.toHaveBeenCalled();
+    const error = await catchError(client.batchGetValues(["'A'!1:2"]));
+    expect(error.reason).toBe("invalid_response");
+  });
+
   it("getSheetValues はシート名を必ず囲んで全体を取得する", async () => {
     const { client, sent } = setup(ok({ values: [["objectId"]] }));
 

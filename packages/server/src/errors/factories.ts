@@ -17,6 +17,8 @@ export const invalidQuery = factory(PARSE_ERROR_CODES.InvalidQuery);
 export const invalidClassName = factory(PARSE_ERROR_CODES.InvalidClassName);
 /** 105 */
 export const invalidKeyName = factory(PARSE_ERROR_CODES.InvalidKeyName);
+/** 107: バッチの件数やパスの誤り。 */
+export const invalidJson = factory(PARSE_ERROR_CODES.InvalidJson);
 /** 111 */
 export const incorrectType = factory(PARSE_ERROR_CODES.IncorrectType);
 /** 119: 権限なし、未対応の操作。 */
@@ -36,6 +38,8 @@ export const sheetCreationDisabled = factory(
 );
 /** 142 */
 export const validationError = factory(PARSE_ERROR_CODES.ValidationError);
+/** 153 */
+export const fileDeleteError = factory(PARSE_ERROR_CODES.FileDeleteError);
 /** 200 */
 export const usernameMissing = factory(PARSE_ERROR_CODES.UsernameMissing);
 /** 201 */

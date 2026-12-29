@@ -44,6 +44,10 @@ const TAGS: Readonly<Record<string, string>> = {
   batch: "Batch",
   _sheetdb: "System",
   health: "System",
+  functions: "Unsupported",
+  jobs: "Unsupported",
+  push: "Unsupported",
+  installations: "Unsupported",
 };
 
 const METHODS = ["get", "post", "put", "delete"] as const;

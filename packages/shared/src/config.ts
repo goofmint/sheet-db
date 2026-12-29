@@ -55,6 +55,9 @@ export const CONFIG_DEFAULTS = {
 } as const satisfies Partial<ConfigValueTypes>;
 export type ConfigKeyWithDefault = keyof typeof CONFIG_DEFAULTS;
 
+/** `cache_ttl_seconds` に設定できる範囲（設計 §8.3）。 */
+export const CACHE_TTL_SECONDS_RANGE = { min: 60, max: 86_400 } as const;
+
 /** 文字列以外の値を取る設定の型。 */
 interface NonStringConfigValues {
   cache_ttl_seconds: number;
