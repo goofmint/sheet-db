@@ -11,6 +11,7 @@ import { parseCors } from "./middleware/cors.ts";
 import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { BASE_PATH_HEADER, PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { unsupported } from "./routes/unsupported.ts";
 import { auth } from "./routes/auth.ts";
 import { createBatch } from "./routes/batch.ts";
 import { cache } from "./routes/cache.ts";
@@ -49,6 +50,7 @@ export function createParseApi() {
   );
   api.route("/", emailPages);
   api.use(parseAuth);
+  api.route("/", unsupported);
   api.route("/", auth);
   api.route("/", usersCrud);
   api.route("/", email);

@@ -549,6 +549,11 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
 
+- `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
+- HTTP ステータスは 400、メッセージは `<機能名> is not supported by SheetDB` とする。機能名は固定で、リクエストの内容は含めない。
+- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと下位のパス（`/push` を除く）も、実際には同じエラーで拒否する。
+- §4.1 のヘッダーの検証を先に行う。App ID やマスターキーが一致しなければ 403。
+
 ### 4.3 クエリ
 
 - `where` は D1 の `cache_rows.data` に対して `json_extract` を用いた SQL に変換する。
