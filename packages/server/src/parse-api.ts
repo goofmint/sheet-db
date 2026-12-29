@@ -1,5 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context, ExecutionContext } from "hono";
+import { getPath } from "hono/utils/url";
 import type { AppEnv } from "./env.ts";
 import {
   handleError,
@@ -27,6 +28,23 @@ import { users } from "./routes/users.ts";
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
 
+/** 専用のエンドポイントで処理する組み込みクラス（設計 §4.2）。 */
+const BUILT_IN_CLASS_PATHS: Readonly<Record<string, string>> = {
+  _User: "/users",
+  _Role: "/roles",
+};
+
+/**
+ * ルートの選択に使うパスを返す。`/classes/_User` と `/classes/_Role` の配下は、
+ * `/users` と `/roles` の同じ位置のパスとして扱う。
+ */
+function routingPath(request: Request): string {
+  return getPath(request).replace(
+    /^\/classes\/(_User|_Role)(?=\/|$)/,
+    (path, className: string) => BUILT_IN_CLASS_PATHS[className] ?? path,
+  );
+}
+
 /**
  * Parse 互換 API のルートを登録するアプリを組み立てる。
  * ルートのパスはベースパスを除いて書く（例: `/classes/:className`）。
@@ -36,7 +54,10 @@ export const DEFAULT_PARSE_BASE_PATH = "/parse";
  * この関数の中で `api.use(parseAuth)` より前に登録すること。
  */
 export function createParseApi() {
-  const api = new OpenAPIHono<ParseEnv>({ defaultHook: handleValidation });
+  const api = new OpenAPIHono<ParseEnv>({
+    defaultHook: handleValidation,
+    getPath: routingPath,
+  });
   api.onError(handleError);
   api.notFound(handleNotFound);
   api.openAPIRegistry.registerComponent(

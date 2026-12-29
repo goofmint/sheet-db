@@ -13,7 +13,7 @@ import {
 } from "../acl/index.ts";
 import { revokeUserSessions } from "../auth/index.ts";
 import { cacheContextFromHono, deleteCacheRow } from "../cache/index.ts";
-import { getSheetWriter } from "../do/index.ts";
+import { assertOperationTargets, getSheetWriter } from "../do/index.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import { revokeUserEmailTokens } from "../email/tokens.ts";
 import {
@@ -327,6 +327,7 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
     const principal = await requireOwner(c, objectId);
     const { isMaster } = principal;
 
+    const body = c.req.valid("json");
     const {
       username,
       password,
@@ -334,8 +335,9 @@ export const usersCrud = new OpenAPIHono<ParseEnv>({
       ACL: bodyAcl,
       objectId: bodyId,
       ...fields
-    } = c.req.valid("json");
+    } = body;
     assertNoReservedKeys(fields);
+    assertOperationTargets(body);
     if (bodyId !== undefined && bodyId !== objectId) {
       throw invalidKeyName("objectId cannot be changed.");
     }
