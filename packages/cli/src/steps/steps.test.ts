@@ -85,7 +85,14 @@ describe("各ステップの質問", () => {
   });
 
   it("フラグや環境変数で渡された項目は質問しない", async () => {
-    const fake = createFakePrompter(["worker", "", "s3", "id", "secret", true]);
+    const fake = createFakePrompter([
+      "worker",
+      "",
+      "google_drive",
+      "id",
+      "secret",
+      true,
+    ]);
     await runSteps(
       SETUP_STEPS,
       context({
@@ -101,7 +108,7 @@ describe("各ステップの質問", () => {
       "App",
       "app",
       "",
-      "s3",
+      "google_drive",
       "id",
       "secret",
       "5",

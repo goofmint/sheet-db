@@ -10,8 +10,9 @@ import { CancelledError } from "./errors.ts";
 
 const FILE = "sheetdb.config.json";
 
-/** `--yes` で必須になる Secret のダミー値。 */
-const SECRET_ENV = {
+/** `--yes` で必須になる項目のうち、テストの対象でないもの。 */
+const REQUIRED_ENV = {
+  SHEETDB_STORAGE_PROVIDER: "google_drive",
   SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
   SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
 };
@@ -21,7 +22,7 @@ function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
   const err: string[] = [];
   const environment: CliEnvironment = {
     cwd,
-    env: SECRET_ENV,
+    env: REQUIRED_ENV,
     isTTY: false,
     stdout: (line) => void out.push(line),
     stderr: (line) => void err.push(line),
@@ -86,7 +87,7 @@ describe("init --yes", () => {
       projectName: "My App",
       workerName: "my-app",
       settings: {
-        storage_provider: "s3",
+        storage_provider: "google_drive",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
       },
@@ -100,7 +101,7 @@ describe("init --yes", () => {
     const dir = await tempDir();
     const cli = harness(dir, {
       env: {
-        ...SECRET_ENV,
+        ...REQUIRED_ENV,
         SHEETDB_PROJECT_NAME: "env",
         SHEETDB_CUSTOM_DOMAIN: "API.example.com",
         SHEETDB_ALLOW_CREATE_SHEET: "false",
