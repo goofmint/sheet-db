@@ -50,13 +50,12 @@ describe("parseQueryParams", () => {
     expect(parse({}, 20).limit).toBe(20);
   });
 
-  it("limit=0 は count と一緒のときだけ受け付ける", () => {
+  it("limit=0 を count の有無にかかわらず受け付ける", () => {
     expect(parse({ limit: "0", count: "1" })).toMatchObject({
       limit: 0,
       count: true,
     });
-    expect(errorOf({ limit: "0" }).code).toBe(102);
-    expect(errorOf({ limit: 0, count: 0 }).code).toBe(102);
+    expect(parse({ limit: 0 })).toMatchObject({ limit: 0, count: false });
   });
 
   it.each([

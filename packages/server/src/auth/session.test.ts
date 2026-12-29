@@ -148,6 +148,18 @@ describe("失効", () => {
     expect(await getSession(db, other.token, at(NOW))).toBeDefined();
   });
 
+  it("revokeUserSessions は指定したトークンのセッションを残せる", async () => {
+    const current = await issue();
+    const old = await issue();
+    const other = await issue("user000002");
+
+    await revokeUserSessions(db, "user000001", current.token);
+
+    expect(await getSession(db, current.token, at(NOW))).toBeDefined();
+    expect(await getSession(db, old.token, at(NOW))).toBeUndefined();
+    expect(await getSession(db, other.token, at(NOW))).toBeDefined();
+  });
+
   it("purgeExpiredSessions は期限切れだけを削除して件数を返す", async () => {
     await issue("user000001", 10);
     await issue("user000001", 20);

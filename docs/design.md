@@ -61,7 +61,7 @@ sheet-db/
 │  │  │  ├ google/         Google OAuth のトークン管理（Sheets と Drive で共用）
 │  │  │  ├ sheets/         Google Sheets API クライアント、値のエンコード
 │  │  │  ├ query/          Parse where → SQL 変換
-│  │  │  ├ files/          S3 互換 / Google Drive ストレージ
+│  │  │  ├ storage/        S3 互換 / Google Drive ストレージ
 │  │  │  ├ schema/         2 行目メタデータの解析・検証・既定値適用
 │  │  │  ├ auth/           パスワード、セッション、Auth0
 │  │  │  ├ email/          メール送信（パスワードリセット、メール確認）
@@ -204,12 +204,12 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `email` | `{"type":"string","unique":true}` |
 | `emailVerified` | `{"type":"boolean"}` |
 | `_password_hash` | `{"type":"string"}` |
-| `authData` | `{"type":"object"}` |
+| `authData` | `{"type":"object","unique":true}` |
 
 - `email`: Parse と同じく省略できる。一意性は値がある行の間だけで判定する。
 - `emailVerified`: 確認メールを送ったユーザーだけ FALSE で始まり、それ以外は空欄にする。FALSE のユーザーは `verify_user_emails` が true のときにログインできない（§6.1）ため、既定値は設けない。以前の版で作ったシートの 2 行目に `"default":false` が残っていると、空欄にすべき行も FALSE になるので、手作業で外す（既存のメタデータは自動では変更しない。§2.1）。
 - `_password_hash`: `pbkdf2-sha256$<iterations>$<salt>$<hash>` 形式（詳細は §6.1）。レスポンスには含めない。`authData` だけで登録したユーザーは持たないため、必須にしない。
-- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。
+- `authData`: `{"auth0": {"id": "<sub>"}}` のような JSON。同じ `sub` のユーザーが重複しないよう、一意とする。以前の版で作ったシートの 2 行目に `"unique":true` が無ければ、手作業で加える（既存のメタデータは自動では変更しない。§2.1）。
 - 既定 ACL: 本人のみ `update` / `delete`、`_public_read` は TRUE（Parse 準拠）。
 
 ### 2.4 `_Groups`
@@ -360,7 +360,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` を置く。認証・ヘッダー不要で `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）を置く。いずれも認証・ヘッダー不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
@@ -387,7 +387,9 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
-| GET | `/health` | ヘルスチェック |
+| GET | `/health` | ヘルスチェック（ベースパス外） |
+| GET | `/docs` | API ドキュメントの画面（ベースパス外） |
+| GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
@@ -415,7 +417,17 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
 - `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
-- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+- `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
+
+検索 `GET /classes/:className` は次のように処理する。クエリの解釈は §4.3 に従う。
+
+- 200 で `{ results }` を返す。`count=1` なら `count` を加える。
+- クラス名（103）、セッション（209）、クエリパラメータと `where`（102）の順に調べてから、キャッシュを検索する。同じパラメータの重複は、これらより先に 111 とする。
+- 使えるクラス名は単体取得と同じ。存在しないクラスは、エラーにせず空の結果（`count=1` なら `count: 0`）とする。不正な `where` は、クラスが無くても 102 とする。
+- 読み取り権限の無い行は、`results` にも `count` にも含めない。
+- `_User` の検索では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
+- SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
+- `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
 
@@ -425,7 +437,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `username` が無いか空なら 200、`password` が無いか空なら 201。文字列でなければ 111。
 - `email` は省略でき、空文字列と `null` も省略として扱う。形式が不正なら 125。確認メールを送れるよう、送信時（§6.3）と同じ形式で検証する。
 - `emailVerified` には真偽値か `null`（指定なしと同じ）だけを受け付け、原子操作を含むその他の値は 111 とする。マスターキー付きの場合だけ指定でき、それ以外は 119 とする（メールの確認を回避できないようにするため）。
-- `authData` は、Auth0 連携（T6-6）を実装するまで 252 とする。
+- `authData.auth0` があれば、`username`、`password`、`email` を使わずに Auth0 で認証する（§6.2）。一致するユーザーがいれば、200 で本人向けのユーザー情報と `sessionToken` を返す。いなければ作成し、上の 201 の応答に `username` を加えて返す。空の `authData`（`{}`）と `null` は指定なしとして扱う。
 - セッショントークンが送られてきても検証しない。
 
 更新 `PUT /classes/:className/:objectId` は次のように処理する。
@@ -455,7 +467,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_User` の Pointer が指すユーザーの有無は確かめない。`_Role` の Pointer は `_Groups` のキャッシュでグループ名に直し、指すグループが無いか読み取れなければ 142 とする。
 - `POST /roles` は `name` と `ACL` を必須とし、どちらかが無ければ 142 とする。マスターキーでは `ACL` を省略できる（§3.3）。作成自体に権限は要らない（Parse Server の既定に準拠）。成功すると 201 で `objectId` と `createdAt` だけを返し、`Location` に作成したグループのパスを設定する。
 - `name` の重複は、書き込みの直列化の中で調べて 142 とする（Parse Server の 137 は使わない。§4.5）。所属グループは名前で解決するため、同じ名前のグループを作れると他のグループの権限を得られてしまう。そのため、`name` の必須と一意は、シートの 2 行目のメタデータから外されていても API で検査する。
-- `GET /roles` は `{"results": [...]}` を返し、`where`、`order`、`limit`、`skip`、`count`、`keys`、`excludeKeys` に対応する（§4.3）。読み取れないグループは、結果にも `count` にも含めない。`where` の `users` と `roles` には Pointer も指定できる。`include` は無視し、サブクエリは T5-8 まで 102 とする。
+- `GET /roles` は `{"results": [...]}` を返し、`/classes` の検索と同じパラメータに対応する（§4.3）。読み取れないグループは、結果にも `count` にも含めない。`where` の `users` と `roles` には Pointer も指定できる。`include` は独自のフィールドの Pointer だけを展開し、文字列の配列である `users` と `roles` は展開しない。サブクエリの中で `_Role` を対象にするときは、読み替えを行わないため、`where` にカラム名（`groups`）と保存形式の値を使う。
 - `/roles/:objectId` で調べる順序と 101 の扱いは `/classes` と同じで、権限は GET が `read`、PUT が `update`、DELETE が `delete` で判定する。PUT は、SDK が持つ Relation を配列で上書きしないよう、操作の結果を含めず `updatedAt` だけを返す。
 
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
@@ -465,6 +477,36 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `/users/me`: 本人向けのユーザー情報に、送られたトークンを `sessionToken` として加えて返す（Parse 準拠）。本人の行なので ACL は評価しない。ユーザーが `_Users` に存在しなければ 209。
 - `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
 - `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
+
+ユーザーの一覧と、`/users/:objectId` は次のように処理する。ここに無い点は `/classes` の対応する操作と同じで、`_Users` の ACL を適用する。
+
+- 一覧 `GET /users`: `GET /classes/:className`（上記）と同じ処理で `_Users` を検索する。`where` と `order` の `email` と `authData` の制限、応答での除外も同じ。
+- 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。`include` も使える。
+- 更新と削除は、本人のセッションかマスターキーを必要とする。それ以外は、ACL で許可されていても 206 とする（Parse 準拠）。行を探す前に判定し、ユーザーの有無を明かさない。本人でも、ACL の `update` / `delete` が無ければ 101 とする。
+- 更新 `PUT /users/:objectId`: `{ updatedAt }` と、原子操作を適用したフィールドの値を返す。`password`、`username`、`email` を変えたときの処理は §6.1 と §6.3 を参照。
+  - `username` が空文字列か `null` なら 200、`password` が空文字列か `null` なら 201。どちらも原子操作は使えない（111）。
+  - `email` の形式が不正なら 125。空文字列、`null`、`Delete` 操作なら削除する。
+  - `username` の重複は 202、`email` の重複は 203。書き込み時の `unique` の判定（§5.3 の 142）を変換するため、`_Users` の 2 行目から `unique` を外すと検出しない。
+  - `authData` はマスターキー付きの場合だけ変更でき、それ以外は空の `{}`、`null`、原子操作でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
+  - `emailVerified` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 119 とする（メールの確認を回避できないようにするため）。真偽値と `null`（空欄にする）だけを受け付け、原子操作を含むほかの値は 111 とする。
+  - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
+- 削除 `DELETE /users/:objectId`: ユーザーの全セッションとメールトークンを失効させ、行を空欄にする。セッションは、途中で作られたものを残さないよう、行の削除の前後で 2 回失効させる。行の削除後は、キャッシュからも行が消えたことを確実にする。どちらかに失敗したら内部エラーにする。後始末は行が既に無い場合も行うので、マスターキーで再送すれば（応答は 101）完了する。`_Groups` の `users` に残る objectId は取り除かない。
+
+メールの送信を依頼するエンドポイントと、メールのリンク先のページは次のように応答する。トークンの扱いは §6.3 を参照。
+
+- `/requestPasswordReset`: 200 で `{}` を返す。該当するユーザーがいなくても同じ応答とし、マスターキー付きの場合だけ 205 を返す。
+- `/verificationEmailRequest`: 200 で `{}` を返す。該当するユーザーがいなければ 205。確認済みなら送らずに 200。`verify_user_emails` が false なら、ユーザーを探さずに 119。
+- どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
+- `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
+- `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
+
+API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
+
+- `/openapi.json` には実装済みのルートだけを載せる。パスはベースパスを含まず、`servers` に設定 `public_url` を入れる。未設定なら、同じホストのベースパス（`/parse`）とする。`/health` の `servers` は `/` とする。
+- 認証のヘッダー（`X-Parse-Application-Id`、`X-Parse-Session-Token`、`X-Parse-Master-Key`、`X-Parse-REST-API-Key`）はセキュリティスキームとして定義する。ルートの `security` には固有の要件（マスターキー必須、セッション必須）だけを書き、App ID と、`require_rest_api_key` が true の場合の REST API キーは生成時に加える。
+- タグは、ルートに指定が無ければパスの先頭の要素から決める（`packages/server/src/openapi.ts`）。新しい種類のパスを追加したら、対応表にも加える。
+- `/docs` は Scalar で表示する。画面のスクリプトは jsDelivr からバージョンを固定して読み込むため、閲覧にはインターネット接続が必要になる。画面で入力したキーを外部のサービスに送らないよう、テレメトリーと AI 機能は無効にし、プロキシも設定しない。
+- 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -499,7 +541,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **`$nearSphere`**: 中心の `GeoPoint` からの距離で絞り込み、近い順に並べる。距離は、地球を球とみなしてハバーサイン公式で求める。半径は 6371 km、3958.8 マイルとする。`GeoPoint` の無い行には一致しない。
   - 上限の単位は、`$maxDistance` と `$maxDistanceInRadians` がラジアン（中心角）、`$maxDistanceInMiles` がマイル、`$maxDistanceInKilometers` がキロメートル。境界を含む。負の値、2 つ以上の同時指定、`$nearSphere` の無い指定は 102 とする。
   - 上限を省略すると、距離では絞り込まない。返す件数は他のクエリと同じく `limit`（既定 100）で決まる。
-  - `order` を同時に指定しても無視し、常に距離順とする。Parse Server の PostgreSQL 版と同じ動作で、MongoDB 版（`order` を優先）とは異なる。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
+  - `order` を同時に指定すると、距離順ではなく `order` の順に並べる（Parse のガイドに準拠）。距離による絞り込みは、どちらでも行う。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
   - 並び順を 1 つに決めるため、`where` 全体で 1 回だけ使える。`$and` の中には書けるが、`$or` / `$nor` の中では 102 とする。並べ替えの要らない絞り込みには `$geoWithin.$centerSphere` を使う。
 - **`$geoWithin.$centerSphere`**: `[中心, 半径（ラジアン）]`。境界を含む。並び順は変えない。
 - **`$geoWithin.$polygon`**: 3 つ以上の頂点の配列。辺と頂点を含む。始点を最後に繰り返しても、繰り返さなくてもよい。経度を x、緯度を y とする平面上の図形として判定するため、`$box` と同じく日付変更線をまたがない。またぐ範囲は 2 つに分けて `$or` で指定する。`Polygon` 型の値（`{"__type":"Polygon"}`）での指定は 102 とする。
@@ -520,11 +562,21 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 `where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
 
 - **`order`**: カンマ区切りで 10 個まで。`-` を付けると降順になる。フィールド名の規則は `where` と同じで、`_` 始まりは並び順から値を推測できるため 102 とする。`$` 始まり（`$score` など）も 102 とする。`Date` は日時の順に並べる。型が混在するときは、値なし、数値と真偽値（`false` は 0、`true` は 1）、文字列の順とする。値の無いフィールドと `null` は区別せず、昇順では先頭、降順では末尾に置く。同順の行は、昇順・降順のどちらでも行番号順とする。
-- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` は件数だけを取得する指定として `count=1` のときに限り受け付け、`results` を空の配列にする。`count` が無ければ 102 とする。
+- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` なら `results` を空の配列にする（Parse 準拠）。`count=1` と組み合わせると、件数だけを取得できる。
 - **`skip`**: 省略時は 0。
 - **`count`**: `1` か `true` なら、`skip` / `limit` を適用する前の件数を `count` として返す。`0` か `false` なら省略と同じ。行と件数は 1 つの D1 バッチで読み、食い違わないようにする。
 - **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
 - **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする。それ以外の知らないパラメータは無視する。
+
+`include` による Pointer の展開は `packages/server/src/query/include.ts` に集約し、次の取り決めに従う。
+
+- **パス**: `author.company` のように、展開した先の Pointer もドット区切りで指定できる。`author.company` は `author` の指定を兼ねる。1 つのパスは 3 段までとし、超えたものと、空の名前を含むもの（`a..b`）は 102 とする。Parse Server の既定には段数の上限が無いが、1 リクエストで読むシートと行の数を抑えるために設ける。
+- **対象**: Pointer と、配列の要素の Pointer を展開する。存在しないフィールドと Pointer 以外の値は、エラーにせずそのまま返す。オブジェクトの中の Pointer と、すべてを展開する `*` には対応しない。
+- **展開後の形**: 参照先の応答（§4.2）に `"__type": "Object"` と `className` を加える。`className` は Pointer の値（`_User` など）をそのまま使う。
+- **権限**: 参照先の行ごとに読み取り権限を評価する。読み取れない行、存在しない行やシート、使えないクラス名への参照、後述の上限を超えた参照は、区別せずに Pointer のまま返す。`_Users` の行には §4.2 の規則を適用する。
+- **読み取り**: 1 段ごとに参照先をクラス別にまとめ、キャッシュを用意（§5.2）してから、1 文あたり 90 件までの `objectId` で検索する。キャッシュを用意できなければ（Sheets API の障害など）、リクエスト全体をエラーにする。読むシートは、すべての段を合わせて 1 リクエストあたり 10 種類までとし、参照が現れた順に数える。存在しないシートはキャッシュされず、参照のたびに Sheets API を呼ぶため、行の内容によってクォータ（§5.4）を使い切られないようにする。
+- **応答の大きさ**: 1 リクエストで展開して加える参照先は、JSON にした文字数の合計で 1,000 万文字までとする。同じ参照先も展開するたびに数え、浅い段から順に、残りに収まるものだけを展開する。参照先を読む前に行の大きさを調べ、残りに収まらない行は読まない。残りの行も、合計が残りに収まる分ずつ読む。読む前の判定には応答から除くフィールド（`authData` など）の大きさも含み、同じ段の参照先は重複を除いて先に読むため、上限の近くでは、応答に収まる参照も Pointer のまま残ることがある。Pointer の配列を重ねると、少ない行からでも応答が Workers のメモリの上限（128 MB）を超えうるため。
+- **`keys` / `excludeKeys`**: 展開の前に、最上位のオブジェクトだけに適用する。`keys` に含まれない Pointer は展開しない。展開したオブジェクトのフィールドは絞り込まない。
 
 ### 4.4 原子操作
 
@@ -740,7 +792,13 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - シートの直接編集で値が重複していれば、行番号の小さい行を使う。
 - ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
 - 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- セッションの発行後に行を読み直し、照合の間にパスワードの変更かユーザーの削除が済んでいれば、発行したセッションを取り消して 101 とする。変更時の失効処理より後に発行されたセッションが残らないようにするため。
 - ログイン時の再ハッシュは行わない。
+
+パスワードの変更（`PUT /users/:objectId`）:
+
+- 再ハッシュして `_password_hash` だけに保存し、平文は保存も応答もしない。
+- 書き込みに成功した後、そのユーザーのセッションを、変更に使ったものを除いて失効させる。マスターキーで変えた場合は全セッションを失効させる。発行済みのパスワードリセット用トークンも失効させる。
 
 セッションの扱い:
 
@@ -767,6 +825,31 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - サーバーは Auth0 ドメインの JWKS で JWT を検証し、`sub` が一致する `_Users` 行があればログイン、無ければ作成（`username` は `auth0|...` などの `sub`、`email` はトークンから）。
 - Auth0 は任意設定（`auth0_domain`、`auth0_client_id`）。未設定なら 252（UnsupportedService）を返す。
 
+設定:
+
+- `auth0_domain` はスキームやパスを含まないホスト名（例 `tenant.us.auth0.com`、カスタムドメインも可）、`auth0_client_id` はクライアントが使う Auth0 アプリケーションの Client ID とする。ID トークンの `aud` は Client ID なので、Auth0 の API（audience）の登録は不要。サーバーは Auth0 のコールバックを受けず、クライアントシークレットも使わない。
+- どちらか一方でも未設定なら 252。`auth0` 以外のプロバイダーが `authData` に含まれていても、無視せずに 252 とする。
+- 照合に使うのは `sub` だけで、発行元は保存しない。別のテナントに切り替えるときは、既存のユーザーの移行が必要になる。
+
+トークンの検証（`packages/server/src/auth/auth0.ts`）:
+
+- 署名は RS256 だけを受け付ける。`iss` は `https://<auth0_domain>/` と完全に一致し、`aud` に Client ID を含むこと。`azp` があれば Client ID と一致すること、`aud` が複数なら `azp` があることも必須とする。
+- `exp` と `iat` は必須、`nbf` は任意とし、時計のずれを 60 秒まで許容する。`sub` は `authData.auth0.id` と一致すること。`nonce` はサーバーが発行していないため検証しない。
+- 不正なトークンは、理由によらず同じ 101（`Auth0 auth is invalid for this user.`、HTTP 404）とする。
+- JWKS（`https://<auth0_domain>/.well-known/jwks.json`）は isolate 内に 1 時間保持する。未知の `kid` のトークンが届いたら 1 回だけ取得し直す。ただし、でたらめな `kid` で通信を増やされないよう、前回の取得（失敗を含む）から 30 秒未満なら取得しない。取得中の Promise はリクエスト間で共有できないため、同時に届いたリクエストはそれぞれ取得することがある。この間隔は有効な鍵を保持している間だけ適用し、鍵が無いか期限切れなら、一時的な障害から早く復旧できるようリクエストごとに取得を試みる。リダイレクトには従わない。
+- JWKS を取得できなければ、期限切れの鍵は使わず、内部エラー（コード 1、HTTP 500）にする。
+
+ログインと作成（`packages/server/src/users/auth0.ts`）:
+
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。セッションの発行後にユーザーを探し直し、途中で削除されていれば、セッションを取り消して 101 とする。
+- 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。マスターキー付きの `emailVerified` も使わない。確認メールは送らず、常にセッションを発行する。
+- ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
+- `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
+- `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
+- 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
+- `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路と、マスターキー付きの `PUT /users/:objectId`（§4.2）だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
+
 ### 6.3 パスワードリセット・メール確認
 
 - メール送信は `EmailProvider` インターフェース（`send({to, subject, text, html})`）で抽象化し、既定実装は Cloudflare Email Service（Workers の送信バインディング）。設定 `email_from`、`app_name`、`public_url` を使う。
@@ -778,15 +861,36 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
-- 確認メールのトークンの有効期限も 1 時間とする。リンクは `<public_url>/apps/:appId/verify_email?token=…` で、`public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。`app_name` が未設定なら、本文では `SheetDB` とする。
+- `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
+  - 前と同じ値なら何もせず、`email` も書き込まない（同時に変更された別のアドレスを戻さないため）。ただし、マスターキーで `emailVerified` の TRUE を同時に指定した場合は、別のアドレスが確認済みにならないよう、必ず組で書き込む。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
+  - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで TRUE を同時に指定すれば、確認済みとして保存し、メールを送らない。
+  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
 - サインアップの確認メールは、行を作成した後に `waitUntil` で送る。`public_url` の未設定や送信の失敗はログに残すだけで、サインアップは成功として応答する。ユーザーは `POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
+
+リンクとメールの送信:
+
+- `public_url` には API のベースパスまで（例 `https://example.com/parse`）を設定する。確認メールのトークンの有効期限も 1 時間とする。`app_name` が未設定なら、本文では `SheetDB` とする。
+- トークンの発行とメールの送信は、応答の後に `waitUntil` で行う。応答時間や送信の失敗から、登録の有無を推測されないようにするため。設定の不足や送信の失敗はログにだけ残す。
+- 新しいリンクを送るときは、同じユーザーと種別の古いトークンを失効させる。失効と発行は 1 つの D1 バッチで行うため、同時に依頼されても、使えるのは最後に発行したリンクだけになる。
+- `POST /verificationEmailRequest` の 205 からは登録の有無が分かる。Parse との互換を優先し、サインアップの 203 でも同じことが分かるため許容する。避けたい場合は `verify_user_emails` を false にする（サインアップの 203 は残る）。
+
+リンク先のページ:
+
+- 新しいパスワードは 8 文字以上とする。トークンを消費する前に検証し、短ければ同じトークンでフォームを再表示する。サインアップには最小の長さを設けない（Parse 準拠）。
+- 再設定は、`_Users` のキャッシュの確認（未取得なら取り込む）→ 全セッションの失効 → トークンの消費 → `_password_hash` の書き込み → 全セッションと残りのリセットトークンの失効、の順に行う。取り込みか最初の失効に失敗したら何も変えず、同じリンクでやり直せる。書き込みの後にも失効させるのは、途中で古いパスワードによって作られたセッションを残さないため。書き込みに失敗した場合もトークンは戻さず、メールの再送を求める。
+- 再設定とメールの確認、`PUT /users/:objectId` での `password` と `email` の変更（`email` の削除を除く）、`emailVerified` を FALSE にする変更では、書き込みの後に、新しい値がキャッシュに反映されたことを確かめる（§5.3 のとおり、反映の失敗は書き込みの失敗にならないため）。反映されていなければ、そのユーザーの行をキャッシュから除き、`_Users` を期限切れにして次の読み取りで取得し直させる。取得し直すまで、そのユーザーはログインできない。反映の有無にかかわらず `last_write_at` を記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。再設定で先に取り込んでおくのは（`PUT` では権限の判定のときに取り込む）、未取得のシートの初回の取得が、書き込みと競合しても古い内容を期限切れとして保存するため。
+- `verify_user_emails` を false にした後も、送信済みの確認リンクは受け付ける。
+- 確認用のトークンには宛先のアドレスを記録し、ユーザーの現在の `email` と完全に一致する場合だけ `emailVerified` を TRUE にする。変更前のアドレスに送ったリンクで、新しいアドレスが確認済みになるのを防ぐため。一致しない場合と、宛先の記録が無い場合（カラムの追加前に発行したトークン）は 410 とする。照合は `SheetWriter` の直列化の中で、シートの最新の行に対して行う（`updateRow` の `expected`）。
+- リセット用のトークンにも宛先を記録し、パスワードを書き込むときに同じ方法で照合する。`email` の変更（`PUT /users/:objectId`）では両種別のトークンを失効させるが、それと同時に依頼されたリンクが残りうるため。宛先の記録が無いトークン（この照合の導入前に発行したもの）は照合しない。
+- 差し込む値はすべてエスケープする。応答には `Content-Security-Policy`（スクリプトと外部リソース、フレームへの埋め込みを禁止）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer` を付け、トークンの漏えいを防ぐ。
 
 ```sql
 CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
+  email          TEXT,                        -- リンクの宛先
   expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```
@@ -807,14 +911,25 @@ CREATE TABLE email_tokens (
 
 ## 7. ファイル
 
-ストレージは `StorageProvider` インターフェース（`put` / `get` / `delete` / `publicUrl`）で抽象化し、設定 `storage_provider` で切り替える。
+ストレージは `StorageProvider` インターフェース（`packages/server/src/storage/`）で抽象化し、設定 `storage_provider` で切り替える。
+
+| 操作 | 内容 |
+|---|---|
+| `put(key, body, { contentType, size })` | 本文（ストリームまたはバイト列）を保存し、配信 URL を `{ url }` で返す。`size` は本文の正確なバイト数 |
+| `delete(key)` | 削除する。既に存在しない場合も成功として扱う |
+| `publicUrl(key)` | 通信せずに配信 URL を組み立てる |
+
+- `key` はハッシュ名（`_Files` の `name` / `storageKey`）。配信はストレージ直結のみなので、本文を読み出す操作は持たない。
+- 失敗は `StorageError`（`code` で分類）で表す。設定の不足は `not_configured`。鍵・署名・ファイル名・保存先の生の応答はエラーに含めない。
+
+保存先:
 
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
 共通の流れ:
 
-- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
+- `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。

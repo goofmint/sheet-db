@@ -31,9 +31,12 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { isValidObjectId } from "../parse/index.ts";
 import {
+  assertInclude,
   compileWhere,
   executeQuery,
+  includePointers,
   parseQueryParams,
+  rewriteSubqueries,
 } from "../query/index.ts";
 import {
   DEFAULT_ROLE_ACL,
@@ -48,6 +51,7 @@ import {
   assertSameObjectId,
   parseCustomObjectId,
 } from "./_fields.ts";
+import { FindObjectsQuerySchema, sheetNameOf } from "./classes.ts";
 
 // 形式の誤りは 142 ではなく Parse と同じ 101 にするため、ハンドラで検証する
 const RoleParamsSchema = z.object({
@@ -62,23 +66,11 @@ const selectionShape = {
   excludeKeys: z.string().optional().openapi({
     description: "除くフィールド（カンマ区切り）。`keys` より優先する",
   }),
-};
-
-// 値は `parseQueryParams()` で検証し、不正なら 102 にする
-const ListRolesQuerySchema = z.looseObject({
-  where: z.string().optional().openapi({
+  include: z.string().optional().openapi({
     description:
-      "検索条件の JSON。`users` と `roles` には、保存形式の値のほか Pointer も指定できる",
-    example: '{"name":"editors"}',
+      "展開する Pointer（カンマ区切り）。`users` と `roles` は文字列の配列なので展開しない",
   }),
-  order: z.string().optional().openapi({ example: "-createdAt" }),
-  limit: z.string().optional().openapi({ example: "100" }),
-  skip: z.string().optional().openapi({ example: "0" }),
-  count: z.string().optional().openapi({
-    description: "`1` なら、条件に一致する件数を `count` で返す",
-  }),
-  ...selectionShape,
-});
+};
 
 const RoleSchema = z
   .looseObject({
@@ -168,7 +160,7 @@ const listRolesRoute = createRoute({
   path: "/roles",
   summary: "グループの検索",
   description: "読み取り権限の無いグループは、結果にも件数にも含めない。",
-  request: { query: ListRolesQuerySchema },
+  request: { query: FindObjectsQuerySchema },
   responses: {
     200: {
       description: "条件に一致したグループ",
@@ -249,8 +241,11 @@ const deleteRoleRoute = createRoute({
 });
 
 /** シートを直接編集した行には型の合わない値もありうるため、検証せずに返す。 */
-const toResponse = (row: CacheRow, options: ToParseObjectOptions) =>
-  roleToParseObject(row, options) as z.output<typeof RoleSchema>;
+const toResponse = (
+  row: CacheRow,
+  { keys, excludeKeys }: Pick<ToParseObjectOptions, "keys" | "excludeKeys">,
+) =>
+  roleToParseObject(row, { keys, excludeKeys }) as z.output<typeof RoleSchema>;
 
 /** 権限のある行を返す。形式の誤った objectId、行が無い場合、権限が無い場合はすべて 101。 */
 async function requireRole(
@@ -323,42 +318,48 @@ roles.openapi(createRoleRoute, async (c) => {
 roles.openapi(listRolesRoute, async (c) => {
   const principal = await principalFromContext(c);
   const ctx = cacheContextFromHono(c);
-  const params = parseQueryParams(c.req.valid("query"), {
-    limitMax: await getConfig(ctx.db, c.env, "query_limit_max"),
+  const limitMax = await getConfig(ctx.db, c.env, "query_limit_max");
+  const params = parseQueryParams(c.req.query(), { limitMax });
+  assertInclude(params.include);
+
+  // サブクエリは Pointer に展開されるため、保存形式の値に直す前に実行する
+  const aclSql = aclReadFilterSql(principal);
+  const where = await rewriteSubqueries(params.where, {
+    cacheCtx: ctx,
+    sheetNameOf,
+    aclSqlFor: () => aclSql,
+    limitMax,
   });
-  // TODO(T5-8): `rewriteSubqueries()` を先に適用し、サブクエリに対応する
-  const compiled = compileWhere(
-    await rewriteRoleWhere(ctx, principal, params.where),
-  );
+  const compiled = compileWhere(await rewriteRoleWhere(ctx, principal, where));
   if (!(await ensureSheetCache(ctx, GROUPS_SHEET))) {
     return c.json({ results: [], ...(params.count && { count: 0 }) }, 200);
   }
-  const { results, count } = await executeQuery(
+  const { results: rows, ...rest } = await executeQuery(
     ctx.db,
     GROUPS_SHEET,
     { ...params, order: rewriteRoleOrder(params.order) },
-    {
-      aclSql: aclReadFilterSql(principal),
-      compiled,
-    },
+    { aclSql, compiled },
   );
-  const { keys, excludeKeys } = params;
-  return c.json(
-    {
-      results: results.map((row) => toResponse(row, { keys, excludeKeys })),
-      ...(count !== undefined && { count }),
-    },
-    200,
-  );
+  const results = rows.map((row) => toResponse(row, params));
+  await includePointers(results, params.include, {
+    cacheCtx: ctx,
+    principal,
+    sheetNameOf,
+  });
+  return c.json({ results, ...rest }, 200);
 });
 
 roles.openapi(getRoleRoute, async (c) => {
   const { objectId } = c.req.valid("param");
-  const { row } = await requireRole(c, objectId, "read");
-  const { keys, excludeKeys } = parseQueryParams(c.req.valid("query"), {
-    limitMax: 1,
+  const { ctx, principal, row } = await requireRole(c, objectId, "read");
+  const params = parseQueryParams(c.req.valid("query"), { limitMax: 1 });
+  const role = toResponse(row, params);
+  await includePointers([role], params.include, {
+    cacheCtx: ctx,
+    principal,
+    sheetNameOf,
   });
-  return c.json(toResponse(row, { keys, excludeKeys }), 200);
+  return c.json(role, 200);
 });
 
 roles.openapi(updateRoleRoute, async (c) => {

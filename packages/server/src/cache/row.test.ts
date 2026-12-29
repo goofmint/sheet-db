@@ -12,6 +12,7 @@ import { getCacheRow, getSheetRowsFromCache } from "./read.ts";
 import {
   applyWriteToCache,
   deleteCacheRow,
+  ensureCachedValues,
   upsertCacheRow,
   type WriteResult,
 } from "./row.ts";
@@ -201,6 +202,62 @@ describe("deleteCacheRow", () => {
       applied: false,
     });
   });
+});
+
+describe("ensureCachedValues", () => {
+  const ensure = (n: number, expected: Record<string, string | boolean>) =>
+    ensureCachedValues(db, "Todo", id(n), expected, { now: NOW });
+  const expiry = FETCHED.getTime() / 1000 + 1800;
+
+  it("値が一致する行は残し、期限を変えずに書き込み時刻を記録する", async () => {
+    await upsertCacheRow(db, "Todo", row(2, { title: "x", done: true }), {
+      now: NOW,
+    });
+
+    await ensure(2, { title: "x", done: true });
+
+    expect(await getCacheRow(db, "Todo", id(2))).toBeDefined();
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      expiresAt: expiry,
+      lastWriteAt: NOW_SECONDS,
+    });
+  });
+
+  it.each([
+    ["値が違う", 2, { title: "x" }],
+    ["一部の値が無い", 2, { title: "t2", done: true }],
+    ["行が無い", 9, { title: "x" }],
+  ])("%sなら、その行だけを除いて期限切れにする", async (_, n, expected) => {
+    const others = (await getSheetRowsFromCache(db, "Todo")).filter(
+      ({ objectId }) => objectId !== id(n),
+    );
+
+    await ensure(n, expected);
+
+    expect(await getSheetRowsFromCache(db, "Todo")).toEqual(others);
+    expect(await getCachedSheet(db, "Todo")).toMatchObject({
+      expiresAt: 0,
+      lastWriteAt: NOW_SECONDS,
+    });
+    expect((await getCachedSheet(db, "Memo"))?.expiresAt).toBe(expiry);
+  });
+});
+
+it("古い時刻の更新が後から確定しても、書き込み時刻を後退させない", async () => {
+  const earlier = new Date(NOW.getTime() - 10_000);
+  await ensureCachedValues(db, "Todo", id(1), { title: "t1" }, { now: NOW });
+
+  await ensureCachedValues(
+    db,
+    "Todo",
+    id(1),
+    { title: "t1" },
+    { now: earlier },
+  );
+  await upsertCacheRow(db, "Todo", row(1), { now: earlier });
+  await deleteCacheRow(db, "Todo", id(2), { now: earlier });
+
+  expect((await getCachedSheet(db, "Todo"))?.lastWriteAt).toBe(NOW_SECONDS);
 });
 
 describe("applyWriteToCache", () => {

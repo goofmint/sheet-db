@@ -274,9 +274,11 @@ describe("POST /users", () => {
     });
 
     expect(Object.keys(paths?.["/users"]?.post?.responses ?? {})).toEqual([
+      "200",
       "201",
       "400",
       "403",
+      "404",
       "415",
       "500",
     ]);
@@ -307,6 +309,7 @@ describe("メールの確認", () => {
     expect(token).toMatchObject({
       userObjectId: body.objectId,
       kind: "verify",
+      email,
     });
     expect(send.mock.calls[0]![0].text).toContain(token!.token);
   });

@@ -417,6 +417,37 @@ describe("GET /roles", () => {
     expect((await list({ where }, master)).names).toEqual(names);
   });
 
+  it("サブクエリで検索できる", async () => {
+    const names = async (where: unknown, headers = {}) =>
+      (await list({ where }, headers)).names;
+    const inQuery = (name: string) => ({
+      roles: { $inQuery: { className: "_Role", where: { name } } },
+    });
+
+    expect(await names(inQuery("staff"))).toEqual(["editors"]);
+    expect(await names(inQuery("hidden"))).toEqual([]);
+  });
+
+  it("include で独自のフィールドの Pointer を展開する", async () => {
+    await call("PUT", `/${EDITORS}`, {
+      body: { parent: role(STAFF), secret: role(HIDDEN) },
+      headers: master,
+    });
+    const include = "parent,secret,users";
+    const expected = {
+      parent: { __type: "Object", className: "_Role", name: "staff" },
+      // 読み取れない参照先と、文字列の配列は展開しない
+      secret: role(HIDDEN),
+      users: [ALICE],
+    };
+
+    expect(
+      (await call("GET", `/${EDITORS}?include=${include}`)).body,
+    ).toMatchObject(expected);
+    const { body } = await list({ where: { name: "editors" }, include });
+    expect(body.results).toMatchObject([expected]);
+  });
+
   it("読み取れないグループの Pointer では検索できない", async () => {
     await call("PUT", `/${STAFF}`, {
       body: { roles: ["hidden"] },
@@ -437,6 +468,7 @@ describe("GET /roles", () => {
     { where: { $or: Array.from({ length: 101 }, () => ({})) } },
     { limit: "-1" },
     { distinct: "name" },
+    { include: "a.b.c.d" },
   ])("不正なクエリ %j は 102", async (params) => {
     expect(await list(params)).toMatchObject({
       status: 400,

@@ -22,7 +22,10 @@ import {
   usernameMissing,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
-import { requireSession } from "../middleware/session.ts";
+import {
+  requireSession,
+  SESSION_TOKEN_SECURITY,
+} from "../middleware/session.ts";
 import {
   findUser,
   getUser,
@@ -58,7 +61,7 @@ const SessionTokenSchema = z.string().openapi({
   example: "r:<token>",
 });
 
-const UserSchema = z
+export const UserSchema = z
   .looseObject({
     objectId: z.string(),
     createdAt: z.string().optional(),
@@ -135,6 +138,7 @@ const logoutRoute = createRoute({
   method: "post",
   path: "/logout",
   summary: "ログアウト",
+  security: [{ [SESSION_TOKEN_SECURITY]: [] }],
   description: "`X-Parse-Session-Token` のセッションだけを失効させる。",
   responses: {
     200: {
@@ -149,6 +153,7 @@ const currentUserRoute = createRoute({
   method: "get",
   path: "/users/me",
   summary: "セッションのユーザー",
+  security: [{ [SESSION_TOKEN_SECURITY]: [] }],
   responses: {
     200: userResponse("`X-Parse-Session-Token` のユーザー"),
     ...sessionErrors,
@@ -159,6 +164,7 @@ const currentSessionRoute = createRoute({
   method: "get",
   path: "/sessions/me",
   summary: "現在のセッション",
+  security: [{ [SESSION_TOKEN_SECURITY]: [] }],
   description: "セッションは `objectId` を持たないため、応答にも含めない。",
   responses: {
     200: {
@@ -206,6 +212,12 @@ async function login(c: Context<ParseEnv>, input: LoginInput) {
     userObjectId: user.objectId,
     ttlSeconds: await getConfig(db, env, "session_ttl_seconds"),
   });
+  // 照合の後にパスワードの変更か削除が済んでいれば、その失効処理から漏れている
+  const latest = await getUser(ctx, user.objectId);
+  if (latest?._password_hash !== stored) {
+    await revokeSession(db, token);
+    throw objectNotFound("Invalid username/password.");
+  }
   return userWithSessionToken(user, token) as z.output<typeof UserSchema>;
 }
 

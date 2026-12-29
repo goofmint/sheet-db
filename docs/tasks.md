@@ -76,11 +76,11 @@
 - [x] T5-1 `where` パーサーと SQL 変換器を実装する（`json_extract` ベース。`$lt $lte $gt $gte $ne $in $nin $exists $regex $all $or $and $nor`。設計 §4.3）
 - [x] T5-2 `$select` / `$dontSelect` / `$inQuery` / `$notInQuery` をサブクエリ先行実行 + `$in` 展開で実装する
 - [x] T5-3 `order` / `limit`（既定 100、上限 `query_limit_max`）/ `skip` / `keys` / `excludeKeys` / `count` を実装する
-- [ ] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
+- [x] T5-4 `include` による Pointer の展開を実装する（キャッシュ内で解決、ネスト 1 段から）
 - [x] T5-5 `$within.$box` を、`cache_rows.data` 内の GeoPoint の緯度・経度に対する SQL 範囲条件で実装する（専用の列は追加しない。設計 §4.3、§5.1）
 - [x] T5-6 `$nearSphere`（距離上限 3 種）と `$geoWithin.$polygon` / `$centerSphere` を、SQL 事前絞り込み後に Worker 内のハバーサイン計算で実装する。`$nearSphere` は距離順に並べ替える
 - [x] T5-7 未対応演算子（`$relatedTo` / `$text`）で 102 を返す
-- [ ] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
+- [x] T5-8 `GET /classes/:className`（クエリ）エンドポイントを上記を組み合わせて実装する
 
 ## フェーズ 6: 認証・ユーザー・グループ
 
@@ -88,16 +88,16 @@
 - [x] T6-2 セッション発行・検証・失効を実装する（`r:` プレフィックス、D1 `sessions`、`session_ttl_seconds`）
 - [x] T6-3 `POST /users`（サインアップ）を実装する。`username` / `email` の一意チェック、200 / 201 / 202 / 203 エラー、本人向け既定 ACL
 - [x] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
-- [ ] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
-- [ ] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
+- [x] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
+- [x] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
 - [x] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
-- [ ] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
+- [x] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
 - [x] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）
-- [ ] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
+- [x] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
 
 ## フェーズ 7: ファイル
 
-- [ ] T7-1 `StorageProvider` インターフェース（`put` / `delete` / `publicUrl`）とファイル名のハッシュ化関数（SHA-256 + 元の拡張子）を定義する（設計 §7）
+- [x] T7-1 `StorageProvider` インターフェース（`put` / `delete` / `publicUrl`）とファイル名のハッシュ化関数（SHA-256 + 元の拡張子）を定義する（設計 §7）
 - [ ] T7-2 S3 互換プロバイダーを `aws4fetch` で実装する（`publicUrl` は `s3_public_base_url` + キー）。R2 / AWS S3 / MinIO に対して統合テストを行う
 - [ ] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
 - [ ] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
@@ -110,7 +110,7 @@
 - [ ] T8-1 `POST /batch`（最大 50 件、各要素の成功・失敗を Parse 形式で返す）を実装する
 - [ ] T8-2 `GET /schemas`、`GET /schemas/:className`（マスターキー必須。ヘッダー行とメタデータ行から生成）を実装する。`PUT` によるメタデータ更新は任意
 - [ ] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
-- [ ] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
+- [x] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
 - [ ] T8-5 Parse JavaScript SDK を接続した E2E テスト（サインアップ → オブジェクト作成 → クエリ → ファイル → ACL 拒否 → 削除）を作成する
 
 ## フェーズ 9: セットアップ

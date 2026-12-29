@@ -4,7 +4,7 @@ import { createSession, hashPassword } from "../auth/index.ts";
 import type { CacheContext } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
-import { sendVerificationEmail } from "../email/verification.ts";
+import { sendVerificationEmail } from "../email/templates.ts";
 import type { Bindings } from "../env.ts";
 import {
   emailTaken,
@@ -17,8 +17,8 @@ import { findUser, USERS_SHEET } from "./index.ts";
 
 export interface SignUpInput {
   username: string;
-  /** 平文のパスワード。保存するのはハッシュだけ。 */
-  password: string;
+  /** 平文のパスワード。保存するのはハッシュだけ。`authData` で作成するユーザーには無い。 */
+  password?: string | undefined;
   /** 形式を検証済みのメールアドレス。 */
   email?: string | undefined;
   /** リクエストの `ACL`。無ければ undefined。 */
@@ -48,10 +48,10 @@ async function assertAvailable(
 }
 
 /**
- * キャッシュの検索では見つからない重複（同時のサインアップやシートの直接編集）を、
- * 書き込み時の一意制約の違反（142）から判別する。
+ * 書き込み時の一意制約の違反（142）を、`username` なら 202、`email` なら 203 にする。
+ * キャッシュの検索では見つからない重複（同時のサインアップやシートの直接編集）も判別できる。
  */
-function toTakenError(error: unknown): unknown {
+export function toTakenError(error: unknown): unknown {
   if (
     error instanceof ParseError &&
     error.code === PARSE_ERROR_CODES.ValidationError
@@ -103,7 +103,9 @@ export async function signUp(
     ...(needsVerification && { emailVerified: false }),
     username,
     ...(email !== undefined && { email }),
-    _password_hash: await hashPassword(password),
+    ...(password !== undefined && {
+      _password_hash: await hashPassword(password),
+    }),
   };
   const write = await writer
     .createRow(USERS_SHEET, mergeAclColumns(values, acl), {

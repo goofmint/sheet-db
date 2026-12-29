@@ -293,6 +293,34 @@ export function getSheetRowsFromCache(
   return queryCacheRows(db, sheetName);
 }
 
+/**
+ * 行の `data` の文字数を objectId ごとに返す。無い行は含めない。
+ * 大きい行をまとめて読む前に、読む量を見積もるために使う。
+ */
+export async function getCacheRowSizes(
+  db: Db,
+  sheetName: string,
+  objectIds: readonly string[],
+): Promise<Map<string, number>> {
+  // バインド変数の上限に触れないよう、1 つの JSON 配列で渡す
+  const ids = JSON.stringify(objectIds);
+  const rows = await guard(
+    db
+      .select({
+        objectId: cacheRows.objectId,
+        size: sql<number>`length(${cacheRows.data})`,
+      })
+      .from(cacheRows)
+      .where(
+        inSheet(
+          sheetName,
+          sql`${cacheRows.objectId} IN (SELECT value FROM json_each(${ids}))`,
+        ),
+      ),
+  );
+  return new Map(rows.map(({ objectId, size }) => [objectId, size]));
+}
+
 /** 行を 1 件返す。無ければ undefined。 */
 export async function getCacheRow(
   db: Db,
