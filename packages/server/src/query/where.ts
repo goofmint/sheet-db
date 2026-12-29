@@ -48,7 +48,7 @@ export interface CompiledWhere {
    */
   postFilter?: (row: QueryRow) => boolean;
   /**
-   * `$nearSphere` を含むときだけ返す並び順。`order` の代わりに使う。
+   * `$nearSphere` を含むときだけ返す並び順。`order` の指定が無いときに使う。
    * `postFilter` の後、`skip` / `limit` の前に `sortByDistance()` で適用する。
    */
   distanceSort?: DistanceSort;
