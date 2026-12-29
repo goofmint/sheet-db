@@ -574,6 +574,29 @@ describe("updateRow", () => {
   });
 });
 
+describe("updateRow の expected", () => {
+  it("値が一致する行だけを更新し、違えば書かずに 101", async () => {
+    const { client } = setup();
+    const writer = await getSheetWriter(env);
+    const update = (email: string) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: 5 },
+        {
+          ...DENY,
+          expected: { email },
+        },
+      );
+
+    await expect(update("other@example.com")).rejects.toMatchObject({
+      code: 101,
+    });
+    expect(client.batchUpdateValues).not.toHaveBeenCalled();
+    expect((await update("a@example.com")).values.score).toBe(5);
+  });
+});
+
 describe("deleteRow", () => {
   it("行全体を空にし、他の行の番号を変えない。再度の削除は 101", async () => {
     const { client, posts } = setup();

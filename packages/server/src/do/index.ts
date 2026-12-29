@@ -3,6 +3,7 @@ export { assertOperationTargets, isOperation } from "./operations.ts";
 export {
   type CreateOptions,
   type RowWrite,
+  type UpdateOptions,
   type WriteOptions,
 } from "./rows.ts";
 export {

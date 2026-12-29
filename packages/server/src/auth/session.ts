@@ -1,4 +1,4 @@
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, lte, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/index.ts";
 import { sessions } from "../db/schema.ts";
@@ -127,13 +127,26 @@ export async function revokeSession(db: Db, token: string): Promise<void> {
   await guard(db.delete(sessions).where(eq(sessions.token, token)));
 }
 
-/** ユーザーの全セッションを失効させる（パスワードリセットなど）。 */
+/**
+ * ユーザーの全セッションを失効させる（パスワードリセットなど）。
+ * `exceptToken` を渡すと、そのセッションだけを残す（本人によるパスワードの変更など）。
+ */
 export async function revokeUserSessions(
   db: Db,
   userObjectId: string,
+  exceptToken?: string,
 ): Promise<void> {
   await guard(
-    db.delete(sessions).where(eq(sessions.userObjectId, userObjectId)),
+    db
+      .delete(sessions)
+      .where(
+        and(
+          eq(sessions.userObjectId, userObjectId),
+          exceptToken === undefined
+            ? undefined
+            : ne(sessions.token, exceptToken),
+        ),
+      ),
   );
 }
 

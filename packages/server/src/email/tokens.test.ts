@@ -24,6 +24,7 @@ const issue = (
   createEmailToken(db, {
     userObjectId,
     kind,
+    email: "user@example.com",
     now: at(NOW),
     ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
   });
@@ -47,6 +48,7 @@ describe("createEmailToken", () => {
         token,
         userObjectId: "user000001",
         kind: "verify",
+        email: "user@example.com",
         expiresAt: NOW + 3600,
       },
     ]);
@@ -65,6 +67,14 @@ describe("createEmailToken", () => {
       expect(await remaining()).toEqual([]);
     },
   );
+
+  it("reset でも宛先を保存する", async () => {
+    await issue("reset");
+
+    expect(await db.select().from(emailTokens)).toMatchObject([
+      { email: "user@example.com" },
+    ]);
+  });
 
   it("乱数源が返す長さが違えば拒否する", async () => {
     await expect(
@@ -122,7 +132,7 @@ describe("consumeEmailToken", () => {
     const other = await issue();
 
     expect(await consumeEmailToken(db, token, "reset", at(NOW + 3599))).toEqual(
-      { userObjectId: "user000001" },
+      { userObjectId: "user000001", email: "user@example.com" },
     );
     expect(
       await consumeEmailToken(db, token, "reset", at(NOW)),
@@ -159,6 +169,7 @@ describe("consumeEmailToken", () => {
     ).toBeUndefined();
     expect(await consumeEmailToken(db, token, "verify", at(NOW))).toEqual({
       userObjectId: "user000001",
+      email: "user@example.com",
     });
   });
 
