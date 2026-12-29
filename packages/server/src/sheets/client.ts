@@ -8,6 +8,8 @@ const API_ROOT = "https://sheets.googleapis.com/v4/spreadsheets";
 const REQUEST_TIMEOUT_MS = 30_000;
 /** 再試行の基準間隔（設計 §5.4 の最大 3 回）。実際にはジッターを加える。 */
 const RETRY_DELAYS_MS = [500, 1000, 2000];
+/** `batchGetValues` が 1 リクエストで読む範囲の数。シート名が最長でも URL を 8 KB 未満に保つ。 */
+const BATCH_GET_RANGES = 40;
 /** 403 のうち、429 と同じクォータ超過として扱う Google のエラーコード。 */
 const QUOTA_REASONS = new Set([
   "rateLimitExceeded",
@@ -41,6 +43,7 @@ const valueRangeSchema = z.object({
     .array(z.array(z.union([z.string(), z.number(), z.boolean()])))
     .default([]),
 });
+const batchValuesSchema = z.object({ valueRanges: z.array(valueRangeSchema) });
 const sheetSchema = z
   .object({
     properties: z.object({
@@ -104,6 +107,11 @@ export interface SheetsClientOptions {
 export interface SheetsClient {
   /** 範囲の値を行ごとに返す。末尾の空セルと空行は省かれる。 */
   getValues(range: string): Promise<CellValue[][]>;
+  /**
+   * 複数の範囲の値を、指定した順に返す。範囲ごとの内容は `getValues` と同じ。
+   * URL が長くなりすぎないよう、範囲が多ければ複数のリクエストに分ける。
+   */
+  batchGetValues(ranges: string[]): Promise<CellValue[][][]>;
   /** シート全体の値を返す。`formulas` を指定すると、数式のセルは計算結果ではなく数式を返す。 */
   getSheetValues(
     sheetName: string,
@@ -132,7 +140,8 @@ interface ApiRequest {
   method: "GET" | "POST" | "PUT";
   /** スプレッドシート ID に続くパス */
   path: string;
-  query?: Record<string, string>;
+  /** 同じ名前を繰り返すときは、組の配列で渡す。 */
+  query?: Record<string, string> | [string, string][];
   body?: unknown;
 }
 
@@ -300,6 +309,27 @@ export function createSheetsClient({
 
   return {
     getValues: (range) => readValues(range, "UNFORMATTED_VALUE"),
+    async batchGetValues(ranges) {
+      const results: CellValue[][][] = [];
+      for (let i = 0; i < ranges.length; i += BATCH_GET_RANGES) {
+        const chunk = ranges.slice(i, i + BATCH_GET_RANGES);
+        const { valueRanges } = await requestParsed(batchValuesSchema, {
+          method: "GET",
+          path: "/values:batchGet",
+          query: [
+            ...chunk.map((range): [string, string] => ["ranges", range]),
+            ["majorDimension", "ROWS"],
+            ["valueRenderOption", "UNFORMATTED_VALUE"],
+          ],
+        });
+        // 数が違うと、値を別の範囲のものと取り違える
+        if (valueRanges.length !== chunk.length) {
+          throw new SheetsApiError("invalid_response");
+        }
+        results.push(...valueRanges.map(({ values }) => values));
+      }
+      return results;
+    },
     // 囲まないと、同名の名前付き範囲があったときにそちらが優先される
     getSheetValues: (sheetName, { formulas = false } = {}) =>
       readValues(

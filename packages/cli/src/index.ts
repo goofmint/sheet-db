@@ -1,2 +1,12 @@
-// セットアップウィザードは T9-1 以降で実装する。
-export {};
+#!/usr/bin/env node
+import { run } from "./cli.ts";
+import { createClackPrompter } from "./prompts/clack.ts";
+
+process.exitCode = await run(process.argv.slice(2), {
+  cwd: process.cwd(),
+  env: process.env,
+  isTTY: process.stdin.isTTY && process.stdout.isTTY,
+  stdout: (line) => console.log(line),
+  stderr: (line) => console.error(line),
+  createPrompter: createClackPrompter,
+});
