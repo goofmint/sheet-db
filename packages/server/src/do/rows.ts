@@ -37,7 +37,7 @@ import {
   type ParseValue,
 } from "../sheets/values.ts";
 import { canonicalJson } from "../utils/canonical-json.ts";
-import { resolveOperations } from "./operations.ts";
+import { assertOperationTargets, resolveOperations } from "./operations.ts";
 
 /** グリッドの行が足りないときに、まとめて用意する行数。 */
 const ROW_GROWTH = 1000;
@@ -97,6 +97,7 @@ export async function insertRow(
   input: Readonly<Record<string, unknown>>,
   options: CreateOptions,
 ): Promise<RowWrite> {
+  assertOperationTargets(input);
   let snapshot = await readSheetIfExists(client, sheetName);
   // 見出しを書く前に失敗した作成の続きも、作成として扱う
   if (!snapshot || (options.allowCreateSheet && isBlank(snapshot))) {
@@ -142,6 +143,7 @@ export async function updateRow(
   changes: Readonly<Record<string, unknown>>,
   options: UpdateOptions,
 ): Promise<RowWrite> {
+  assertOperationTargets(changes);
   const snapshot = await readSheet(client, sheetName);
   const row = findRow(snapshot, objectId);
   const matches = Object.entries(options.expected ?? {}).every(
