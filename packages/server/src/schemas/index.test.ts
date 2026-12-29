@@ -103,6 +103,23 @@ describe("getSchema", () => {
     });
   });
 
+  it("`_Role` の groups は、`/roles` と同じく roles として返す", async () => {
+    const columns = { groups: { type: "array", default: [] } };
+    const { client } = fakeClient({
+      _Groups: table(columns),
+      Post: table(columns),
+    });
+    const field = { type: "Array", defaultValue: [] };
+    expect((await getSchema(client, "_Role")).fields).toEqual({
+      ...BASE,
+      roles: field,
+    });
+    expect((await getSchema(client, "Post")).fields).toEqual({
+      ...BASE,
+      groups: field,
+    });
+  });
+
   it("見出しの無いシートは、共通のフィールドだけを返す", async () => {
     const { client } = fakeClient({ Empty: sheet() });
     expect(await getSchema(client, "Empty")).toEqual({

@@ -15,7 +15,10 @@ export interface ParseContext {
   isMaster: boolean;
   /** 未検証のセッショントークン。 */
   sessionToken?: string;
-  /** 本文の `_ContentType`。SDK が Base64 で送るファイルの MIME タイプ。 */
+  /**
+   * 本文の `_ContentType`。SDK が Base64 で送るファイルの MIME タイプで、
+   * 省略されていれば `application/octet-stream`。Base64 の本文でなければ無い。
+   */
   contentType?: string;
   /** `_method` による上書きを反映した HTTP メソッド。 */
   method: string;

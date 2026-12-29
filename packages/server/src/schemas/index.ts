@@ -88,7 +88,11 @@ export function toParseSchema(
   className: string,
   { metadata }: Pick<SheetHeader, "metadata">,
 ): ParseSchema {
-  const columns = Object.entries(metadata)
+  const { groups, ...rest } = metadata;
+  // `/roles` の応答と同じく、子グループの `groups` は `roles` と呼ぶ（設計 §4.2）
+  const exposed =
+    className === "_Role" && groups ? { ...rest, roles: groups } : metadata;
+  const columns = Object.entries(exposed)
     .filter(([name]) => !isReservedColumn(name) && name !== "ACL")
     .map(([name, column]) => [name, toField(column)] as const);
   return {
