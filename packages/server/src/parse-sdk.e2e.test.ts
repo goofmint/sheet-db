@@ -54,7 +54,8 @@ describe("Parse JavaScript SDK", () => {
     await expect(new Parse.Query("Todo").get(id)).rejects.toMatchObject(
       NOT_FOUND,
     );
-    const stolen = new Parse.Object("Todo", { id });
+    const stolen = new Parse.Object("Todo");
+    stolen.id = id;
     await expect(stolen.save({ title: "beer" })).rejects.toMatchObject(
       NOT_FOUND,
     );
