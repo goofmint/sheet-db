@@ -21,13 +21,14 @@ import {
   logInternalError,
   ParseError,
 } from "../errors/index.ts";
+import { isHashedFileName } from "../storage/index.ts";
 import { getFileStorage } from "./storage.ts";
 import { FILES_SHEET } from "./upload.ts";
 
 /** 保存先の特定に使うカラム。シートを直接編集すると、不正な値になりうる。 */
 const locationSchema = z.object({
   provider: z.enum(STORAGE_PROVIDERS),
-  storageKey: z.string().min(1),
+  storageKey: z.string().refine(isHashedFileName),
 });
 
 /**

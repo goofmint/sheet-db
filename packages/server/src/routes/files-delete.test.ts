@@ -43,6 +43,9 @@ const KEPT = `${"b".repeat(64)}.png`;
 const DRIVE = `${"c".repeat(64)}.png`;
 const BROKEN = `${"d".repeat(64)}.png`;
 const NO_KEY = `${"e".repeat(64)}.png`;
+const BAD_KEY = `${"f".repeat(64)}.png`;
+const ALL_NAMES = [NAME, KEPT, DRIVE, BROKEN, NO_KEY, BAD_KEY];
+const ALL_IDS = ALL_NAMES.map((_, i) => `file00000${String(i + 1)}`);
 
 let storages: Record<StorageProviderName, MemoryStorageProvider>;
 let fake: ReturnType<typeof fakeClient>;
@@ -78,7 +81,7 @@ beforeEach(async () => {
   const body = new Uint8Array([1]);
   const options = { contentType: "image/png", size: 1 };
   for (const storage of Object.values(storages)) {
-    for (const key of [NAME, KEPT, DRIVE, BROKEN, NO_KEY]) {
+    for (const key of ALL_NAMES) {
       await storage.put(key, body, options);
     }
   }
@@ -96,6 +99,7 @@ beforeEach(async () => {
       record("file000003", DRIVE, { provider: "google_drive" }),
       record("file000004", BROKEN, { provider: "ftp" }),
       record("file000005", NO_KEY, { storageKey: "" }),
+      record("file000006", BAD_KEY, { storageKey: "not-a-hash" }),
     ]),
   });
   setSheetWriterDependencies({
@@ -138,11 +142,9 @@ const names = () =>
 const cachedIds = async () =>
   (await getSheetRowsFromCache(db, "_Files")).map(({ objectId }) => objectId);
 
-const ALL_NAMES = [NAME, KEPT, DRIVE, BROKEN, NO_KEY];
-const ALL_IDS = [1, 2, 3, 4, 5].map((n) => `file00000${String(n)}`);
-
 async function expectNothingDeleted() {
-  for (const { files } of Object.values(storages)) expect(files.size).toBe(5);
+  for (const { files } of Object.values(storages))
+    expect(files.size).toBe(ALL_NAMES.length);
   expect(names()).toEqual(ALL_NAMES);
   expect(await cachedIds()).toEqual(ALL_IDS);
 }
@@ -162,8 +164,8 @@ describe("DELETE /files/:fileName", () => {
     expect(await remove(NAME)).toEqual(OK);
 
     expect(storages.s3.files.has(NAME)).toBe(false);
-    expect(storages.s3.files.size).toBe(4);
-    expect(names()).toEqual(["", KEPT, DRIVE, BROKEN, NO_KEY]);
+    expect(storages.s3.files.size).toBe(ALL_NAMES.length - 1);
+    expect(names()).toEqual(["", ...ALL_NAMES.slice(1)]);
     expect(fake.cells("_Files")[2]?.every((cell) => cell === "") ?? true).toBe(
       true,
     );
@@ -298,6 +300,7 @@ describe("失敗", () => {
   it.each([
     ["provider が未知", BROKEN],
     ["storageKey が無い", NO_KEY],
+    ["storageKey がハッシュ名でない", BAD_KEY],
   ])("行の %s なら 153 とし、何も消さない", async (_, fileName) => {
     expect(await remove(fileName)).toEqual({
       status: 400,

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hashedFileName, sanitizeOriginalName } from "./index.ts";
+import {
+  hashedFileName,
+  isHashedFileName,
+  sanitizeOriginalName,
+} from "./index.ts";
 
 const ID = "abcDEF1234";
 const sequence = (length: number) => Uint8Array.from({ length }, (_, i) => i);
@@ -69,5 +73,31 @@ describe("sanitizeOriginalName", () => {
   it("255 文字で切り詰め、サロゲートペアを壊さない", () => {
     expect(sanitizeOriginalName("a".repeat(256))).toBe("a".repeat(255));
     expect(sanitizeOriginalName("🔑".repeat(256))).toBe("🔑".repeat(255));
+  });
+});
+
+describe("isHashedFileName", () => {
+  const hash = "0f".repeat(32);
+
+  it("hashedFileName() の結果を認める", async () => {
+    for (const name of ["photo.PNG", "README"]) {
+      expect(isHashedFileName(await hashedFileName("file000001", name))).toBe(
+        true,
+      );
+    }
+  });
+
+  it.each([
+    "",
+    "photo.png",
+    hash.slice(1),
+    hash.toUpperCase(),
+    `${hash}.`,
+    `${hash}.PNG`,
+    `${hash}.${"a".repeat(11)}`,
+    `../${hash}`,
+    `${hash}\n`,
+  ])("%j は認めない", (name) => {
+    expect(isHashedFileName(name)).toBe(false);
   });
 });
