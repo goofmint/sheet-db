@@ -25,6 +25,11 @@ export const operationForbidden = factory(PARSE_ERROR_CODES.OperationForbidden);
 export const invalidEmailAddress = factory(
   PARSE_ERROR_CODES.InvalidEmailAddress,
 );
+/** 129: `max_file_size_bytes` の超過。HTTP ステータスは 413 とする。 */
+export const fileTooLarge = () =>
+  new ParseError(PARSE_ERROR_CODES.FileTooLarge, undefined, 413);
+/** 130 */
+export const fileSaveError = factory(PARSE_ERROR_CODES.FileSaveError);
 /** 141 */
 export const sheetCreationDisabled = factory(
   PARSE_ERROR_CODES.SheetCreationDisabled,

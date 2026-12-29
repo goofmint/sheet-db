@@ -45,6 +45,11 @@ const ROW_GROWTH = 1000;
 export interface WriteOptions {
   /** 設定 `allow_add_column_via_api` の値。 */
   allowAddColumn: boolean;
+  /**
+   * 2 行目のメタデータに `unique` が無くても、重複を拒否するカラム。
+   * 権限の判定に使う値のように、シートの編集で制約が外れると困るものに指定する。
+   */
+  uniqueColumns?: readonly string[];
 }
 
 export interface CreateOptions extends WriteOptions {
@@ -113,7 +118,7 @@ export async function insertRow(
   };
   const plan = await planWrite(client, snapshot, values);
   assertRequired(snapshot, values, plan);
-  assertUnique(snapshot, plan);
+  assertUnique(snapshot, plan, options);
 
   const { columns } = await extendHeader(client, plan, options);
   const rowNumber = snapshot.rowCount + 1;
@@ -148,7 +153,7 @@ export async function updateRow(
   const values = { ...validate(resolved, snapshot, "update"), updatedAt };
   const plan = await planWrite(client, snapshot, values);
   assertRequired(snapshot, values, plan);
-  assertUnique(snapshot, plan, row);
+  assertUnique(snapshot, plan, options, row);
 
   const { columns } = await extendHeader(client, plan, options);
   const before = encodeRow(row.values, columns, plan.header.metadata);
@@ -336,14 +341,18 @@ function assertRequired(
   }
 }
 
-/** `unique` のカラムの値が、`self` 以外の行と重複していれば 142。値が無ければ重複とみなさない。 */
+/** `unique` か `uniqueColumns` のカラムの値が、`self` 以外の行と重複していれば 142。値が無ければ重複とみなさない。 */
 function assertUnique(
   { rows, metadata }: SheetSnapshot,
   { values }: WritePlan,
+  { uniqueColumns = [] }: WriteOptions,
   self?: SheetRow,
 ): void {
   for (const [column, value] of Object.entries(values)) {
-    if (!Object.hasOwn(metadata, column) || !metadata[column]?.unique) continue;
+    const unique =
+      uniqueColumns.includes(column) ||
+      (Object.hasOwn(metadata, column) && metadata[column]?.unique);
+    if (!unique) continue;
     const key = canonicalJson(value);
     const duplicated = rows.some(
       (row) =>
