@@ -1,4 +1,5 @@
 import {
+  CACHE_TTL_SECONDS_RANGE,
   STORAGE_PROVIDERS,
   type ConfigKey,
   type ConfigValueTypes,
@@ -31,7 +32,9 @@ const acl = z
 const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   spreadsheet_id: text,
   google_refresh_token: text,
-  cache_ttl_seconds: integer,
+  cache_ttl_seconds: integer.pipe(
+    z.int().min(CACHE_TTL_SECONDS_RANGE.min).max(CACHE_TTL_SECONDS_RANGE.max),
+  ),
   allow_create_sheet_via_api: boolean,
   allow_add_column_via_api: boolean,
   default_acl: acl,
