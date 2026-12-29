@@ -9,10 +9,10 @@ export interface PickerPageOptions {
   token: string;
   /** スコープ `drive.file` の短命なアクセストークン */
   accessToken: string;
-  /** Google Cloud のプロジェクト番号。選んだファイルへの権限がこのアプリに付く。 */
-  appId?: string | undefined;
+  /** 設定 `google_project_number`。無いと、選んだファイルへの権限がアプリに付かない。 */
+  appId: string;
   /** 設定 `google_api_key` */
-  developerKey?: string | undefined;
+  developerKey: string;
   /** インラインスクリプトを許可する CSP の nonce */
   nonce: string;
 }
@@ -49,9 +49,11 @@ const SCRIPT = `(() => {
       .setIncludeFolders(true)
       .setSelectFolderEnabled(folder)
       .setMimeTypes(folder ? "application/vnd.google-apps.folder" : "application/vnd.google-apps.spreadsheet");
-    const builder = new picker.PickerBuilder()
+    const built = new picker.PickerBuilder()
       .addView(view)
       .setOAuthToken(config.accessToken)
+      .setDeveloperKey(config.developerKey)
+      .setAppId(config.appId)
       .setOrigin(location.origin)
       .setLocale("ja")
       .setCallback((data) => {
@@ -61,10 +63,9 @@ const SCRIPT = `(() => {
         button.disabled = true;
         status.textContent = "保存しています…";
         form.submit();
-      });
-    if (config.appId) builder.setAppId(config.appId);
-    if (config.developerKey) builder.setDeveloperKey(config.developerKey);
-    builder.build().setVisible(true);
+      })
+      .build();
+    built.setVisible(true);
   };
   if (typeof gapi === "undefined") return fail();
   gapi.load("picker", {

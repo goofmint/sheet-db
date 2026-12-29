@@ -35,6 +35,7 @@ export const CONFIG_KEYS = [
   "verify_user_emails",
   "google_drive_folder_id",
   "google_api_key",
+  "google_project_number",
   "require_rest_api_key",
   "rate_limit_enabled",
   "auth0_domain",

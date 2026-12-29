@@ -214,8 +214,12 @@ const unusableFilePage = (target: PickerTarget) =>
       <p><a href="${pickerUrl(target)}">もう一度選ぶ</a></p>`,
   );
 
-/** OAuth クライアント ID の先頭にあるプロジェクト番号。Picker の App ID になる。 */
-const projectNumberOf = (clientId: string) => /^\d+/.exec(clientId)?.[0];
+/** Picker に必ず渡す設定（設計 §8.2）。 */
+const missingPickerConfigPage = (keys: readonly string[]) =>
+  messagePage(
+    "Google Picker の設定が不足しています",
+    `設定 ${keys.join(", ")} がありません。CLI で設定してから、このページを再読み込みしてください。`,
+  );
 
 /** スプレッドシートを読めるか。Google の障害など、選び直しで解決しない失敗は投げる。 */
 async function canOpenSpreadsheet(
@@ -339,8 +343,22 @@ setupPages
     const token = getCookie(c, TOKEN_COOKIE) ?? "";
     if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
     const db = createDb(c.env.DB);
-    const { google_refresh_token: refreshToken, google_api_key: developerKey } =
-      await getConfigs(db, c.env, ["google_refresh_token", "google_api_key"]);
+    const {
+      google_refresh_token: refreshToken,
+      google_api_key: developerKey,
+      google_project_number: appId,
+    } = await getConfigs(db, c.env, [
+      "google_refresh_token",
+      "google_api_key",
+      "google_project_number",
+    ]);
+    if (developerKey === undefined || appId === undefined) {
+      const missing = [
+        ...(developerKey === undefined ? ["google_api_key"] : []),
+        ...(appId === undefined ? ["google_project_number"] : []),
+      ];
+      return c.html(missingPickerConfigPage(missing), 500);
+    }
     const loginAgain = () =>
       c.html(retryLoginPage("Google にログインしてください。", token), 400);
     if (refreshToken === undefined) return loginAgain();
@@ -369,7 +387,7 @@ setupPages
         target: c.req.valid("query").target,
         token,
         accessToken,
-        appId: projectNumberOf(getSecret(c.env, "GOOGLE_CLIENT_ID")),
+        appId,
         developerKey,
         nonce,
       }),

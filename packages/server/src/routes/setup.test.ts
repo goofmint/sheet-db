@@ -445,7 +445,13 @@ describe("Google OAuth", () => {
       };
       ({ token } = await issue());
       cookie = `sheetdb_setup=${token}`;
-      await setConfig(db, pickerEnv, "google_refresh_token", "dummy-refresh");
+      await updateConfigs(db, pickerEnv, {
+        set: {
+          google_refresh_token: "dummy-refresh",
+          google_api_key: "dummy-browser-key",
+          google_project_number: "123456789",
+        },
+      });
     });
 
     /** URL の一部で応答を選ぶ。トークンの取得には常に成功する。 */
@@ -495,6 +501,7 @@ describe("Google OAuth", () => {
         field: "spreadsheetId",
         accessToken: "dummy-access",
         appId: "123456789",
+        developerKey: "dummy-browser-key",
       });
       expect(html).toContain('src="https://apis.google.com/js/api.js"');
       expect(html).not.toContain("dummy-refresh");
@@ -506,7 +513,7 @@ describe("Google OAuth", () => {
       );
     });
 
-    it("フォルダの Picker では、設定済みの API キーも渡す", async () => {
+    it("フォルダの Picker でも、設定の値で script 要素を閉じられない", async () => {
       reply({});
       await setConfig(db, pickerEnv, "google_api_key", "</script><b>");
       const html = await (await openPicker("?target=folder")).text();
@@ -517,6 +524,21 @@ describe("Google OAuth", () => {
         field: "folderId",
         developerKey: "</script><b>",
       });
+    });
+
+    it.each([
+      [["google_api_key"]],
+      [["google_project_number"]],
+      [["google_api_key", "google_project_number"]],
+    ] as const)("設定 %j が無ければ、不足を表示する", async (keys) => {
+      await updateConfigs(db, pickerEnv, { remove: keys });
+      const res = await openPicker();
+
+      expect(res.status).toBe(500);
+      expect(await res.text()).toContain(
+        `設定 ${keys.join(", ")} がありません`,
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it("トークンの Cookie が無ければ 410 にする", async () => {

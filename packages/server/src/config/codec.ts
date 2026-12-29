@@ -52,6 +52,7 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   verify_user_emails: boolean,
   google_drive_folder_id: text,
   google_api_key: text,
+  google_project_number: z.string().regex(/^\d+$/),
   require_rest_api_key: boolean,
   rate_limit_enabled: boolean,
   auth0_domain: text,
