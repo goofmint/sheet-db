@@ -5,6 +5,7 @@ import { fromCacheRow, fromSheetRow } from "../acl/index.ts";
 import {
   createSession,
   invalidAuth0Token,
+  revokeSession,
   verifyAuth0IdToken,
 } from "../auth/index.ts";
 import {
@@ -17,7 +18,11 @@ import { getConfig } from "../config/index.ts";
 import { cacheRows } from "../db/schema.ts";
 import { emailAddressSchema } from "../email/mime.ts";
 import type { Bindings } from "../env.ts";
-import { ParseError, unsupportedService } from "../errors/index.ts";
+import {
+  objectNotFound,
+  ParseError,
+  unsupportedService,
+} from "../errors/index.ts";
 import { USERS_SHEET, type UserValues, userWithSessionToken } from "./index.ts";
 import { signUp, type SignUpInput, type SignUpResult } from "./signup.ts";
 
@@ -109,11 +114,20 @@ export async function signInWithAuth0(
   const { sub } = identity;
   if (sub !== credentials.data.id) throw invalidAuth0Token();
 
+  // キャッシュに未反映のユーザーもいるため、無ければシートも調べる
+  const findUser = async () =>
+    (await findUserByAuth0Id(ctx, sub)) ?? (await findUserInSheet(ctx, sub));
   const logIn = async (user: UserValues): Promise<Auth0SignInResult> => {
     const { token } = await createSession(db, {
       userObjectId: user.objectId,
       ttlSeconds,
     });
+    // 途中でユーザーが削除されていれば、その失効処理から漏れている
+    const latest = await findUser();
+    if (latest?.objectId !== user.objectId) {
+      await revokeSession(db, token);
+      throw objectNotFound();
+    }
     return { created: false, user: userWithSessionToken(user, token) };
   };
   const existing = await findUserByAuth0Id(ctx, sub);
@@ -141,8 +155,7 @@ export async function signInWithAuth0(
   } catch (error) {
     if (!isDuplicate(error)) throw error;
     // 同時のリクエストが先に作成したか、キャッシュが古ければ、そのユーザーでログインする
-    const user =
-      (await findUserByAuth0Id(ctx, sub)) ?? (await findUserInSheet(ctx, sub));
+    const user = await findUser();
     if (!user) throw error;
     return logIn(user);
   }

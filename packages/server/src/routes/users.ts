@@ -12,8 +12,8 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signInWithAuth0 } from "../users/auth0.ts";
 import { signUp } from "../users/signup.ts";
+import { assertNoReservedKeys, parseCustomObjectId } from "./_fields.ts";
 import { UserSchema } from "./auth.ts";
-import { assertNoReservedKeys, parseCustomObjectId } from "./classes.ts";
 
 // 欠落と空文字列は、142 ではなく Parse と同じ 200 / 201 にするため、ハンドラで検証する
 const SignUpSchema = z

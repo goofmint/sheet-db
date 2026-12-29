@@ -17,6 +17,8 @@ describe("PARSE_ERROR_CODES", () => {
       IncorrectType: 111,
       OperationForbidden: 119,
       InvalidEmailAddress: 125,
+      FileTooLarge: 129,
+      FileSaveError: 130,
       SheetCreationDisabled: 141,
       ValidationError: 142,
       RequestLimitExceeded: 155,

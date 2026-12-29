@@ -210,8 +210,7 @@ describe("GET /classes/:className", () => {
     );
   });
 
-  // TODO(T5-4): `includePointers()` のマージ後に有効にする
-  it.skip("include で Pointer を展開する", async () => {
+  it("include で Pointer を展開する", async () => {
     await seed("_Users", { [ALICE]: { username: "a", _public_read: true } });
 
     const { body } = await find("Todo", { include: "owner" });
@@ -260,6 +259,7 @@ describe("エラー", () => {
     ["予約フィールドの where", { where: { _secret: "hidden" } }],
     ["予約フィールドの order", { order: "_secret" }],
     ["負の limit", { limit: -1 }],
+    ["深すぎる include", { include: "a.b.c.d", where: { title: "none" } }],
     ["distinct", { distinct: "title" }],
   ])("%s は 102", async (_, params) => {
     for (const headers of [{}, master]) {

@@ -4,6 +4,7 @@ import type { Context, ErrorHandler, NotFoundHandler } from "hono";
 import { ConfigError } from "../config/index.ts";
 import { GoogleAuthError } from "../google/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
+import { StorageError } from "../storage/errors.ts";
 import { fromZodError, toParseError } from "./convert.ts";
 import { operationForbidden } from "./factories.ts";
 import type { ParseError } from "./parse-error.ts";
@@ -20,7 +21,8 @@ export function logInternalError(error: unknown): void {
   const safe =
     error instanceof ConfigError ||
     error instanceof GoogleAuthError ||
-    error instanceof SheetsApiError;
+    error instanceof SheetsApiError ||
+    error instanceof StorageError;
   const name = error instanceof Error ? error.name : typeof error;
   console.error(
     `Internal server error: ${name}${safe ? `: ${error.message}` : ""}`,
