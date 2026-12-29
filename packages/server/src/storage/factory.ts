@@ -28,7 +28,7 @@ type StorageProviderFactory = (
 ) => StorageProvider;
 
 const notImplemented: StorageProviderFactory = ({ storage_provider }) => {
-  throw new StorageError("not_implemented", { detail: storage_provider });
+  throw new StorageError("not_implemented", storage_provider);
 };
 
 const text = z.string().min(1);
@@ -49,13 +49,13 @@ const createS3: StorageProviderFactory = (config, env) => {
   if (!result.success) {
     // 値が漏れないよう、不足または不正なキー名だけを伝える
     const keys = new Set(result.error.issues.map((i) => String(i.path[0])));
-    throw new StorageError("not_configured", { detail: [...keys].join(", ") });
+    throw new StorageError("not_configured", [...keys].join(", "));
   }
   const { data } = result;
   const { hostname } = new URL(data.s3_endpoint);
   if (data.s3_public_base_url === undefined && R2_API_HOST.test(hostname)) {
     // R2 の S3 API は匿名で読めないため、公開ドメインの指定が要る
-    throw new StorageError("not_configured", { detail: "s3_public_base_url" });
+    throw new StorageError("not_configured", "s3_public_base_url");
   }
   return new S3StorageProvider({
     endpoint: data.s3_endpoint,
@@ -82,7 +82,7 @@ export function createStorageProviderFromConfig(
 ): StorageProvider {
   const create = FACTORIES.get(config.storage_provider);
   if (!create) {
-    throw new StorageError("not_configured", { detail: "storage_provider" });
+    throw new StorageError("not_configured", "storage_provider");
   }
   return create(config, env);
 }

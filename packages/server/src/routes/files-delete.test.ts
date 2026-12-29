@@ -221,6 +221,63 @@ describe("DELETE /files/:fileName", () => {
   });
 });
 
+describe("S3 互換ストレージ", () => {
+  const s3Env: Bindings = {
+    ...env,
+    S3_ACCESS_KEY_ID: "dummy-id",
+    S3_SECRET_ACCESS_KEY: "dummy-secret",
+  };
+  const removeFromS3 = async () => {
+    const res = await app.request(
+      `/parse/files/${NAME}`,
+      {
+        method: "DELETE",
+        headers: {
+          "X-Parse-Application-Id": APP_ID,
+          "X-Parse-Master-Key": MASTER_KEY,
+        },
+      },
+      s3Env,
+      createExecutionContext(),
+    );
+    return { status: res.status, body: await res.json() };
+  };
+
+  beforeEach(async () => {
+    // 差し替えを外し、設定から S3StorageProvider を作らせる
+    setFileStorageFactory();
+    await setConfig(db, env, "s3_endpoint", "https://s3.example.com");
+    await setConfig(db, env, "s3_bucket", "files");
+    await setConfig(db, env, "s3_region", "auto");
+  });
+
+  it("行の storageKey に対する署名付きの DELETE を送り、行を空欄にする", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    expect(await removeFromS3()).toEqual(OK);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const request = fetchMock.mock.calls[0]![0] as Request;
+    expect(request.method).toBe("DELETE");
+    expect(request.url).toBe(`https://s3.example.com/files/${NAME}`);
+    expect(request.headers.get("Authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
+    expect(names()[0]).toBe("");
+  });
+
+  it("S3 が拒否すれば 153 とし、行を変更しない", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("raw-response", { status: 403 }),
+    );
+
+    expect(await removeFromS3()).toEqual(FAILED);
+    expect(names()).toEqual(ALL_NAMES);
+    expect(await cachedIds()).toEqual(ALL_IDS);
+    expect(log.mock.calls.join()).not.toMatch(/raw-response|dummy-secret/);
+  });
+});
+
 describe("認証", () => {
   it.each([
     ["無い", {}, "master key required"],

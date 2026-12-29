@@ -172,5 +172,5 @@ function sizedBody(
 function httpError(status: number): StorageError {
   const code =
     status === 429 || status >= 500 ? "unavailable" : "request_rejected";
-  return new StorageError(code, { status });
+  return new StorageError(code, undefined, status);
 }

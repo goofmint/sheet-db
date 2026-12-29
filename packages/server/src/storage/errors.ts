@@ -26,13 +26,6 @@ const MESSAGES: Record<StorageErrorCode, string> = {
   network_error: "ファイルストレージに接続できません",
 };
 
-export interface StorageErrorOptions {
-  /** 補足。渡してよいのは設定キー名と Secret 名だけ。 */
-  detail?: string;
-  /** 保存先が返した HTTP ステータス。 */
-  status?: number;
-}
-
 /**
  * ファイルストレージの操作に失敗したことを表す。
  * 鍵・署名・ファイル名・保存先の生の応答は、メッセージにも cause にも含めない。
@@ -43,10 +36,11 @@ export class StorageError extends Error {
   /** 失敗した応答の HTTP ステータス。HTTP エラー以外の失敗では undefined。 */
   readonly status: number | undefined;
 
-  constructor(
-    code: StorageErrorCode,
-    { detail, status }: StorageErrorOptions = {},
-  ) {
+  /**
+   * `detail` に渡してよいのは設定キー名と Secret 名だけ。
+   * `status` は保存先が返した HTTP ステータス。
+   */
+  constructor(code: StorageErrorCode, detail?: string, status?: number) {
     const note = detail ?? status;
     super(MESSAGES[code] + (note === undefined ? "" : ` (${note})`));
     this.code = code;
