@@ -38,6 +38,8 @@ export const sheetCreationDisabled = factory(
 );
 /** 142 */
 export const validationError = factory(PARSE_ERROR_CODES.ValidationError);
+/** 153 */
+export const fileDeleteError = factory(PARSE_ERROR_CODES.FileDeleteError);
 /** 200 */
 export const usernameMissing = factory(PARSE_ERROR_CODES.UsernameMissing);
 /** 201 */
