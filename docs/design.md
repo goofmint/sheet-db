@@ -153,7 +153,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
 
 - ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
-- メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
+- メタデータ行の内容は `/schemas` エンドポイント（マスターキー必須、§4.2）で読める。変更はシート上で行う。API からの変更は未対応。
 
 ### 2.2 値のエンコード
 
@@ -391,7 +391,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/health` | ヘルスチェック（ベースパス外） |
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
-| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
 | POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
 | GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
@@ -549,7 +549,36 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - `POST` の `Location` も、`<ベースパス>/users/<objectId>` と `<ベースパス>/roles/<objectId>` になる。`GET /classes/_User/me` は `/users/me` と同じ応答を返す。
 - `/users` と `/roles` の作成・更新でも、`objectId`、`createdAt`、`updatedAt`、`ACL` に原子操作（`__op`）を指定すると 105 とする（§4.4）。
 
+`/schemas` は、シートの 1 行目と 2 行目から Parse 形式のスキーマを作る。すべてマスターキー必須で、無ければシートを読まずに 403（119）とする。
+
+```json
+{
+  "className": "GameScore",
+  "fields": {
+    "objectId": {"type": "String"},
+    "createdAt": {"type": "Date"},
+    "updatedAt": {"type": "Date"},
+    "ACL": {"type": "ACL"},
+    "score": {"type": "Number", "required": true, "defaultValue": 0}
+  }
+}
+```
+
+- `GET /schemas` は `{"results": [...]}` をシートの並び順で、`GET /schemas/:className` は 1 件をそのまま返す。
+- **対象**: `_Users`（`_User` として）、`_Groups`（`_Role` として）と、§2.1 のシート名の制約を満たすシート。`_Files` などその他の `_` 始まりのシート、クラス名に使えない名前のシート、グラフだけのシートは一覧に含めない。
+- **フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL` は、シートの内容にかかわらず常に上の型で返す。ACL の 9 カラムや `_password_hash` など、`_` 始まりのカラムは返さない。`_Role` の `groups` カラムは、`/roles` と同じく `roles` として返す。
+- **型**: §2.1.1 の `type` を `String` / `Number` / `Boolean` / `Date` / `Array` / `Object` / `Pointer` / `File` / `GeoPoint` にする。メタデータに型の無いカラムでは `type` を省略する。参照先クラスはメタデータに無いため、`Pointer` に `targetClass` は付けない。
+- **制約**: `required` は true のときだけ、`defaultValue` は `null` 以外の `default` があるときだけ付ける。`unique`、`min`、`max`、`format` は Parse のスキーマに無いため返さない。`classLevelPermissions` も、権限を行単位の ACL だけで管理するため返さない。
+- **読み取り**: 2 行目は D1 にキャッシュしていないため、常にシートを読む。シート数によらず、一覧の取得とまとめ読み（`values:batchGet`、40 シートごとに 1 回）だけで済ませる。
+- **エラー**: 使えないクラス名は 103、シートの無いクラスは 101（404）。カラム名の重複やメタデータの不備は、シート名とカラム名を示して 142 とする。一覧では 1 シートでも不備があれば全体を 142 とし、部分的な結果は返さない。
+- **変更**: `/schemas/:className` への `POST` / `PUT` / `DELETE` は未対応で、119 とする。
+
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
+
+- `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
+- HTTP ステータスは 400、メッセージは `<機能名> is not supported by SheetDB` とする。機能名は固定で、リクエストの内容は含めない。
+- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと下位のパス（`/push` を除く）も、実際には同じエラーで拒否する。
+- §4.1 のヘッダーの検証を先に行う。App ID やマスターキーが一致しなければ 403。
 
 ### 4.3 クエリ
 
