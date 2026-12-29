@@ -85,6 +85,16 @@ const DEFINITIONS = {
     description:
       "Google OAuth のクライアントシークレット（--yes では未登録なら必須）",
   },
+  googleApiKey: {
+    flag: "google-api-key",
+    env: "SHEETDB_GOOGLE_API_KEY",
+    description: "Google Picker 用のブラウザ API キー（--yes では必須）",
+  },
+  googleProjectNumber: {
+    flag: "google-project-number",
+    env: "SHEETDB_GOOGLE_PROJECT_NUMBER",
+    description: "Google Cloud のプロジェクト番号（--yes では必須）",
+  },
 } as const satisfies Record<string, AnswerOption>;
 
 export type AnswerId = keyof typeof DEFINITIONS;
