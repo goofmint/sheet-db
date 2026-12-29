@@ -99,14 +99,12 @@ const loginResponses = {
   400: errorResponse(111, 142, 200, 201, 205),
   403: errorResponse(119),
   404: errorResponse(101),
-  429: errorResponse(155),
   500: errorResponse(1),
 };
 
 const sessionErrors = {
   400: errorResponse(206, 209),
   403: errorResponse(119),
-  429: errorResponse(155),
   500: errorResponse(1),
 };
 

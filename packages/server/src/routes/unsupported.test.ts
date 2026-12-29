@@ -122,6 +122,6 @@ describe("未対応のエンドポイント", () => {
     expect(call?.parameters).toMatchObject([
       { name: "name", in: "path", required: true },
     ]);
-    expect(Object.keys(call?.responses ?? {})).toEqual(["400", "429"]);
+    expect(Object.keys(call?.responses ?? {})).toEqual(["400"]);
   });
 });

@@ -84,7 +84,6 @@ const UserSchema = z.record(z.string(), z.unknown()).openapi({
 
 const commonErrors = {
   403: errorResponse(119),
-  429: errorResponse(155),
   500: errorResponse(1),
 };
 

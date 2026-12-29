@@ -61,7 +61,6 @@ const listRoute = createRoute({
     },
     400: errorResponse(142),
     403: errorResponse(119),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -83,7 +82,6 @@ const getRoute = createRoute({
     400: errorResponse(103, 142),
     403: errorResponse(119),
     404: errorResponse(101),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -109,7 +107,8 @@ for (const method of ["post", "put", "delete"] as const) {
     method,
     path: "/schemas/{className}",
     summary: "未対応: スキーマの変更",
-    description: "常に 119 を返す。スキーマはシート上で変更する。",
+    description:
+      "対応していないため 119 を返す。スキーマはシート上で変更する。",
     security: [{ [MASTER_KEY_SECURITY]: [] }],
     request: { params: ParamsSchema },
     responses: { 400: errorResponse(119), 403: errorResponse(119) },

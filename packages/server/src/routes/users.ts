@@ -95,7 +95,6 @@ const signUpRoute = createRoute({
     403: errorResponse(119),
     404: errorResponse(101),
     415: errorResponse(142),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });

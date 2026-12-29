@@ -69,7 +69,6 @@ const invalidateRoute = createRoute({
     400: errorResponse(103, 111, 142),
     403: errorResponse(119),
     415: errorResponse(142),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -102,7 +101,6 @@ const statusRoute = createRoute({
       },
     },
     403: errorResponse(119),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });

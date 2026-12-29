@@ -75,9 +75,9 @@ for (const { name, pattern, operations } of UNSUPPORTED_FEATURES) {
           method,
           path,
           summary: `未対応: ${name}`,
-          description: "常に 119 を返す（レート制限の超過時を除く）。",
+          description: "対応していないため 119 を返す。",
           request: { params: pathParams(path) },
-          responses: { 400: errorResponse(119), 429: errorResponse(155) },
+          responses: { 400: errorResponse(119) },
         }),
       );
     }

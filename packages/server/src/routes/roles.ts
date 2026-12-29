@@ -151,7 +151,6 @@ const createRoleRoute = createRoute({
     400: errorResponse(105, 111, 119, 142, 209),
     403: errorResponse(119),
     415: errorResponse(142),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -176,7 +175,6 @@ const listRolesRoute = createRoute({
     },
     400: errorResponse(102, 111, 209),
     403: errorResponse(119),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -199,7 +197,6 @@ const getRoleRoute = createRoute({
     400: errorResponse(102, 111, 209),
     403: errorResponse(119),
     404: errorResponse(101),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -220,7 +217,6 @@ const updateRoleRoute = createRoute({
     403: errorResponse(119),
     404: errorResponse(101),
     415: errorResponse(142),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -240,7 +236,6 @@ const deleteRoleRoute = createRoute({
     400: errorResponse(209),
     403: errorResponse(119),
     404: errorResponse(101),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });

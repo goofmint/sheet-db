@@ -73,7 +73,6 @@ const uploadRoute = createRoute({
     400: errorResponse(111, 130, 142, 206, 209),
     403: errorResponse(119),
     413: errorResponse(129, 142),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
@@ -100,7 +99,6 @@ const deleteRoute = createRoute({
     },
     400: errorResponse(153),
     403: errorResponse(119),
-    429: errorResponse(155),
     500: errorResponse(1),
   },
 });
