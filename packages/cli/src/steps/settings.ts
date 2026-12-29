@@ -1,13 +1,13 @@
 import { CONFIG_DEFAULTS } from "@sheetdb/shared";
 import { z } from "zod";
-import { cacheTtlSecondsSchema } from "../config/schema.ts";
+import { CACHE_TTL_MESSAGE, cacheTtlSecondsSchema } from "../config/schema.ts";
 import { askConfirm, askText } from "../prompts/ask.ts";
 import type { SetupStep } from "./step.ts";
 
 const ttlAnswerSchema = z
   .string()
   .trim()
-  .regex(/^\d+$/, "キャッシュ TTL は 0 以上の整数にしてください")
+  .regex(/^\d+$/, CACHE_TTL_MESSAGE)
   .transform(Number)
   .pipe(cacheTtlSecondsSchema);
 
