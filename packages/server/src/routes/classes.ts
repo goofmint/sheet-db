@@ -66,7 +66,7 @@ function sheetNameOf(className: string): string {
 }
 
 /** カンマ区切りのフィールド名。空なら指定なしとして扱う。 */
-const fieldListSchema = z
+export const fieldListSchema = z
   .string()
   .optional()
   .transform((value) => {
@@ -116,7 +116,7 @@ const ParseObjectSchema = z.record(z.string(), z.unknown()).openapi({
 });
 
 // 形式の誤りを 142 ではなく 102 にするため、値は `parseQueryParams()` で検証する
-const FindObjectsQuerySchema = z.object({
+export const FindObjectsQuerySchema = z.object({
   where: z.string().optional().openapi({
     description: "検索条件の JSON",
     example: '{"score":{"$gte":1000}}',
@@ -152,7 +152,7 @@ const FindObjectsQuerySchema = z.object({
   }),
 });
 
-const FindResultSchema = z.object({
+export const FindResultSchema = z.object({
   results: z.array(ParseObjectSchema),
   count: z.int().nonnegative().optional().openapi({
     description: "条件に一致する件数。`count=1` のときだけ返す",
@@ -314,7 +314,7 @@ export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
 }
 
 /** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
-function operationResults(
+export function operationResults(
   fields: Readonly<Record<string, unknown>>,
   written: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {

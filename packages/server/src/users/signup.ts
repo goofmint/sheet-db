@@ -48,10 +48,10 @@ async function assertAvailable(
 }
 
 /**
- * キャッシュの検索では見つからない重複（同時のサインアップやシートの直接編集）を、
- * 書き込み時の一意制約の違反（142）から判別する。
+ * 書き込み時の一意制約の違反（142）を、`username` なら 202、`email` なら 203 にする。
+ * キャッシュの検索では見つからない重複（同時のサインアップやシートの直接編集）も判別できる。
  */
-function toTakenError(error: unknown): unknown {
+export function toTakenError(error: unknown): unknown {
   if (
     error instanceof ParseError &&
     error.code === PARSE_ERROR_CODES.ValidationError
