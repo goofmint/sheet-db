@@ -342,7 +342,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.1 共通
 
-- ベースパスは設定可能（既定 `/parse`）。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
+- ベースパスは設定可能（既定 `/parse`）。`/classes`、`/users`、`/roles`、`/files` で始まる値は、バッチの要素のパス（§4.2）と区別できないため、起動時にエラーにする。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。

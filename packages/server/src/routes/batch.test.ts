@@ -220,9 +220,6 @@ describe("要素のパス", () => {
     ["/parse", "/files/test/echo"],
     ["/api/v1", "/api/v1/files/test/echo"],
     ["/api/v1", "/files/test/echo"],
-    // ベースパスが要素のパスと重なる場合
-    ["/files", "/files/files/test/echo"],
-    ["/files", "/files/test/echo"],
   ])("ベースパス %s で %s を実行する", async (parseBasePath, path) => {
     const [result] = await batch(
       [{ method: "GET", path }],
@@ -258,6 +255,23 @@ describe("要素のパス", () => {
     expect(results[0]).toMatchObject({ error: { code: 107 } });
     expect(results[1]).toHaveProperty("success");
   });
+
+  it.each(["/classes", "/users", "/roles/v1", "/files"])(
+    "要素のパスと区別できないベースパス %s は、起動時に拒否する",
+    (parseBasePath) => {
+      expect(() => createApp({ parseBasePath })).toThrow("parseBasePath");
+    },
+  );
+
+  it.each(["", "/parse"])(
+    "ベースパス %j を付けても省いても、同じクラスを操作する",
+    async (prefix) => {
+      // `users` は `/users`（`_Users`）とは別の、通常のクラス
+      const [result] = await batch([create("a", `${prefix}/classes/users`)]);
+      expect(result).toHaveProperty("success.objectId");
+      expect(fake.cells("users")).toHaveLength(3);
+    },
+  );
 
   it("未定義のルートは 119 にする", async () => {
     expect(

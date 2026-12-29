@@ -24,7 +24,18 @@ export const MAX_BATCH_REQUESTS = 50;
 
 /** 要素として実行できるパス。ベースパスを除き、正規化した後の値と照合する。 */
 const ROUTABLE_PATH = /^\/(?:classes|users|roles|files)(?:\/|$)/;
-const BATCH_PATH = /^\/batch\/?$/;
+
+/**
+ * ベースパスが要素のパスと重ならないことを確かめる。重なると、`/classes/users/x` の
+ * ようなパスがベースパス付きか省略形かを区別できず、別のデータを操作しうる。
+ */
+export function assertUnambiguousBasePath(basePath: string): void {
+  if (ROUTABLE_PATH.test(basePath)) {
+    throw new Error(
+      `parseBasePath must not start with an API path: ${basePath}`,
+    );
+  }
+}
 
 const BatchElementSchema = z.object({
   method: z.enum(["GET", "POST", "PUT", "DELETE"]),
@@ -102,13 +113,9 @@ function routableUrl(path: string, c: Context<ParseEnv>): URL {
   const url = new URL(`${new URL(c.req.url).origin}${path}`);
   const basePath = c.req.header(BASE_PATH_HEADER) ?? "";
   if (url.pathname.startsWith(`${basePath}/`)) {
-    const stripped = url.pathname.slice(basePath.length);
-    // ベースパスが `/classes` などと重なる場合は、省いたパスとして扱えるよう残す
-    if (ROUTABLE_PATH.test(stripped) || BATCH_PATH.test(stripped)) {
-      url.pathname = stripped;
-    }
+    url.pathname = url.pathname.slice(basePath.length);
   }
-  if (BATCH_PATH.test(url.pathname)) {
+  if (/^\/batch\/?$/.test(url.pathname)) {
     throw invalidJson("Nested batch requests are not allowed.");
   }
   if (!ROUTABLE_PATH.test(url.pathname)) {
