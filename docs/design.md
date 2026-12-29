@@ -957,7 +957,7 @@ CREATE TABLE email_tokens (
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
 3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
-4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。
+4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。
@@ -1000,7 +1000,9 @@ CREATE TABLE email_tokens (
 - `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
 - 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
 - 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
-- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。対話モードでは非表示で入力し、`--yes` では環境変数だけで受け取る（例: `SHEETDB_GOOGLE_CLIENT_SECRET`）。
+- 入力された Workers Secret の値は、Secret 名をキーにして `ctx.answers` に入れ（例: `ctx.answers.GOOGLE_CLIENT_SECRET`）、手順 8 で登録するまでメモリにだけ置く。`GOOGLE_CLIENT_ID` は秘匿情報ではないためフラグでも渡せるが、同じ方法で受け渡す。
+- 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
 

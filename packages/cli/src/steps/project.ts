@@ -45,6 +45,7 @@ export const projectStep: SetupStep = {
 
     const workerName =
       config.workerName ?? suggestWorkerName(config.projectName);
+    const previousWorker = config.workerName;
     config.workerName = await resolveAnswer(ctx, {
       id: "workerName",
       schema: workerNameSchema,
@@ -56,6 +57,11 @@ export const projectStep: SetupStep = {
           validate,
         }),
     });
+
+    // Secret は Worker ごとに登録されるため、別の Worker では未登録に戻す
+    if (previousWorker !== undefined && previousWorker !== config.workerName) {
+      config.secrets = [];
+    }
 
     const currentDomain = config.customDomain ?? "";
     const customDomain = await resolveAnswer(ctx, {

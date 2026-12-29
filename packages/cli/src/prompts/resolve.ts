@@ -33,11 +33,16 @@ export async function resolveAnswer<T>(
   }
   raw ??= question.initialValue;
   if (raw === undefined) {
-    throw new CliError(`--${flag} または環境変数 ${env} を指定してください。`);
+    throw new CliError(
+      flag === undefined
+        ? `環境変数 ${env} を指定してください。`
+        : `--${flag} または環境変数 ${env} を指定してください。`,
+    );
   }
   const result = validate(question.schema, raw);
   if (!result.ok) {
-    throw new CliError(`--${flag}（${env}）が不正です: ${result.message}`);
+    const name = flag === undefined ? env : `--${flag}（${env}）`;
+    throw new CliError(`${name}が不正です: ${result.message}`);
   }
   return result.value;
 }

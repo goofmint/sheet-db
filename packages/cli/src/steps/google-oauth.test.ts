@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from "vitest";
+import { createFakePrompter } from "../../test/fake-prompter.ts";
+import { googleOAuthStep, oauthRedirectUri } from "./google-oauth.ts";
+import type { SetupContext } from "./step.ts";
+
+function setup(
+  replies: string[],
+  overrides: Partial<SetupContext> = {},
+  secrets: SetupContext["config"]["secrets"] = [],
+) {
+  const fake = createFakePrompter(replies);
+  const password = vi.spyOn(fake.prompter, "password");
+  const ctx: SetupContext = {
+    interactive: true,
+    prompter: fake.prompter,
+    answers: {},
+    config: { version: 1, workerName: "app", settings: {}, secrets },
+    saveConfig: () => Promise.resolve(),
+    ...overrides,
+  };
+  return { fake, password, ctx };
+}
+
+describe("oauthRedirectUri", () => {
+  it.each([
+    [
+      { customDomain: "api.example.com", workerName: "app" },
+      "https://api.example.com/setup/oauth/callback",
+    ],
+    [
+      { workerName: "app" },
+      "https://app.<アカウントのサブドメイン>.workers.dev/setup/oauth/callback",
+    ],
+    [
+      {},
+      "https://<Worker 名>.<アカウントのサブドメイン>.workers.dev/setup/oauth/callback",
+    ],
+  ])("%j", (config, expected) => {
+    expect(oauthRedirectUri(config)).toBe(expected);
+  });
+});
+
+describe("googleOAuthStep", () => {
+  it("手順を示し、シークレットは非表示で受け取ってメモリにだけ残す", async () => {
+    const { fake, password, ctx } = setup([" dummy-id ", "dummy-secret"]);
+    await googleOAuthStep.run(ctx);
+
+    expect(ctx.answers).toEqual({
+      GOOGLE_CLIENT_ID: "dummy-id",
+      GOOGLE_CLIENT_SECRET: "dummy-secret",
+    });
+    expect(password).toHaveBeenCalledTimes(1);
+    expect(fake.messages.join()).toContain("/setup/oauth/callback");
+    expect(fake.messages.join()).not.toContain("dummy-");
+    expect(JSON.stringify(ctx.config)).not.toContain("dummy-");
+    expect(ctx.config.secrets).toEqual([]);
+  });
+
+  it("空の値と空白を含む値は聞き直す", async () => {
+    const { fake, ctx } = setup(["", "id", "a b", "secret"]);
+    await googleOAuthStep.run(ctx);
+    expect(fake.rejected).toEqual([
+      "値を入力してください",
+      "空白を含めることはできません",
+    ]);
+  });
+
+  it("登録済みなら空の入力で変更せずに進める", async () => {
+    const { ctx } = setup(["", "new-secret"], {}, [
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+    ]);
+    await googleOAuthStep.run(ctx);
+    expect(ctx.answers).toEqual({ GOOGLE_CLIENT_SECRET: "new-secret" });
+  });
+
+  it("非対話モードでは渡された値を使い、質問しない", async () => {
+    const { fake, ctx } = setup([], {
+      interactive: false,
+      answers: { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" },
+    });
+    await googleOAuthStep.run(ctx);
+    expect(fake.questions).toEqual([]);
+    expect(fake.messages.join()).toContain("リダイレクト URI");
+  });
+
+  it("非対話モードでも登録済みの Secret は省略できる", async () => {
+    const { ctx } = setup([], { interactive: false }, [
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+    ]);
+    await googleOAuthStep.run(ctx);
+    expect(ctx.answers).toEqual({});
+  });
+
+  it.each([
+    [{}, "--google-client-id または環境変数 SHEETDB_GOOGLE_CLIENT_ID"],
+    [{ GOOGLE_CLIENT_ID: "id" }, "環境変数 SHEETDB_GOOGLE_CLIENT_SECRET を"],
+    [
+      { GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "dummy value" },
+      "SHEETDB_GOOGLE_CLIENT_SECRETが不正です: 空白を",
+    ],
+  ])("非対話モードの不足や不正はエラーにする: %j", async (answers, message) => {
+    const { ctx } = setup([], { interactive: false, answers });
+    const error = await googleOAuthStep.run(ctx).catch((e: unknown) => e);
+    expect(String(error)).toContain(message);
+    expect(String(error)).not.toContain("dummy value");
+  });
+});
