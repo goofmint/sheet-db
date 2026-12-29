@@ -25,7 +25,7 @@ export const ANSWER_OPTIONS = {
   cacheTtlSeconds: {
     flag: "cache-ttl-seconds",
     env: "SHEETDB_CACHE_TTL_SECONDS",
-    description: "キャッシュ TTL の秒数（既定: 1800）",
+    description: "キャッシュ TTL の秒数（60〜86400、既定: 1800）",
   },
   allowCreateSheet: {
     flag: "allow-create-sheet",

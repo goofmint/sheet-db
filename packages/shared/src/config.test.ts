@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  CACHE_TTL_SECONDS_RANGE,
   CONFIG_DEFAULTS,
   CONFIG_KEYS,
   SECRET_NAMES,
@@ -54,6 +55,12 @@ describe("設定の定数", () => {
       verify_user_emails: false,
       require_rest_api_key: false,
     });
+  });
+
+  it("cache_ttl_seconds の範囲は設計 §8.3 と一致し、既定値を含む", () => {
+    expect(CACHE_TTL_SECONDS_RANGE).toEqual({ min: 60, max: 86400 });
+    expect(CONFIG_DEFAULTS.cache_ttl_seconds).toBeGreaterThanOrEqual(60);
+    expect(CONFIG_DEFAULTS.cache_ttl_seconds).toBeLessThanOrEqual(86400);
   });
 
   it("設計 §8.3 の Secret 名と §7 の保存先に一致する", () => {

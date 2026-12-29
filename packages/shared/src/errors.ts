@@ -6,6 +6,8 @@ export const PARSE_ERROR_CODES = {
   InvalidQuery: 102,
   InvalidClassName: 103,
   InvalidKeyName: 105,
+  /** SheetDB では、バッチの件数とパスの誤りだけに使う（設計 §4.2）。 */
+  InvalidJson: 107,
   IncorrectType: 111,
   /** 権限なしのほか、未対応の操作にも使う。 */
   OperationForbidden: 119,
@@ -36,6 +38,7 @@ export const PARSE_ERROR_MESSAGES = {
   102: "Invalid query.",
   103: "Invalid class name.",
   105: "Invalid key name.",
+  107: "Invalid JSON.",
   111: "Incorrect type.",
   119: "Operation forbidden.",
   125: "Email address format is invalid.",
