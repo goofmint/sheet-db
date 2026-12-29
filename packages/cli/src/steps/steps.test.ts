@@ -103,7 +103,7 @@ describe("各ステップの質問", () => {
       SETUP_STEPS,
       context({
         prompter: fake.prompter,
-        answers: { projectName: "App", cacheTtlSeconds: "10" },
+        answers: { projectName: "App", cacheTtlSeconds: "100" },
       }),
     );
     expect(fake.questions).toHaveLength(8);
@@ -119,7 +119,7 @@ describe("各ステップの質問", () => {
       "secret",
       "key",
       "1",
-      "5",
+      "75",
       true,
     ]);
     const ctx = context({
@@ -131,7 +131,7 @@ describe("各ステップの質問", () => {
         customDomain: "old.example.com",
         settings: {
           storage_provider: "google_drive",
-          cache_ttl_seconds: 5,
+          cache_ttl_seconds: 75,
           allow_create_sheet_via_api: false,
         },
         secrets: [],
@@ -147,7 +147,7 @@ describe("各ステップの質問", () => {
       undefined,
       undefined,
       undefined,
-      "5",
+      "75",
       false,
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");

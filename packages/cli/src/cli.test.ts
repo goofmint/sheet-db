@@ -168,14 +168,14 @@ describe("init（対話）", () => {
       "app",
       "",
       "s3",
-      "9",
+      "90",
       true,
     ]);
     const cli = harness(dir, { isTTY: true, createPrompter: () => prompter });
     expect(await cli.run("init")).toBe(0);
     expect(await load(dir)).toMatchObject({
       projectName: "App",
-      settings: { cache_ttl_seconds: 9 },
+      settings: { cache_ttl_seconds: 90 },
     });
   });
 
@@ -193,7 +193,7 @@ describe("init（対話）", () => {
   it("既存のファイルは確認してから更新する", async () => {
     const dir = await tempDir();
     await harness(dir).run("init", "--yes", "--project-name", "a");
-    const answers = ["b", "b", "", "s3", "9", true];
+    const answers = ["b", "b", "", "s3", "90", true];
 
     const declined = createFakePrompter([false]);
     const no = harness(dir, {
