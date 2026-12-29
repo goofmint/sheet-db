@@ -357,7 +357,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` を置く。認証・ヘッダー不要で `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）を置く。いずれも認証・ヘッダー不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
@@ -384,7 +384,9 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
-| GET | `/health` | ヘルスチェック |
+| GET | `/health` | ヘルスチェック（ベースパス外） |
+| GET | `/docs` | API ドキュメントの画面（ベースパス外） |
+| GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
@@ -482,6 +484,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
 - `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
 - `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
+
+API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
+
+- `/openapi.json` には実装済みのルートだけを載せる。パスはベースパスを含まず、`servers` に設定 `public_url` を入れる。未設定なら、同じホストのベースパス（`/parse`）とする。`/health` の `servers` は `/` とする。
+- 認証のヘッダー（`X-Parse-Application-Id`、`X-Parse-Session-Token`、`X-Parse-Master-Key`、`X-Parse-REST-API-Key`）はセキュリティスキームとして定義する。ルートの `security` には固有の要件（マスターキー必須、セッション必須）だけを書き、App ID と、`require_rest_api_key` が true の場合の REST API キーは生成時に加える。
+- タグは、ルートに指定が無ければパスの先頭の要素から決める（`packages/server/src/openapi.ts`）。新しい種類のパスを追加したら、対応表にも加える。
+- `/docs` は Scalar で表示する。画面のスクリプトは jsDelivr からバージョンを固定して読み込むため、閲覧にはインターネット接続が必要になる。画面で入力したキーを外部のサービスに送らないよう、テレメトリーと AI 機能は無効にし、プロキシも設定しない。
+- 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
