@@ -357,7 +357,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` を置く。認証・ヘッダー不要で `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）を置く。いずれも認証・ヘッダー不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
@@ -384,7 +384,9 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
-| GET | `/health` | ヘルスチェック |
+| GET | `/health` | ヘルスチェック（ベースパス外） |
+| GET | `/docs` | API ドキュメントの画面（ベースパス外） |
+| GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
@@ -412,6 +414,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
 - `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
+- `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
+
+検索 `GET /classes/:className` は次のように処理する。クエリの解釈は §4.3 に従う。
+
+- 200 で `{ results }` を返す。`count=1` なら `count` を加える。
+- クラス名（103）、セッション（209）、クエリパラメータと `where`（102）の順に調べてから、キャッシュを検索する。同じパラメータの重複は、これらより先に 111 とする。
+- 使えるクラス名は単体取得と同じ。存在しないクラスは、エラーにせず空の結果（`count=1` なら `count: 0`）とする。不正な `where` は、クラスが無くても 102 とする。
+- 読み取り権限の無い行は、`results` にも `count` にも含めない。
+- `_User` の検索では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
+- SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
 - `include` は受け付けるが、Pointer の展開を実装するまでは無視する。
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
@@ -451,6 +463,20 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `/sessions/me`: `sessionToken`、`user`（`_User` への Pointer）、`createdAt`（ISO 8601 文字列）、`expiresAt`（Parse の Date 型）、`restricted: false` を返す。D1 `sessions` に無い `objectId`、`updatedAt`、`createdWith`、`installationId` は返さない。
 - `/logout`、`/users/me`、`/sessions/me` は、トークンが無ければ 206、無効または期限切れなら 209 とする。対象をトークンで決めるため、マスターキーがあってもトークンを必須とし、検証する。
 
+ユーザーの一覧と、`/users/:objectId` は次のように処理する。ここに無い点は `/classes` の対応する操作と同じで、`_Users` の ACL を適用する。
+
+- 一覧 `GET /users`: `GET /classes/:className`（上記）と同じ処理で `_Users` を検索する。`where` と `order` の `email` と `authData` の制限、応答での除外も同じ。
+- 取得 `GET /users/:objectId`: 読み取り権限が無い場合も 101 とする。
+- 更新と削除は、本人のセッションかマスターキーを必要とする。それ以外は、ACL で許可されていても 206 とする（Parse 準拠）。行を探す前に判定し、ユーザーの有無を明かさない。本人でも、ACL の `update` / `delete` が無ければ 101 とする。
+- 更新 `PUT /users/:objectId`: `{ updatedAt }` と、原子操作を適用したフィールドの値を返す。`password`、`username`、`email` を変えたときの処理は §6.1 と §6.3 を参照。
+  - `username` が空文字列か `null` なら 200、`password` が空文字列か `null` なら 201。どちらも原子操作は使えない（111）。
+  - `email` の形式が不正なら 125。空文字列、`null`、`Delete` 操作なら削除する。
+  - `username` の重複は 202、`email` の重複は 203。書き込み時の `unique` の判定（§5.3 の 142）を変換するため、`_Users` の 2 行目から `unique` を外すと検出しない。
+  - `authData` はマスターキー付きの場合だけ変更でき、それ以外は空の `{}`、`null`、原子操作でも 252 とする（検証していない外部アカウントを結び付けられないようにするため）。
+  - `emailVerified` はマスターキー付きの場合だけ変更でき、それ以外は `null` でも 119 とする（メールの確認を回避できないようにするため）。真偽値と `null`（空欄にする）だけを受け付け、原子操作を含むほかの値は 111 とする。
+  - `ACL` を送ると 9 カラムすべてを置き換えるが、本人の `read` / `write` は必ず加える（Parse 準拠）。マスターキー付きなら、送られた内容だけを使う。
+- 削除 `DELETE /users/:objectId`: ユーザーの全セッションとメールトークンを失効させ、行を空欄にする。セッションは、途中で作られたものを残さないよう、行の削除の前後で 2 回失効させる。行の削除後は、キャッシュからも行が消えたことを確実にする。どちらかに失敗したら内部エラーにする。後始末は行が既に無い場合も行うので、マスターキーで再送すれば（応答は 101）完了する。`_Groups` の `users` に残る objectId は取り除かない。
+
 メールの送信を依頼するエンドポイントと、メールのリンク先のページは次のように応答する。トークンの扱いは §6.3 を参照。
 
 - `/requestPasswordReset`: 200 で `{}` を返す。該当するユーザーがいなくても同じ応答とし、マスターキー付きの場合だけ 205 を返す。
@@ -458,6 +484,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - どちらも `email` が無いか空なら 204、文字列でなければ 111。セッションは検証しない。
 - `/apps/:appId/*` は HTML を返す。ブラウザが直接開くため `X-Parse-*` ヘッダーを要求せず、App ID はパスで、権限はトークンで確かめる。App ID の不一致と、トークンの欠落、期限切れ、使用済み、種別違い、ユーザーの削除は、区別せず 410 とする。
 - `POST /apps/:appId/request_password_reset` は、フォーム（`application/x-www-form-urlencoded`）で `token` と `new_password` を受け取る。`new_password` の欠落と短すぎるパスワードは 400。
+
+API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
+
+- `/openapi.json` には実装済みのルートだけを載せる。パスはベースパスを含まず、`servers` に設定 `public_url` を入れる。未設定なら、同じホストのベースパス（`/parse`）とする。`/health` の `servers` は `/` とする。
+- 認証のヘッダー（`X-Parse-Application-Id`、`X-Parse-Session-Token`、`X-Parse-Master-Key`、`X-Parse-REST-API-Key`）はセキュリティスキームとして定義する。ルートの `security` には固有の要件（マスターキー必須、セッション必須）だけを書き、App ID と、`require_rest_api_key` が true の場合の REST API キーは生成時に加える。
+- タグは、ルートに指定が無ければパスの先頭の要素から決める（`packages/server/src/openapi.ts`）。新しい種類のパスを追加したら、対応表にも加える。
+- `/docs` は Scalar で表示する。画面のスクリプトは jsDelivr からバージョンを固定して読み込むため、閲覧にはインターネット接続が必要になる。画面で入力したキーを外部のサービスに送らないよう、テレメトリーと AI 機能は無効にし、プロキシも設定しない。
+- 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
@@ -496,7 +530,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - **`$nearSphere`**: 中心の `GeoPoint` からの距離で絞り込み、近い順に並べる。距離は、地球を球とみなしてハバーサイン公式で求める。半径は 6371 km、3958.8 マイルとする。`GeoPoint` の無い行には一致しない。
   - 上限の単位は、`$maxDistance` と `$maxDistanceInRadians` がラジアン（中心角）、`$maxDistanceInMiles` がマイル、`$maxDistanceInKilometers` がキロメートル。境界を含む。負の値、2 つ以上の同時指定、`$nearSphere` の無い指定は 102 とする。
   - 上限を省略すると、距離では絞り込まない。返す件数は他のクエリと同じく `limit`（既定 100）で決まる。
-  - `order` を同時に指定しても無視し、常に距離順とする。Parse Server の PostgreSQL 版と同じ動作で、MongoDB 版（`order` を優先）とは異なる。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
+  - `order` を同時に指定すると、距離順ではなく `order` の順に並べる（Parse のガイドに準拠）。距離による絞り込みは、どちらでも行う。同じ距離の行は行番号順とする。配列のフィールドは、最も近い要素の距離で並べる。
   - 並び順を 1 つに決めるため、`where` 全体で 1 回だけ使える。`$and` の中には書けるが、`$or` / `$nor` の中では 102 とする。並べ替えの要らない絞り込みには `$geoWithin.$centerSphere` を使う。
 - **`$geoWithin.$centerSphere`**: `[中心, 半径（ラジアン）]`。境界を含む。並び順は変えない。
 - **`$geoWithin.$polygon`**: 3 つ以上の頂点の配列。辺と頂点を含む。始点を最後に繰り返しても、繰り返さなくてもよい。経度を x、緯度を y とする平面上の図形として判定するため、`$box` と同じく日付変更線をまたがない。またぐ範囲は 2 つに分けて `$or` で指定する。`Polygon` 型の値（`{"__type":"Polygon"}`）での指定は 102 とする。
@@ -517,7 +551,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 `where` 以外のクエリパラメータの解析は `packages/server/src/query/params.ts`、検索の実行は `packages/server/src/query/execute.ts` に集約し、次の取り決めに従う。
 
 - **`order`**: カンマ区切りで 10 個まで。`-` を付けると降順になる。フィールド名の規則は `where` と同じで、`_` 始まりは並び順から値を推測できるため 102 とする。`$` 始まり（`$score` など）も 102 とする。`Date` は日時の順に並べる。型が混在するときは、値なし、数値と真偽値（`false` は 0、`true` は 1）、文字列の順とする。値の無いフィールドと `null` は区別せず、昇順では先頭、降順では末尾に置く。同順の行は、昇順・降順のどちらでも行番号順とする。
-- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` は件数だけを取得する指定として `count=1` のときに限り受け付け、`results` を空の配列にする。`count` が無ければ 102 とする。
+- **`limit`**: 省略時は 100。`query_limit_max` を超える値は、Parse Server と同じくエラーにせず上限に切り詰める。上限が 100 より小さければ、省略時も上限に従う。`0` なら `results` を空の配列にする（Parse 準拠）。`count=1` と組み合わせると、件数だけを取得できる。
 - **`skip`**: 省略時は 0。
 - **`count`**: `1` か `true` なら、`skip` / `limit` を適用する前の件数を `count` として返す。`0` か `false` なら省略と同じ。行と件数は 1 つの D1 バッチで読み、食い違わないようにする。
 - **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
@@ -737,7 +771,13 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - シートの直接編集で値が重複していれば、行番号の小さい行を使う。
 - ユーザーが存在しない、パスワードが違う、パスワードが未設定、保存値の形式が不正、のいずれも同じ 101（`Invalid username/password.`）とする。照合できるハッシュが無い場合もダミーのハッシュで同じ計算を行い、応答時間からユーザーの有無を推測しにくくする。
 - 設定 `verify_user_emails` が true で `emailVerified` が FALSE なら、照合に成功しても 205（`User email is not verified.`）とし、セッションを発行しない。`email` を登録していないユーザーも、`emailVerified` が FALSE ならログインできない。セルが空欄なら拒否しない。
+- セッションの発行後に行を読み直し、照合の間にパスワードの変更かユーザーの削除が済んでいれば、発行したセッションを取り消して 101 とする。変更時の失効処理より後に発行されたセッションが残らないようにするため。
 - ログイン時の再ハッシュは行わない。
+
+パスワードの変更（`PUT /users/:objectId`）:
+
+- 再ハッシュして `_password_hash` だけに保存し、平文は保存も応答もしない。
+- 書き込みに成功した後、そのユーザーのセッションを、変更に使ったものを除いて失効させる。マスターキーで変えた場合は全セッションを失効させる。発行済みのパスワードリセット用トークンも失効させる。
 
 セッションの扱い:
 
@@ -780,14 +820,14 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 
 ログインと作成（`packages/server/src/users/auth0.ts`）:
 
-- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。
+- 既存のユーザーでログインするときは、行を更新しない。リクエストの他のフィールドと、トークンの `email` の変更は反映しない。セッションの発行後にユーザーを探し直し、途中で削除されていれば、セッションを取り消して 101 とする。
 - 作成するときの `email` は、トークンの `email_verified` が true で形式が正しい場合だけ保存し、`emailVerified` を TRUE にする。それ以外は両方とも空欄にする。マスターキー付きの `emailVerified` も使わない。確認メールは送らず、常にセッションを発行する。
 - ログインで `emailVerified` は調べない（Parse Server 準拠。`verify_user_emails` による 205 は、パスワードでのログインだけに適用する）。
 - `authData` には `{"auth0":{"id":"<sub>"}}` だけを保存し、ID トークンは保存しない。`_password_hash` は空欄にする。`ACL` とその他のフィールドは、サインアップ（§4.2）と同じく扱う。
 - `email` が同じ既存のユーザーがいても、自動では紐付けず 203 とする。`username` が `sub` と同じ別のユーザーがいれば 202 とする。
 - 同じ `sub` の同時のリクエストや、キャッシュに未反映のユーザーは、作成時の `username` または `authData` の重複（§5.3 の `unique`）で検出する。その場合はキャッシュ、シートの順に探し直し、見つかったユーザーでログインする。
 - `POST /login` は `authData` を受け付けない。Parse SDK の `logInWith` は `POST /users` を使う。
-- `authData` を書き込めるのは、ID トークンを検証するこの経路だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
+- `authData` を書き込めるのは、ID トークンを検証するこの経路と、マスターキー付きの `PUT /users/:objectId`（§4.2）だけとする。ユーザーの更新などで検証せずに保存すると、他人の `sub` を名乗れてしまうため。
 
 ### 6.3 パスワードリセット・メール確認
 
@@ -800,6 +840,10 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
+- `PUT /users/:objectId` で `email` が変わったときの細則は次のとおり。
+  - 前と同じ値なら何もせず、`email` も書き込まない（同時に変更された別のアドレスを戻さないため）。ただし、マスターキーで `emailVerified` の TRUE を同時に指定した場合は、別のアドレスが確認済みにならないよう、必ず組で書き込む。変わったときは、変更前のアドレスに届いたリンクを使えないよう、発行済みのトークンを種別によらず失効させる。行を更新する前に行い、失敗したら更新しない。
+  - `emailVerified` は、`verify_user_emails` が true なら FALSE にして新しいアドレスに確認メールを送り、false の場合と `email` を削除した場合は空欄にする。マスターキーで TRUE を同時に指定すれば、確認済みとして保存し、メールを送らない。
+  - メールは行を更新した後に `waitUntil` で送る。送信の失敗はログに残すだけで、更新は成功として応答する。変更に使ったセッションは有効なままとする。
 - サインアップの確認メールは、行を作成した後に `waitUntil` で送る。`public_url` の未設定や送信の失敗はログに残すだけで、サインアップは成功として応答する。ユーザーは `POST /verificationEmailRequest` で再送できる。
 - 設定 `verify_user_emails`（既定 false）が true のときのみ確認メールを送る。メールの本文にトークン以外の秘匿情報を含めない。
 
@@ -814,10 +858,10 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
 
 - 新しいパスワードは 8 文字以上とする。トークンを消費する前に検証し、短ければ同じトークンでフォームを再表示する。サインアップには最小の長さを設けない（Parse 準拠）。
 - 再設定は、`_Users` のキャッシュの確認（未取得なら取り込む）→ 全セッションの失効 → トークンの消費 → `_password_hash` の書き込み → 全セッションと残りのリセットトークンの失効、の順に行う。取り込みか最初の失効に失敗したら何も変えず、同じリンクでやり直せる。書き込みの後にも失効させるのは、途中で古いパスワードによって作られたセッションを残さないため。書き込みに失敗した場合もトークンは戻さず、メールの再送を求める。
-- 再設定とメールの確認では、書き込みの後に、新しい値がキャッシュに反映されたことを確かめる（§5.3 のとおり、反映の失敗は書き込みの失敗にならないため）。反映されていなければ、そのユーザーの行をキャッシュから除き、`_Users` を期限切れにして次の読み取りで取得し直させる。取得し直すまで、そのユーザーはログインできない。反映の有無にかかわらず `last_write_at` を記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。再設定で先に取り込んでおくのは、未取得のシートの初回の取得が、書き込みと競合しても古い内容を期限切れとして保存するため。
+- 再設定とメールの確認、`PUT /users/:objectId` での `password` と `email` の変更（`email` の削除を除く）、`emailVerified` を FALSE にする変更では、書き込みの後に、新しい値がキャッシュに反映されたことを確かめる（§5.3 のとおり、反映の失敗は書き込みの失敗にならないため）。反映されていなければ、そのユーザーの行をキャッシュから除き、`_Users` を期限切れにして次の読み取りで取得し直させる。取得し直すまで、そのユーザーはログインできない。反映の有無にかかわらず `last_write_at` を記録し、書き込みの前に始まった再取得が古い内容を戻すのを防ぐ。再設定で先に取り込んでおくのは（`PUT` では権限の判定のときに取り込む）、未取得のシートの初回の取得が、書き込みと競合しても古い内容を期限切れとして保存するため。
 - `verify_user_emails` を false にした後も、送信済みの確認リンクは受け付ける。
 - 確認用のトークンには宛先のアドレスを記録し、ユーザーの現在の `email` と完全に一致する場合だけ `emailVerified` を TRUE にする。変更前のアドレスに送ったリンクで、新しいアドレスが確認済みになるのを防ぐため。一致しない場合と、宛先の記録が無い場合（カラムの追加前に発行したトークン）は 410 とする。照合は `SheetWriter` の直列化の中で、シートの最新の行に対して行う（`updateRow` の `expected`）。
-- リセット用のトークンには宛先を記録しない。`email` を変更する処理は、そのユーザーの両種別のトークンを失効させること（T6-5）。
+- リセット用のトークンにも宛先を記録し、パスワードを書き込むときに同じ方法で照合する。`email` の変更（`PUT /users/:objectId`）では両種別のトークンを失効させるが、それと同時に依頼されたリンクが残りうるため。宛先の記録が無いトークン（この照合の導入前に発行したもの）は照合しない。
 - 差し込む値はすべてエスケープする。応答には `Content-Security-Policy`（スクリプトと外部リソース、フレームへの埋め込みを禁止）、`Cache-Control: no-store`、`Referrer-Policy: no-referrer` を付け、トークンの漏えいを防ぐ。
 
 ```sql
@@ -825,7 +869,7 @@ CREATE TABLE email_tokens (
   token          TEXT PRIMARY KEY,
   user_object_id TEXT NOT NULL,
   kind           TEXT NOT NULL CHECK (kind IN ('reset', 'verify')),
-  email          TEXT,                        -- verify のリンクの宛先。reset では NULL
+  email          TEXT,                        -- リンクの宛先
   expires_at     INTEGER NOT NULL             -- Unix 秒
 );
 ```

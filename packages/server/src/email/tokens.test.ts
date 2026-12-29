@@ -68,11 +68,11 @@ describe("createEmailToken", () => {
     },
   );
 
-  it("reset では宛先を保存しない", async () => {
+  it("reset でも宛先を保存する", async () => {
     await issue("reset");
 
     expect(await db.select().from(emailTokens)).toMatchObject([
-      { email: null },
+      { email: "user@example.com" },
     ]);
   });
 
@@ -132,7 +132,7 @@ describe("consumeEmailToken", () => {
     const other = await issue();
 
     expect(await consumeEmailToken(db, token, "reset", at(NOW + 3599))).toEqual(
-      { userObjectId: "user000001" },
+      { userObjectId: "user000001", email: "user@example.com" },
     );
     expect(
       await consumeEmailToken(db, token, "reset", at(NOW)),

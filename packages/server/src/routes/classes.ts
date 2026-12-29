@@ -1,18 +1,27 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import {
+  aclReadFilterSql,
   aclToColumns,
   assertCan,
   fromCacheRow,
   loadDefaultAcl,
   mergeAclColumns,
   normalizeAcl,
+  type Principal,
   principalFromContext,
   resolveCreateAcl,
   splitAclColumns,
   toParseObject,
+  type ToParseObjectOptions,
   userToParseObject,
 } from "../acl/index.ts";
-import { cacheContextFromHono, createCacheReader } from "../cache/index.ts";
+import {
+  cacheContextFromHono,
+  type CacheRow,
+  createCacheReader,
+  ensureSheetCache,
+} from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { getSheetWriter } from "../do/index.ts";
@@ -26,6 +35,14 @@ import {
 import type { ParseEnv } from "../middleware/parse.ts";
 import { resolveSession } from "../middleware/session.ts";
 import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
+import {
+  assertSearchableUserOrder,
+  assertSearchableUserWhere,
+  compileWhere,
+  executeQuery,
+  parseQueryParams,
+  rewriteSubqueries,
+} from "../query/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
 
 const USERS_SHEET = "_Users";
@@ -49,7 +66,7 @@ function sheetNameOf(className: string): string {
 }
 
 /** カンマ区切りのフィールド名。空なら指定なしとして扱う。 */
-const fieldListSchema = z
+export const fieldListSchema = z
   .string()
   .optional()
   .transform((value) => {
@@ -95,6 +112,68 @@ const ParseObjectSchema = z.record(z.string(), z.unknown()).openapi({
     updatedAt: "2026-12-28T00:00:00.000Z",
     score: 1337,
     ACL: { "*": { read: true } },
+  },
+});
+
+// 形式の誤りを 142 ではなく 102 にするため、値は `parseQueryParams()` で検証する
+export const FindObjectsQuerySchema = z.object({
+  where: z.string().optional().openapi({
+    description: "検索条件の JSON",
+    example: '{"score":{"$gte":1000}}',
+  }),
+  order: z.string().optional().openapi({
+    description: "並び順（カンマ区切り）。`-` を付けると降順",
+    example: "-score,createdAt",
+  }),
+  limit: z.string().optional().openapi({
+    description:
+      "返す件数の上限。省略時は 100。設定 `query_limit_max` を超える値は切り詰める",
+    example: "20",
+  }),
+  skip: z.string().optional().openapi({
+    description: "先頭から読み飛ばす件数",
+    example: "0",
+  }),
+  count: z.string().optional().openapi({
+    description:
+      "`1` なら、`limit` と `skip` を適用する前の件数を `count` で返す",
+    example: "1",
+  }),
+  keys: z.string().optional().openapi({
+    description: "返すフィールド（カンマ区切り）",
+    example: "score,playerName",
+  }),
+  excludeKeys: z.string().optional().openapi({
+    description: "除くフィールド（カンマ区切り）。`keys` より優先する",
+  }),
+  // TODO(T5-4): Pointer の展開を実装する
+  include: z.string().optional().openapi({
+    description: "展開する Pointer（カンマ区切り）。未実装のため無視する",
+  }),
+});
+
+export const FindResultSchema = z.object({
+  results: z.array(ParseObjectSchema),
+  count: z.int().nonnegative().optional().openapi({
+    description: "条件に一致する件数。`count=1` のときだけ返す",
+  }),
+});
+
+const findObjectsRoute = createRoute({
+  method: "get",
+  path: "/classes/{className}",
+  summary: "オブジェクトの検索",
+  description:
+    "読み取り権限の無いオブジェクトは、結果にも件数にも含めない。マスターキーは ACL をバイパスする。存在しないクラスは空の結果になる。",
+  request: { params: ClassParamsSchema, query: FindObjectsQuerySchema },
+  responses: {
+    200: {
+      description: "条件に一致したオブジェクト",
+      content: { "application/json": { schema: FindResultSchema } },
+    },
+    400: errorResponse(102, 103, 111, 209),
+    403: errorResponse(119),
+    500: errorResponse(1),
   },
 });
 
@@ -235,7 +314,7 @@ export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
 }
 
 /** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
-function operationResults(
+export function operationResults(
   fields: Readonly<Record<string, unknown>>,
   written: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
@@ -245,6 +324,67 @@ function operationResults(
       return typeof sent === "object" && sent !== null && "__op" in sent;
     }),
   );
+}
+
+/** キャッシュの行を、主体に見せてよい Parse 形式にする。読み取り権限は確かめない。 */
+function toResponseObject(
+  sheetName: string,
+  row: CacheRow,
+  principal: Principal,
+  options: Pick<ToParseObjectOptions, "keys" | "excludeKeys">,
+): Record<string, unknown> {
+  const values = fromCacheRow(row);
+  return sheetName === USERS_SHEET
+    ? userToParseObject(values, {
+        ...options,
+        forOwner: principal.isMaster || principal.userObjectId === row.objectId,
+      })
+    : toParseObject(values, options);
+}
+
+/**
+ * クエリ文字列の条件でシートを検索し、応答の本文を返す（設計 §4.2、§4.3）。
+ * `/users` のように、クラス名をパスに持たない検索でも使える。
+ */
+export async function findObjects(
+  c: Context<ParseEnv>,
+  sheetName: string,
+): Promise<z.output<typeof FindResultSchema>> {
+  const principal = await principalFromContext(c);
+  const cacheCtx = cacheContextFromHono(c);
+  const { db } = cacheCtx;
+  const limitMax = await getConfig(db, c.env, "query_limit_max");
+  const params = parseQueryParams(c.req.query(), { limitMax });
+  if (sheetName === USERS_SHEET && !principal.isMaster) {
+    assertSearchableUserWhere(params.where);
+    assertSearchableUserOrder(params.order);
+  }
+
+  // 不正な条件は、シートの有無にかかわらず 102 にする
+  const aclSql = aclReadFilterSql(principal);
+  const compiled = compileWhere(
+    await rewriteSubqueries(params.where, {
+      cacheCtx,
+      sheetNameOf,
+      aclSqlFor: () => aclSql,
+      limitMax,
+    }),
+  );
+  if (!(await ensureSheetCache(cacheCtx, sheetName))) {
+    return { results: [], ...(params.count && { count: 0 }) };
+  }
+
+  const { results, ...rest } = await executeQuery(db, sheetName, params, {
+    aclSql,
+    compiled,
+  });
+  // TODO(T5-4): `includePointers()` で `params.include` の Pointer を展開する
+  return {
+    results: results.map((row) =>
+      toResponseObject(sheetName, row, principal, params),
+    ),
+    ...rest,
+  };
 }
 
 /** `/classes` 配下のルート。 */
@@ -337,6 +477,12 @@ classes.openapi(updateObjectRoute, async (c) => {
   );
 });
 
+classes.openapi(findObjectsRoute, async (c) => {
+  const { className } = c.req.valid("param");
+  // TODO(T3-10): `_User` と `_Role` は、`/users` と `/roles` の検索処理に渡す
+  return c.json(await findObjects(c, sheetNameOf(className)), 200);
+});
+
 classes.openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
   const { keys, excludeKeys } = c.req.valid("query");
@@ -349,18 +495,12 @@ classes.openapi(getObjectRoute, async (c) => {
   const row = await reader.getObject(sheetName, objectId);
   if (!row) throw objectNotFound();
 
-  const values = fromCacheRow(row);
-  assertCan(splitAclColumns(values).acl, "read", principal);
+  assertCan(splitAclColumns(fromCacheRow(row)).acl, "read", principal);
 
-  const options = { keys, excludeKeys };
-  const object =
-    sheetName === USERS_SHEET
-      ? userToParseObject(values, {
-          ...options,
-          forOwner: principal.isMaster || principal.userObjectId === objectId,
-        })
-      : toParseObject(values, options);
-  return c.json(object, 200);
+  return c.json(
+    toResponseObject(sheetName, row, principal, { keys, excludeKeys }),
+    200,
+  );
 });
 
 classes.openapi(deleteObjectRoute, async (c) => {
