@@ -779,6 +779,38 @@ describe("Google OAuth", () => {
       expect((await open(`/setup?token=${reissued}`)).status).toBe(200);
     });
 
+    it("準備中に別のスプレッドシートが選ばれたら、完了しない", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      const original = fake.client.getSpreadsheetMeta.getMockImplementation()!;
+      fake.client.getSpreadsheetMeta.mockImplementationOnce(async () => {
+        await setConfig(db, pickerEnv, "spreadsheet_id", "sheet-2");
+        return original();
+      });
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(410);
+      expect(await status()).toEqual({
+        state: "pending",
+        spreadsheetId: "sheet-2",
+      });
+      expect((await open(`/setup?token=${token}`)).status).toBe(200);
+    });
+
+    it("準備済みでも閲覧専用なら、選び直しを案内する", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      await select({ spreadsheetId: "sheet-1" });
+      ({ token } = await issue());
+      const before = structuredClone(fake.cells("_Users"));
+      fake.client.updateValues.mockRejectedValueOnce(
+        new SheetsApiError("permission_denied", 403),
+      );
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(400);
+      expect(await status()).toMatchObject({ state: "pending" });
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(200);
+      expect(fake.cells("_Users")).toEqual(before);
+    });
+
     it("スプレッドシートを選ぶ前にフォルダを送っても、完了しない", async () => {
       reply({ "/drive/v3/files/folder-1": folder });
       const res = await select({ folderId: "folder-1" });

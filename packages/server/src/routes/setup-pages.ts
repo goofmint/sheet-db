@@ -286,7 +286,8 @@ async function complete(c: Context<AppEnv>, token: string) {
   }
   // 準備の途中に読まれた、見出しの無い内容を残さない
   await resetSheetCaches(db);
-  if (!(await finishSetup(db, token))) return c.html(invalidTokenPage(), 410);
+  if (!(await finishSetup(db, { token, spreadsheetId })))
+    return c.html(invalidTokenPage(), 410);
   deleteCookie(c, TOKEN_COOKIE, { path: "/setup" });
   return c.html(
     messagePage(

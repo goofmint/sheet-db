@@ -7,9 +7,11 @@ import type { Bindings } from "../env.ts";
 import { logInternalError, toParseError } from "../errors/index.ts";
 import { getGoogleTokenProviderFromEnv } from "../google/index.ts";
 import {
+  cellRef,
   createSheetsClient,
   DEFAULT_SHEET_NAMES,
   ensureDefaultSheets,
+  readHeader,
   SheetsApiError,
   type SheetsApiErrorReason,
   type SheetsClient,
@@ -64,6 +66,17 @@ export function setSheetWriterDependencies(
   dependencies = { ...defaults, ...overrides };
 }
 
+/**
+ * 何も書かずに準備が済んだスプレッドシートに、書き込めることを確かめる。
+ * 見出しのセルに同じ値を書くため、内容は変わらない。
+ */
+async function assertWritable(client: SheetsClient): Promise<void> {
+  const { columns } = await readHeader(client, "_Users");
+  await client.updateValues(cellRef("_Users", columns.indexOf("objectId"), 1), [
+    ["objectId"],
+  ]);
+}
+
 /** 内部エラーの詳細はログにだけ残し、呼び出し元には渡さない。 */
 function toErrorBody(error: unknown): ParseErrorBody {
   const { code, message } = toParseError(error);
@@ -113,7 +126,11 @@ export class SheetWriter extends DurableObject<Bindings> {
   prepareDefaultSheets(): Promise<PrepareOutcome> {
     return this.#enqueue(DEFAULT_SHEET_NAMES, async () => {
       try {
-        await ensureDefaultSheets(await this.#createClient());
+        const client = await this.#createClient();
+        const reports = await ensureDefaultSheets(client);
+        if (reports.every(({ addedColumns }) => addedColumns.length === 0)) {
+          await assertWritable(client);
+        }
         return { ok: true };
       } catch (error) {
         return {
