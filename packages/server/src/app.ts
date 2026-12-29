@@ -12,6 +12,7 @@ import {
 } from "./parse-api.ts";
 import { createDocs } from "./routes/docs.ts";
 import { health } from "./routes/health.ts";
+import { setupPages } from "./routes/setup-pages.ts";
 
 export interface AppOptions {
   /** Parse 互換 API のベースパス。`/` で始め、末尾には付けない。 */
@@ -30,6 +31,7 @@ export function createApp({
   app.onError(handleError);
   app.notFound(handleNotFound);
   app.route("/", health);
+  app.route("/", setupPages);
   app.route("/", createDocs(parseApi, parseBasePath));
   mountParseApi(app, parseApi, parseBasePath);
   return app;

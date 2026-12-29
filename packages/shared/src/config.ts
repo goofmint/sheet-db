@@ -37,6 +37,9 @@ export const CONFIG_KEYS = [
   "require_rest_api_key",
   "auth0_domain",
   "auth0_client_id",
+  "setup_token_hash",
+  "setup_token_expires_at",
+  "setup_completed_at",
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
@@ -67,6 +70,8 @@ interface NonStringConfigValues {
   storage_provider: StorageProviderName;
   verify_user_emails: boolean;
   require_rest_api_key: boolean;
+  setup_token_expires_at: number;
+  setup_completed_at: number;
 }
 
 /** 設定キーごとの（復号・デコード後の）値の型。 */
