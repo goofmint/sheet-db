@@ -248,9 +248,13 @@ emailPages
     const owner = await consumeEmailToken(db, token, "reset");
     if (
       !owner ||
-      !(await updateUser(c.env, owner.userObjectId, {
-        _password_hash: passwordHash,
-      }))
+      // 変更前のアドレスに送ったリンクで、パスワードを変えられないようにする
+      !(await updateUser(
+        c.env,
+        owner.userObjectId,
+        { _password_hash: passwordHash },
+        owner.email === undefined ? {} : { email: owner.email },
+      ))
     ) {
       return c.html(invalidLinkPage(), 410);
     }

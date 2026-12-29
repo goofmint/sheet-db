@@ -2,8 +2,8 @@ import { env as testEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import type { Bindings } from "../env.ts";
-import { createParseApi, MASTER_KEY_SECURITY } from "../parse-api.ts";
-import { requireMaster } from "./master.ts";
+import { createParseApi } from "../parse-api.ts";
+import { MASTER_KEY_SECURITY, requireMaster } from "./master.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
