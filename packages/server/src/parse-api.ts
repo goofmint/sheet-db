@@ -17,6 +17,7 @@ import { roles } from "./routes/roles.ts";
 import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
+import { files } from "./routes/files.ts";
 import { users } from "./routes/users.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
@@ -52,6 +53,7 @@ export function createParseApi() {
   api.route("/", users);
   api.route("/", classes);
   api.route("/", roles);
+  api.route("/", files);
   return api;
 }
 
