@@ -17,6 +17,8 @@ export const invalidQuery = factory(PARSE_ERROR_CODES.InvalidQuery);
 export const invalidClassName = factory(PARSE_ERROR_CODES.InvalidClassName);
 /** 105 */
 export const invalidKeyName = factory(PARSE_ERROR_CODES.InvalidKeyName);
+/** 107: バッチの件数やパスの誤り。 */
+export const invalidJson = factory(PARSE_ERROR_CODES.InvalidJson);
 /** 111 */
 export const incorrectType = factory(PARSE_ERROR_CODES.IncorrectType);
 /** 119: 権限なし、未対応の操作。 */
@@ -25,6 +27,11 @@ export const operationForbidden = factory(PARSE_ERROR_CODES.OperationForbidden);
 export const invalidEmailAddress = factory(
   PARSE_ERROR_CODES.InvalidEmailAddress,
 );
+/** 129: `max_file_size_bytes` の超過。HTTP ステータスは 413 とする。 */
+export const fileTooLarge = () =>
+  new ParseError(PARSE_ERROR_CODES.FileTooLarge, undefined, 413);
+/** 130 */
+export const fileSaveError = factory(PARSE_ERROR_CODES.FileSaveError);
 /** 141 */
 export const sheetCreationDisabled = factory(
   PARSE_ERROR_CODES.SheetCreationDisabled,

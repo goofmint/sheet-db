@@ -175,6 +175,28 @@ describe("POST /users（authData.auth0）", () => {
     expect(fake.cells("_Users")).toEqual(before);
   });
 
+  it("途中で削除されたユーザーには、発行したセッションを残さない", async () => {
+    await signIn();
+    await db.delete(sessions);
+    fake.cells("_Users").splice(2);
+    await testEnv.DB.exec(
+      "CREATE TRIGGER delete_user BEFORE INSERT ON sessions BEGIN DELETE FROM cache_rows; END",
+    );
+    try {
+      await expect(
+        signInWithAuth0(
+          { db, env, getSheetsClient: () => fake.client, waitUntil: vi.fn() },
+          env,
+          await authDataOf(),
+          { bodyAcl: undefined, fields: {} },
+        ),
+      ).rejects.toMatchObject({ code: 101 });
+      expect(await db.select().from(sessions)).toEqual([]);
+    } finally {
+      await testEnv.DB.exec("DROP TRIGGER delete_user");
+    }
+  });
+
   it.each([
     ["未確認", { email, email_verified: false }],
     ["確認状況が不明", { email }],

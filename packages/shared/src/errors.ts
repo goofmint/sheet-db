@@ -6,10 +6,15 @@ export const PARSE_ERROR_CODES = {
   InvalidQuery: 102,
   InvalidClassName: 103,
   InvalidKeyName: 105,
+  /** SheetDB では、バッチの件数とパスの誤りだけに使う（設計 §4.2）。 */
+  InvalidJson: 107,
   IncorrectType: 111,
   /** 権限なしのほか、未対応の操作にも使う。 */
   OperationForbidden: 119,
   InvalidEmailAddress: 125,
+  FileTooLarge: 129,
+  /** ストレージへの保存と `_Files` への記録の失敗、空のファイル。 */
+  FileSaveError: 130,
   /** Parse では Cloud Code の失敗（ScriptFailed）。SheetDB では設定によるシート作成の禁止を表す。 */
   SheetCreationDisabled: 141,
   ValidationError: 142,
@@ -33,9 +38,12 @@ export const PARSE_ERROR_MESSAGES = {
   102: "Invalid query.",
   103: "Invalid class name.",
   105: "Invalid key name.",
+  107: "Invalid JSON.",
   111: "Incorrect type.",
   119: "Operation forbidden.",
   125: "Email address format is invalid.",
+  129: "File is too large.",
+  130: "Could not save the file.",
   141: "Sheet creation via API is disabled.",
   142: "Validation failed.",
   200: "Username is required.",

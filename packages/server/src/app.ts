@@ -10,10 +10,15 @@ import {
   DEFAULT_PARSE_BASE_PATH,
   mountParseApi,
 } from "./parse-api.ts";
+import { createDocs } from "./routes/docs.ts";
+import { assertUnambiguousBasePath } from "./routes/batch.ts";
 import { health } from "./routes/health.ts";
 
 export interface AppOptions {
-  /** Parse 互換 API のベースパス。`/` で始め、末尾には付けない。 */
+  /**
+   * Parse 互換 API のベースパス。`/` で始め、末尾には付けない。
+   * `/classes` など、バッチの要素のパスと重なる値は使えない。
+   */
   parseBasePath?: string;
   /** マウントする Parse 互換 API。テストで差し替える。 */
   parseApi?: ReturnType<typeof createParseApi>;
@@ -24,11 +29,13 @@ export function createApp({
   parseBasePath = DEFAULT_PARSE_BASE_PATH,
   parseApi = createParseApi(),
 }: AppOptions = {}) {
+  assertUnambiguousBasePath(parseBasePath);
   // defaultHook はマウントしたルートにも引き継がれる
   const app = new OpenAPIHono<AppEnv>({ defaultHook: handleValidation });
   app.onError(handleError);
   app.notFound(handleNotFound);
   app.route("/", health);
+  app.route("/", createDocs(parseApi, parseBasePath));
   mountParseApi(app, parseApi, parseBasePath);
   return app;
 }

@@ -13,10 +13,16 @@ export function toBase64Url(bytes: Uint8Array): string {
     .replaceAll("=", "");
 }
 
+/** 大きなファイルも扱うため、文字ごとの中間配列を作らずに変換する。 */
+function decode(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 /** 標準 Base64 をバイト列にするスキーマ。 */
-export const base64Bytes = z
-  .base64()
-  .transform((value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+export const base64Bytes = z.base64().transform(decode);
 
 /** デコード後の長さが `length` バイトの標準 Base64 だけを受け付けるスキーマ。 */
 export const base64BytesOf = (length: number) =>
@@ -26,8 +32,5 @@ export const base64BytesOf = (length: number) =>
 export const base64UrlBytes = z
   .base64url()
   .transform((value) =>
-    Uint8Array.from(
-      atob(value.replaceAll("-", "+").replaceAll("_", "/")),
-      (c) => c.charCodeAt(0),
-    ),
+    decode(value.replaceAll("-", "+").replaceAll("_", "/")),
   );
