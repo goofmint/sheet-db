@@ -2,6 +2,7 @@ import { createMiddleware } from "hono/factory";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { requestLimitExceeded } from "../errors/index.ts";
+import { CLIENT_IP_HEADER } from "./parse-headers.ts";
 import type { ParseEnv } from "./parse.ts";
 import { findSession } from "./session.ts";
 
@@ -27,7 +28,7 @@ export const rateLimit = createMiddleware<ParseEnv>(async (c, next) => {
   ) {
     const key = (await findSession(c))
       ? `s:${sessionToken}`
-      : `ip:${c.req.header("CF-Connecting-IP") || "unknown"}`;
+      : `ip:${c.req.header(CLIENT_IP_HEADER) || "unknown"}`;
     const { success } = await limiter.limit({ key });
     if (!success) {
       c.header("Retry-After", String(RATE_LIMIT_PERIOD_SECONDS));

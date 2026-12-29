@@ -46,7 +46,7 @@
 - [x] T2-2 読み取りフローを実装する（キャッシュ無しは同期取得、期限切れは古い値を返しつつ `ctx.waitUntil` で再取得、`refresh_started_at` による多重更新抑止。設計 §5.2）
 - [x] T2-3 行単位のキャッシュ更新を実装する（作成・更新・削除後に該当行だけを反映。設計 §5.3）
 - [x] T2-4 Cron Trigger による期限間近シートの先回り更新を実装する（任意設定）
-- [ ] T2-5 `cache_ttl_seconds` の設定反映と、マスターキーによる手動キャッシュ無効化エンドポイントを実装する
+- [x] T2-5 `cache_ttl_seconds` の設定反映と、マスターキーによる手動キャッシュ無効化エンドポイントを実装する
 
 ## フェーズ 3: Parse 互換 API コア
 
@@ -57,7 +57,7 @@
 - [x] T3-5 `POST /classes/:className`（作成）を実装する。メタデータ検証、既定値適用、シート自動生成、キャッシュ反映を含む
 - [x] T3-6 `GET /classes/:className/:objectId`（単体取得）を実装する
 - [x] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
-- [ ] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
+- [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
 
@@ -107,9 +107,9 @@
 
 ## フェーズ 8: 付随 API とドキュメント
 
-- [ ] T8-1 `POST /batch`（最大 50 件、各要素の成功・失敗を Parse 形式で返す）を実装する
+- [x] T8-1 `POST /batch`（最大 50 件、各要素の成功・失敗を Parse 形式で返す）を実装する
 - [ ] T8-2 `GET /schemas`、`GET /schemas/:className`（マスターキー必須。ヘッダー行とメタデータ行から生成）を実装する。`PUT` によるメタデータ更新は任意
-- [ ] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
+- [x] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
 - [x] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
 - [ ] T8-5 Parse JavaScript SDK を接続した E2E テスト（サインアップ → オブジェクト作成 → クエリ → ファイル → ACL 拒否 → 削除）を作成する
 

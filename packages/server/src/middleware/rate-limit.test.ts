@@ -184,6 +184,27 @@ describe("キー", () => {
 });
 
 describe("適用範囲", () => {
+  it("バッチは本体と要素を同じキーで数え、超過した要素だけを 155 にする", async () => {
+    const limiter = fakeLimiter(2);
+    const element = { method: "GET", path: "/parse/classes/_Invalid" };
+    const res = await setup(limiter).send(
+      { "Content-Type": "application/json" },
+      {
+        method: "POST",
+        path: "/parse/batch",
+        body: JSON.stringify({ requests: [element, element] }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject([
+      { error: { code: 103 } },
+      { error: { code: 155, error: "Too many requests" } },
+    ]);
+    expect(limiter.limit.mock.calls).toEqual(
+      Array.from({ length: 3 }, () => [{ key: `ip:${IP}` }]),
+    );
+  });
+
   it("未定義のルートも数える", async () => {
     const { send } = setup(fakeLimiter(0));
     expect((await send({}, { path: "/parse/unknown" })).status).toBe(429);

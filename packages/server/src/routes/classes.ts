@@ -24,7 +24,11 @@ import {
 } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
-import { getSheetWriter } from "../do/index.ts";
+import {
+  assertOperationTargets,
+  getSheetWriter,
+  isOperation,
+} from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
@@ -209,7 +213,7 @@ const getObjectRoute = createRoute({
 
 const CreateObjectSchema = z.record(z.string(), z.unknown()).openapi({
   description:
-    "保存するフィールドと、任意の `ACL`。`createdAt` と `updatedAt` は無視する",
+    "保存するフィールドと、任意の `ACL`。原子操作（`__op`）も指定できる。`createdAt` と `updatedAt` は無視する",
   example: { score: 1337, ACL: { "*": { read: true } } },
 });
 
@@ -315,10 +319,9 @@ export function operationResults(
   written: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(written).filter(([name]) => {
-      const sent = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      return typeof sent === "object" && sent !== null && "__op" in sent;
-    }),
+    Object.entries(written).filter(
+      ([name]) => Object.hasOwn(fields, name) && isOperation(fields[name]),
+    ),
   );
 }
 
@@ -400,8 +403,10 @@ classes.openapi(createObjectRoute, async (c) => {
   // 作成に権限は要らないが、無効なセッションは匿名として扱わない
   await resolveSession(c);
 
-  const { ACL: bodyAcl, objectId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   const customId =
     objectId === undefined
       ? undefined
@@ -444,8 +449,10 @@ classes.openapi(updateObjectRoute, async (c) => {
   if (!isValidObjectId(objectId)) throw objectNotFound();
   const principal = await principalFromContext(c);
 
-  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   assertSameObjectId(bodyId, objectId);
 
   const context = cacheContextFromHono(c);
