@@ -121,6 +121,7 @@ const RETRYABLE_AUTH_ERRORS: Partial<Record<GoogleAuthError["code"], string>> =
     scope_not_granted:
       "Google Drive のファイルへのアクセスを許可してください。",
     refresh_token_missing: "Google から必要な認証情報を受け取れませんでした。",
+    invalid_token_response: "Google から必要な認証情報を受け取れませんでした。",
     token_endpoint_unavailable:
       "Google に接続できませんでした。しばらくしてからお試しください。",
   };

@@ -388,6 +388,7 @@ describe("Google OAuth", () => {
       () => Response.json({ error: "invalid_grant" }, { status: 400 }),
     ],
     ["Google の障害", () => new Response(null, { status: 503 })],
+    ["不正な応答", () => new Response("not json")],
   ])("%s なら保存せず、やり直しを案内する", async (_name, reply) => {
     const { state, cookie } = await start();
     fetchSpy.mockResolvedValueOnce(reply());
