@@ -56,6 +56,20 @@ describe("googleOAuthStep", () => {
     expect(ctx.config.secrets).toEqual([]);
   });
 
+  it("カスタムドメインが無いときだけ、サブドメインの置き換えを案内する", async () => {
+    const workersDev = setup(["id", "secret"]);
+    await googleOAuthStep.run(workersDev.ctx);
+    expect(workersDev.fake.messages.join()).toContain("置き換える");
+
+    const custom = setup(["id", "secret"]);
+    custom.ctx.config.customDomain = "api.example.com";
+    await googleOAuthStep.run(custom.ctx);
+    expect(custom.fake.messages.join()).toContain(
+      "https://api.example.com/setup/oauth/callback",
+    );
+    expect(custom.fake.messages.join()).not.toContain("置き換える");
+  });
+
   it("空の値と空白を含む値は聞き直す", async () => {
     const { fake, ctx } = setup(["", "id", "a b", "secret"]);
     await googleOAuthStep.run(ctx);
