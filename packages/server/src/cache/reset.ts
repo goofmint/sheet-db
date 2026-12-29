@@ -15,8 +15,8 @@ export async function resetSheetCaches(
   db: Db,
   now: Date = new Date(),
 ): Promise<void> {
-  // 同じ秒に始まる取り直しまで古いとみなさないよう、1 秒前とする
-  const staleUntil = Math.floor(now.getTime() / 1000) - 1;
+  // 同じ秒に始まった取り直しも古いとみなされるが、期限切れとして保存されるだけで済む
+  const staleUntil = Math.floor(now.getTime() / 1000);
   await guard(
     db.batch([
       db.delete(cacheRows),
