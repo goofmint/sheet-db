@@ -17,6 +17,8 @@ export function httpStatusOf(code: ParseErrorCode): ErrorStatusCode {
       return 500;
     case PARSE_ERROR_CODES.ObjectNotFound:
       return 404;
+    case PARSE_ERROR_CODES.RequestLimitExceeded:
+      return 429;
     default:
       return 400;
   }

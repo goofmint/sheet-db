@@ -59,7 +59,7 @@
 - [x] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
 - [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
-- [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
+- [x] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
 
 ## フェーズ 4: ACL
 
@@ -101,7 +101,7 @@
 - [ ] T7-2 S3 互換プロバイダーを `aws4fetch` で実装する（`publicUrl` は `s3_public_base_url` + キー）。R2 / AWS S3 / MinIO に対して統合テストを行う
 - [ ] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
 - [x] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
-- [ ] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
+- [x] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
 - [ ] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得と削除に ACL が効くことをテストする
 - [ ] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
 
@@ -134,7 +134,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 ## フェーズ 10: 運用と公開
 
 - [ ] T10-1 構造化ログとエラーハンドリングを整備する（秘匿情報のマスク、Sheets API エラーの分類）
-- [ ] T10-2 レート制限（Application ID またはセッション単位）を実装する
+- [x] T10-2 レート制限（セッションまたは IP アドレス単位、設計 §4.6）を実装する
 - [ ] T10-3 README とセットアップガイド、Parse SDK からの移行ガイドを書く（`sheetdb.dev` のドキュメント原稿を兼ねる）
 - [ ] T10-4 デプロイ手順と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する
 - [ ] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す

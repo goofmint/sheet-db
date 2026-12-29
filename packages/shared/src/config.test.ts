@@ -34,6 +34,7 @@ describe("設定の定数", () => {
       "verify_user_emails",
       "google_drive_folder_id",
       "require_rest_api_key",
+      "rate_limit_enabled",
       "auth0_domain",
       "auth0_client_id",
       "setup_token_hash",
@@ -54,6 +55,7 @@ describe("設定の定数", () => {
       storage_provider: "s3",
       verify_user_emails: false,
       require_rest_api_key: false,
+      rate_limit_enabled: true,
     });
   });
 

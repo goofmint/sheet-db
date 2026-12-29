@@ -75,7 +75,7 @@ for (const { name, pattern, operations } of UNSUPPORTED_FEATURES) {
           method,
           path,
           summary: `未対応: ${name}`,
-          description: "常に 119 を返す。",
+          description: "対応していないため 119 を返す。",
           request: { params: pathParams(path) },
           responses: { 400: errorResponse(119) },
         }),
