@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
+  hasAccountId,
   readWranglerConfig,
   replaceDatabaseId,
   writeDatabaseId,
@@ -44,9 +45,24 @@ describe("replaceDatabaseId", () => {
   it.each([
     ["ブロックが無い", 'name = "a"'],
     ["DB 以外だけ", `[[d1_databases]]\nbinding = "X"\ndatabase_id = "a"`],
+    [
+      "値が三重引用符",
+      `[[d1_databases]]\nbinding = "DB"\ndatabase_id = """${ZERO}"""`,
+    ],
     ["database_id が無い", '[[d1_databases]]\nbinding = "DB"'],
   ])("%s なら undefined", (_, toml) => {
     expect(replaceDatabaseId(toml, DATABASE_ID)).toBeUndefined();
+  });
+});
+
+describe("hasAccountId", () => {
+  it.each([
+    ['name = "a"\naccount_id = "x"\n[vars]\n', true],
+    ['"account_id" = "x"', true],
+    ['# account_id = "x"', false],
+    ['name = "a"\n[vars]\naccount_id = "x"', false],
+  ])("%j → %s", (toml, expected) => {
+    expect(hasAccountId(toml)).toBe(expected);
   });
 });
 

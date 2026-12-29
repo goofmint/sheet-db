@@ -1,3 +1,4 @@
+import type { SecretName } from "@sheetdb/shared";
 import type { ParseArgsOptionsConfig } from "node:util";
 
 /** ウィザードの回答を、対話の代わりに渡すためのフラグと環境変数。 */
@@ -39,8 +40,11 @@ export const ANSWER_OPTIONS = {
 
 export type AnswerId = keyof typeof ANSWER_OPTIONS;
 
-/** フラグ・環境変数で渡された未検証の回答。 */
-export type Answers = Partial<Record<AnswerId, string>>;
+/**
+ * フラグ・環境変数で渡された未検証の回答と、ステップが集めた Workers Secret の値。
+ * Secret は Secret 名をキーにして入れる。設定ファイルには保存しない。
+ */
+export type Answers = Partial<Record<AnswerId | SecretName, string>>;
 
 export const ANSWER_IDS = Object.keys(ANSWER_OPTIONS) as AnswerId[];
 

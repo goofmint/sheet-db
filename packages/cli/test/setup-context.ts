@@ -11,7 +11,6 @@ export async function setupContext(
     prompter: createFakePrompter([]).prompter,
     answers: {},
     config: { version: 1, settings: {}, secrets: [] },
-    secretValues: {},
     wrangler: overrides.wrangler ?? (await createFakeWrangler()).wrangler,
     saveConfig: () => Promise.resolve(),
     ...overrides,

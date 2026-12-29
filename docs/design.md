@@ -1018,7 +1018,7 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
    2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` を書き換える。ほかの内容は変えない。
    3. `wrangler d1 migrations apply DB --remote`。
    4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。
-   5. 値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。
+   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。
    6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。公開 URL は `WRANGLER_OUTPUT_FILE_PATH` の構造化出力から取得し、`endpoint` に保存する。
 
 - D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。

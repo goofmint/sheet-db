@@ -39,7 +39,7 @@ async function setup(config: Partial<ConfigDraft> = {}, handler?: Handler) {
 describe("deployStep", () => {
   it("D1 作成・マイグレーション・Secret 登録・デプロイを順に行う", async () => {
     const { ctx, commands, configPath } = await setup();
-    ctx.secretValues.GOOGLE_CLIENT_ID = "client";
+    ctx.answers.GOOGLE_CLIENT_ID = "client";
     await deployStep.run(ctx);
 
     expect(commands()).toEqual([
@@ -70,7 +70,7 @@ describe("deployStep", () => {
     const { ctx, saved, calls } = await setup();
     await deployStep.run(ctx);
     const exposed = JSON.stringify([saved, calls.map(({ args }) => args)]);
-    const values = Object.values(ctx.secretValues);
+    const values = Object.values(ctx.answers);
     expect(values).toHaveLength(3);
     for (const value of values) {
       expect(exposed).not.toContain(value);
@@ -93,7 +93,7 @@ describe("deployStep", () => {
 
   it("登録済みでも新しい値が入力されていれば登録し直す", async () => {
     const { ctx, commands } = await setup({ secrets: ["GOOGLE_CLIENT_ID"] });
-    ctx.secretValues.GOOGLE_CLIENT_ID = "new";
+    ctx.answers.GOOGLE_CLIENT_ID = "new";
     await deployStep.run(ctx);
     expect(commands()).toContain("secret put GOOGLE_CLIENT_ID --name my-app");
     expect(

@@ -10,30 +10,29 @@ const GENERATORS = {
 } as const satisfies Partial<Record<SecretName, () => string>>;
 
 /**
- * 未登録の Application ID・マスターキー・設定の暗号鍵を生成し、`ctx.secretValues` に入れる。
+ * 未登録の Application ID・マスターキー・設定の暗号鍵を生成し、`ctx.answers` に入れる。
  * 登録済み、または既に値があるものは変えない。
  * 利用者が控える必要のある Application ID とマスターキーは、生成したときだけ表示する。
  */
 export function ensureGeneratedSecrets(
-  ctx: Pick<SetupContext, "config" | "secretValues" | "prompter">,
+  ctx: Pick<SetupContext, "config" | "answers" | "prompter">,
 ): void {
   const generated = (
     Object.keys(GENERATORS) as (keyof typeof GENERATORS)[]
   ).filter(
     (name) =>
-      ctx.secretValues[name] === undefined &&
-      !ctx.config.secrets.includes(name),
+      ctx.answers[name] === undefined && !ctx.config.secrets.includes(name),
   );
   for (const name of generated) {
-    ctx.secretValues[name] = GENERATORS[name]();
+    ctx.answers[name] = GENERATORS[name]();
   }
 
   const lines: string[] = [];
   if (generated.includes("APPLICATION_ID")) {
-    lines.push(`Application ID: ${ctx.secretValues.APPLICATION_ID}`);
+    lines.push(`Application ID: ${ctx.answers.APPLICATION_ID}`);
   }
   if (generated.includes("MASTER_KEY")) {
-    lines.push(`マスターキー: ${ctx.secretValues.MASTER_KEY}`);
+    lines.push(`マスターキー: ${ctx.answers.MASTER_KEY}`);
   }
   if (lines.length > 0) {
     ctx.prompter.info(

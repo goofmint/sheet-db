@@ -10,8 +10,7 @@ describe("ensureGeneratedSecrets", () => {
     ensureGeneratedSecrets(ctx);
     ensureGeneratedSecrets(ctx);
 
-    const { APPLICATION_ID, MASTER_KEY, CONFIG_ENCRYPTION_KEY } =
-      ctx.secretValues;
+    const { APPLICATION_ID, MASTER_KEY, CONFIG_ENCRYPTION_KEY } = ctx.answers;
     expect(APPLICATION_ID).toMatch(/^[0-9a-f]{32}$/);
     expect(MASTER_KEY).toMatch(/^[0-9a-f]{64}$/);
     expect(Buffer.from(CONFIG_ENCRYPTION_KEY ?? "", "base64")).toHaveLength(32);
@@ -28,14 +27,14 @@ describe("ensureGeneratedSecrets", () => {
     const ctx = await setupContext({
       prompter: fake.prompter,
       config: { version: 1, settings: {}, secrets: ["MASTER_KEY"] },
-      secretValues: { APPLICATION_ID: "existing" },
+      answers: { APPLICATION_ID: "existing" },
     });
     ensureGeneratedSecrets(ctx);
-    expect(Object.keys(ctx.secretValues)).toEqual([
+    expect(Object.keys(ctx.answers)).toEqual([
       "APPLICATION_ID",
       "CONFIG_ENCRYPTION_KEY",
     ]);
-    expect(ctx.secretValues.APPLICATION_ID).toBe("existing");
+    expect(ctx.answers.APPLICATION_ID).toBe("existing");
     expect(fake.messages).toEqual([]);
   });
 });

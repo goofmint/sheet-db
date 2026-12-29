@@ -1,6 +1,6 @@
-import { appendFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeWrangler } from "../../test/fake-wrangler.ts";
+import { createFakeWrangler, WRANGLER_TOML } from "../../test/fake-wrangler.ts";
 import { setupContext } from "../../test/setup-context.ts";
 import { cloudflareAccountStep } from "./cloudflare-account.ts";
 
@@ -37,7 +37,7 @@ describe("cloudflareAccountStep", () => {
     await expect(cloudflareAccountStep.run(ctx)).resolves.toBeUndefined();
 
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", undefined);
-    await appendFile(configPath, 'account_id = "id-2"\n');
+    await writeFile(configPath, `account_id = "id-2"\n${WRANGLER_TOML}`);
     await expect(cloudflareAccountStep.run(ctx)).resolves.toBeUndefined();
   });
 });

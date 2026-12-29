@@ -37,7 +37,7 @@ export const deployStep: SetupStep = {
 
     ensureGeneratedSecrets(ctx);
     for (const name of SECRET_NAMES) {
-      const value = ctx.secretValues[name];
+      const value = ctx.answers[name];
       if (value === undefined) {
         continue;
       }
