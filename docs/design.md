@@ -52,7 +52,7 @@ sheet-db/
 │  ├ server/               Worker 本体（Hono）
 │  │  ├ src/
 │  │  │  ├ routes/         Parse 互換エンドポイント
-│  │  │  ├ middleware/     認証・CORS
+│  │  │  ├ middleware/     認証・CORS・レート制限
 │  │  │  ├ errors/         Parse 形式のエラー、例外の変換、OpenAPI のエラースキーマ
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
@@ -698,6 +698,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
 | 202 / 203 | username / email 重複 |
 | 206 / 209 | セッション未指定 / 無効 |
+| 155 | リクエスト数の上限超過（§4.6） |
 | 252 | 未対応の認証方式（§6.2） |
 
 #### HTTP ステータス
@@ -708,6 +709,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 |---|---|
 | 1 | 500 |
 | 101 | 404 |
+| 155 | 429 |
 | その他 | 400 |
 
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
@@ -722,6 +724,27 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
 - 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する。
+
+### 4.6 レート制限
+
+Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
+
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
+- `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
+- 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
+- セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
+- `CF-Connecting-IP` が無い環境（ローカルなど）では、IP アドレスで数えるリクエスト全体で 1 つのキーを共有する。
+- マスターキーのリクエストは対象外とする。
+- 適用範囲は、Parse 共通ミドルウェア（§4.1）を通過したすべてのリクエスト。未定義のルートも含む。App ID やキーの検証で拒否したリクエスト、CORS のプリフライト、ベースパス外の `/health`・`/docs`・`/openapi.json`、メールのリンク先（`/apps/:appId/*`）は数えない。
+- バッチ（`/batch`）は、本体と各要素をそれぞれ 1 リクエストとして、バッチの送信元と同じキーで数える。途中で上限に達したら、残りの要素の結果が 155 のエラーになる。
+- 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。OpenAPI の 429 は、文書の生成時（`packages/server/src/openapi.ts`）に対象の全ルートへ足すため、ルートごとには書かない。
+- 設定 `rate_limit_enabled`（既定 true）を false にすると、デプロイせずに無効化できる。バインディングが無い環境（テストなど）でも何もしない。
+
+制約:
+
+- カウンターは Cloudflare の拠点ごとに独立し、結果整合で更新される。厳密な上限ではなく、過剰な利用を抑えるための目安とする。
+- IP アドレスで数えるリクエストは、同じ IP アドレスを共有するクライアント（NAT やモバイル回線など）で上限も共有する。
+- IP アドレスを変えながら送る分散した攻撃は防げない。対策が必要なら、Cloudflare の WAF（Rate Limiting Rules）を併用する。
 
 ## 5. キャッシュ
 
@@ -1133,6 +1156,7 @@ CREATE TABLE configs (
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
+| `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
