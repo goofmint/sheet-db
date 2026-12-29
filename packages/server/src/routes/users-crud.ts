@@ -37,8 +37,8 @@ import { isValidObjectId } from "../parse/index.ts";
 import { includePointers } from "../query/index.ts";
 import { getUser, USERS_SHEET, type UserValues } from "../users/index.ts";
 import { updateUser } from "../users/update.ts";
+import { assertNoReservedKeys } from "./_fields.ts";
 import {
-  assertNoReservedKeys,
   fieldListSchema,
   findObjects,
   FindObjectsQuerySchema,

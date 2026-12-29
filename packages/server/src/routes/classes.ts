@@ -29,12 +29,11 @@ import {
   errorResponse,
   handleValidation,
   invalidClassName,
-  invalidKeyName,
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { resolveSession } from "../middleware/session.ts";
-import { isValidObjectId, objectIdSchema } from "../parse/index.ts";
+import { isValidObjectId } from "../parse/index.ts";
 import {
   assertSearchableUserOrder,
   assertSearchableUserWhere,
@@ -46,6 +45,11 @@ import {
   rewriteSubqueries,
 } from "../query/index.ts";
 import { assertSheetName } from "../sheets/index.ts";
+import {
+  assertNoReservedKeys,
+  assertSameObjectId,
+  parseCustomObjectId,
+} from "./_fields.ts";
 
 const USERS_SHEET = "_Users";
 
@@ -300,24 +304,6 @@ const deleteObjectRoute = createRoute({
   },
 });
 
-/** ACL カラムや `_password_hash` を、クライアントから直接書けないようにする。 */
-export function assertNoReservedKeys(
-  fields: Readonly<Record<string, unknown>>,
-): void {
-  const name = Object.keys(fields).find((key) => key.startsWith("_"));
-  if (name !== undefined) throw invalidKeyName(`Invalid key name: ${name}`);
-}
-
-/** クライアントが指定した objectId を検証する。マスターキーが無ければ 105。 */
-export function parseCustomObjectId(value: unknown, isMaster: boolean): string {
-  if (!isMaster) {
-    throw invalidKeyName("objectId is an invalid field name.");
-  }
-  // エラーに項目名を含めるため、オブジェクトとして検証する
-  return z.object({ objectId: objectIdSchema }).parse({ objectId: value })
-    .objectId;
-}
-
 /** 原子操作を指定したフィールドの、書き込み後の値。`Delete` で値が無くなったものは含まない。 */
 export function operationResults(
   fields: Readonly<Record<string, unknown>>,
@@ -455,9 +441,7 @@ classes.openapi(updateObjectRoute, async (c) => {
 
   const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
   assertNoReservedKeys(fields);
-  if (bodyId !== undefined && bodyId !== objectId) {
-    throw invalidKeyName("objectId cannot be changed.");
-  }
+  assertSameObjectId(bodyId, objectId);
 
   const context = cacheContextFromHono(c);
   const row = await createCacheReader(context).getObject(sheetName, objectId);

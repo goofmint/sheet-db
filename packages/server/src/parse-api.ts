@@ -13,6 +13,7 @@ import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
 import { auth } from "./routes/auth.ts";
 import { classes } from "./routes/classes.ts";
+import { roles } from "./routes/roles.ts";
 import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
@@ -50,6 +51,7 @@ export function createParseApi() {
   api.route("/", email);
   api.route("/", users);
   api.route("/", classes);
+  api.route("/", roles);
   return api;
 }
 

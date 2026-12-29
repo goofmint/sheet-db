@@ -90,7 +90,7 @@
 - [x] T6-4 `GET,POST /login`、`POST /logout`、`GET /users/me`、`GET /sessions/me` を実装する
 - [x] T6-5 `GET /users`、`GET,PUT,DELETE /users/:objectId` を `_Users` への ACL 適用付きで実装する。パスワード更新時は再ハッシュする
 - [x] T6-6 Auth0 連携を実装する（JWKS 取得とキャッシュ、ID トークン検証、`authData.auth0.id` による既存ユーザー照合または新規作成、未設定時は 252。設計 §6.2）
-- [ ] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
+- [x] T6-7 `_Groups` に対する `POST,GET /roles`、`GET,PUT,DELETE /roles/:objectId` を実装する（`name` 一意、`users` / `groups` 配列）
 - [x] T6-8 セッション付きリクエストでの ACL 評価（グループ所属を含む）の統合テストを書く
 - [x] T6-9 `EmailProvider` インターフェースと Cloudflare Email Service 実装、D1 `email_tokens` を作る（設計 §6.3）
 - [x] T6-10 パスワードリセットとメール確認を実装する（`POST /requestPasswordReset`、`POST /verificationEmailRequest`、`/apps/:appId/request_password_reset`、`/apps/:appId/verify_email`、`verify_user_emails` 設定、204 / 205 エラー。設計 §6.3）
