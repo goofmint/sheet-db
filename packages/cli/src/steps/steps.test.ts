@@ -81,14 +81,14 @@ describe("各ステップの質問", () => {
       QUESTION_STEPS,
       await setupContext({
         prompter: fake.prompter,
-        answers: { projectName: "App", cacheTtlSeconds: "10" },
+        answers: { projectName: "App", cacheTtlSeconds: "100" },
       }),
     );
     expect(fake.questions).toHaveLength(4);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
-    const fake = createFakePrompter(["App", "app", "", "s3", "5", true]);
+    const fake = createFakePrompter(["App", "app", "", "s3", "75", true]);
     const ctx = await setupContext({
       prompter: fake.prompter,
       config: {
@@ -98,7 +98,7 @@ describe("各ステップの質問", () => {
         customDomain: "old.example.com",
         settings: {
           storage_provider: "google_drive",
-          cache_ttl_seconds: 5,
+          cache_ttl_seconds: 75,
           allow_create_sheet_via_api: false,
         },
         secrets: [],
@@ -110,7 +110,7 @@ describe("各ステップの質問", () => {
       "old",
       "old.example.com",
       "google_drive",
-      "5",
+      "75",
       false,
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");

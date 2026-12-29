@@ -51,6 +51,8 @@ describe("configSchema", () => {
     ["パス付きの公開 URL", { endpoint: "https://example.com/parse" }],
     ["未知の保存先", { settings: { storage_provider: "r2" } }],
     ["負の TTL", { settings: { cache_ttl_seconds: -1 } }],
+    ["短すぎる TTL", { settings: { cache_ttl_seconds: 59 } }],
+    ["長すぎる TTL", { settings: { cache_ttl_seconds: 86_401 } }],
     ["小数の TTL", { settings: { cache_ttl_seconds: 1.5 } }],
     ["http(s) 以外の URL", { settings: { public_url: "ftp://example.com" } }],
     ["URL でない文字列", { settings: { public_url: "example" } }],

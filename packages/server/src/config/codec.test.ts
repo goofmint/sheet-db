@@ -6,7 +6,9 @@ import { ConfigError } from "./errors.ts";
 describe("設定値の変換", () => {
   it.each<[ConfigKey, ConfigValueTypes[ConfigKey], string]>([
     ["spreadsheet_id", "123", "123"],
-    ["cache_ttl_seconds", 0, "0"],
+    ["cache_ttl_seconds", 60, "60"],
+    ["cache_ttl_seconds", 86_400, "86400"],
+    ["session_ttl_seconds", 0, "0"],
     ["query_limit_max", 500, "500"],
     ["verify_user_emails", true, "true"],
     ["allow_add_column_via_api", false, "false"],
@@ -24,6 +26,9 @@ describe("設定値の変換", () => {
   it.each<[ConfigKey, string]>([
     ["spreadsheet_id", ""],
     ["cache_ttl_seconds", ""],
+    ["cache_ttl_seconds", "0"],
+    ["cache_ttl_seconds", "59"],
+    ["cache_ttl_seconds", "86401"],
     ["cache_ttl_seconds", "-1"],
     ["cache_ttl_seconds", "1.5"],
     ["cache_ttl_seconds", "1e3"],
@@ -43,6 +48,9 @@ describe("設定値の変換", () => {
 
   it("読み戻せない値は保存用に変換しない", () => {
     expect(() => encodeConfigValue("cache_ttl_seconds", Number.NaN)).toThrow(
+      ConfigError,
+    );
+    expect(() => encodeConfigValue("cache_ttl_seconds", 59)).toThrow(
       ConfigError,
     );
     expect(() => encodeConfigValue("spreadsheet_id", "")).toThrow(ConfigError);
