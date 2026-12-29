@@ -9,6 +9,7 @@ import {
   passwordMissing,
   usernameMissing,
 } from "../errors/index.ts";
+import { assertOperationTargets } from "../do/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { signInWithAuth0 } from "../users/auth0.ts";
 import { signUp } from "../users/signup.ts";
@@ -103,6 +104,7 @@ const signUpRoute = createRoute({
 export const users = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 }).openapi(signUpRoute, async (c) => {
+  const body = c.req.valid("json");
   const {
     username,
     password,
@@ -111,9 +113,10 @@ export const users = new OpenAPIHono<ParseEnv>({
     ACL: bodyAcl,
     objectId,
     ...fields
-  } = c.req.valid("json");
+  } = body;
 
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   const customId =
     objectId === undefined
       ? undefined

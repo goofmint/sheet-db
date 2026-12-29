@@ -190,7 +190,7 @@ describe("拒否", () => {
     },
   );
 
-  it.each(["_User", "_Role", "_Users", "_Other", "a-b"])(
+  it.each(["_Users", "_Groups", "_Files", "_Other", "_", "a-b"])(
     "クラス名 %s は、マスターキーでも 103",
     async (className) => {
       expect(await del(`${className}/${PUBLIC}`, master)).toMatchObject({

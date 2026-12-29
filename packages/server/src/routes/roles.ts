@@ -21,7 +21,7 @@ import {
   ensureSheetCache,
 } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
-import { getSheetWriter } from "../do/index.ts";
+import { assertOperationTargets, getSheetWriter } from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
@@ -278,8 +278,10 @@ export const roles = new OpenAPIHono<ParseEnv>({
 
 roles.openapi(createRoleRoute, async (c) => {
   const principal = await principalFromContext(c);
-  const { ACL: bodyAcl, objectId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   const customId =
     objectId === undefined
       ? undefined
@@ -371,8 +373,10 @@ roles.openapi(updateRoleRoute, async (c) => {
   const { objectId } = c.req.valid("param");
   if (!isValidObjectId(objectId)) throw objectNotFound();
   await principalFromContext(c);
-  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   assertSameObjectId(bodyId, objectId);
   const { ctx, principal } = await requireRole(c, objectId, "update");
 
