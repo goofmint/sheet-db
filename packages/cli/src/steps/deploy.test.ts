@@ -36,8 +36,12 @@ async function setup(config: Partial<ConfigDraft> = {}, handler?: Handler) {
   return { ...fake, ctx, saved, messages: prompter.messages };
 }
 
+const WRITE_SETTINGS = expect.stringMatching(
+  /^d1 execute DB --remote --yes --file \S+settings\.sql$/,
+) as string;
+
 describe("deployStep", () => {
-  it("D1 作成・マイグレーション・Secret 登録・デプロイを順に行う", async () => {
+  it("D1 作成・マイグレーション・設定・Secret 登録・デプロイを順に行う", async () => {
     const { ctx, commands, configPath } = await setup();
     ctx.answers.GOOGLE_CLIENT_ID = "client";
     await deployStep.run(ctx);
@@ -45,6 +49,7 @@ describe("deployStep", () => {
     expect(commands()).toEqual([
       "d1 create my-app-db",
       "d1 migrations apply DB --remote",
+      WRITE_SETTINGS,
       "secret put APPLICATION_ID --name my-app",
       "secret put MASTER_KEY --name my-app",
       "secret put GOOGLE_CLIENT_ID --name my-app",
@@ -86,6 +91,7 @@ describe("deployStep", () => {
     await deployStep.run(ctx);
     expect(commands()).toEqual([
       "d1 migrations apply DB --remote",
+      WRITE_SETTINGS,
       "deploy --name my-app",
     ]);
     expect(await readFile(configPath, "utf8")).toContain(DATABASE_ID);
@@ -99,6 +105,15 @@ describe("deployStep", () => {
     expect(
       ctx.config.secrets.filter((name) => name === "GOOGLE_CLIENT_ID"),
     ).toHaveLength(1);
+  });
+
+  it("設定を書き込めなければ、Secret の登録より前に止まる", async () => {
+    const { ctx, commands, saved } = await setup({}, (args) =>
+      args[1] === "execute" ? { exitCode: 1 } : undefined,
+    );
+    await expect(deployStep.run(ctx)).rejects.toThrow("設定を D1 に");
+    expect(commands().at(-1)).toEqual(WRITE_SETTINGS);
+    expect(saved.at(-1)).toMatchObject({ d1DatabaseId: DATABASE_ID });
   });
 
   it("失敗したら後続を実行せず、そこまでの結果を保存しておく", async () => {
