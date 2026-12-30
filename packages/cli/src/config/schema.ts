@@ -31,6 +31,9 @@ export const customDomainSchema = z
     "カスタムドメインは api.example.com のようなホスト名で入力してください",
   );
 
+/** D1 データベースの ID（UUID）。 */
+export const databaseIdSchema = z.guid("D1 の ID は UUID で指定してください");
+
 export const storageProviderSchema = z.enum(STORAGE_PROVIDERS);
 
 const { min: TTL_MIN, max: TTL_MAX } = CACHE_TTL_SECONDS_RANGE;
@@ -56,6 +59,24 @@ const urlSchema = textSchema.refine((value) => {
   );
 }, "認証情報・クエリ・フラグメントを含まない http(s) の URL を指定してください");
 
+/** Google Picker の `setDeveloperKey` に渡す、ブラウザに公開される API キー。 */
+export const googleApiKeySchema = textSchema.regex(
+  /^\S*$/,
+  "API キーに空白を含めることはできません",
+);
+
+/** Google Picker の `setAppId` に渡す値。プロジェクト ID ではなく番号。 */
+export const googleProjectNumberSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^\d+$/,
+    "プロジェクト番号は数字だけで入力してください（プロジェクト ID ではありません）",
+  );
+
+/** サーバー側の対応（T9-7〜T9-10）で `ConfigKey` に加わる設定。 */
+type PickerConfigKey = "google_api_key" | "google_project_number";
+
 /**
  * D1 `configs` に入れる値のうち、CLI が扱う秘匿でないもの（キー名は設計 §8.3 と同じ）。
  * 省略したキーにはサーバー側の既定値が使われる。
@@ -75,7 +96,15 @@ export const settingsSchema = z.strictObject({
   app_name: textSchema.optional(),
   public_url: urlSchema.optional(),
   verify_user_emails: z.boolean().optional(),
-} satisfies Partial<Record<ConfigKey, z.ZodType>>);
+  google_api_key: googleApiKeySchema.optional(),
+  google_project_number: googleProjectNumberSchema.optional(),
+} satisfies Partial<Record<ConfigKey | PickerConfigKey, z.ZodType>>);
+
+/** デプロイ先のオリジン。パスは含めない。 */
+const endpointSchema = z.string().refine((value) => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && url.origin === value;
+}, "https:// とホスト名だけの URL を指定してください");
 
 /** `sheetdb.config.json` の内容（設計 §8.1.1）。秘匿情報の値は持たない。 */
 export const configSchema = z.strictObject({
@@ -83,6 +112,8 @@ export const configSchema = z.strictObject({
   projectName: projectNameSchema,
   workerName: workerNameSchema,
   customDomain: customDomainSchema.optional(),
+  d1DatabaseId: databaseIdSchema.optional(),
+  endpoint: endpointSchema.optional(),
   settings: settingsSchema,
   /** 登録済みの Workers Secret の名前。値は決して入れない。 */
   secrets: z
@@ -97,7 +128,10 @@ export type SheetDbConfig = z.output<typeof configSchema>;
 
 /** ウィザードの途中の設定。必須項目は対応するステップが埋める。 */
 export type ConfigDraft = Partial<
-  Pick<SheetDbConfig, "projectName" | "workerName" | "customDomain">
+  Pick<
+    SheetDbConfig,
+    "projectName" | "workerName" | "customDomain" | "d1DatabaseId" | "endpoint"
+  >
 > &
   Pick<SheetDbConfig, "version" | "settings" | "secrets">;
 

@@ -23,7 +23,11 @@ import { setFileStorageFactory } from "../files/index.ts";
 import { createParseApi } from "../parse-api.ts";
 import { DEFAULT_SHEETS } from "../sheets/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
-import { MemoryStorageProvider, StorageError } from "../storage/index.ts";
+import {
+  GoogleDriveStorageProvider,
+  MemoryStorageProvider,
+  StorageError,
+} from "../storage/index.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -181,6 +185,40 @@ describe("DELETE /files/:fileName", () => {
     expect(storages.s3.files.has(DRIVE)).toBe(true);
   });
 
+  it("Google Drive では storageKey の名前で探したファイルを消す", async () => {
+    const sent: string[] = [];
+    setFileStorageFactory(
+      () =>
+        new GoogleDriveStorageProvider({
+          folderId: "folder-1",
+          getTokenProvider: () =>
+            Promise.resolve({
+              getAccessToken: () => Promise.resolve("dummy-token"),
+              invalidate: () => undefined,
+            }),
+          fetch: (url, init) => {
+            const { pathname, searchParams } = new URL(url);
+            sent.push(
+              [init.method, pathname, searchParams.get("q")].join(" ").trim(),
+            );
+            return Promise.resolve(
+              init.method === "GET"
+                ? Response.json({ files: [{ id: "drive-1" }] })
+                : new Response(null, { status: 204 }),
+            );
+          },
+        }),
+    );
+
+    expect(await remove(DRIVE)).toEqual(OK);
+
+    expect(sent).toEqual([
+      `GET /drive/v3/files name = '${DRIVE}' and 'folder-1' in parents`,
+      "DELETE /drive/v3/files/drive-1",
+    ]);
+    expect(names()[2]).toBe("");
+  });
+
   it("SDK の _method 形式でも削除できる", async () => {
     const res = await send(NAME, {
       method: "POST",
@@ -218,6 +256,63 @@ describe("DELETE /files/:fileName", () => {
       "403",
       "500",
     ]);
+  });
+});
+
+describe("S3 互換ストレージ", () => {
+  const s3Env: Bindings = {
+    ...env,
+    S3_ACCESS_KEY_ID: "dummy-id",
+    S3_SECRET_ACCESS_KEY: "dummy-secret",
+  };
+  const removeFromS3 = async () => {
+    const res = await app.request(
+      `/parse/files/${NAME}`,
+      {
+        method: "DELETE",
+        headers: {
+          "X-Parse-Application-Id": APP_ID,
+          "X-Parse-Master-Key": MASTER_KEY,
+        },
+      },
+      s3Env,
+      createExecutionContext(),
+    );
+    return { status: res.status, body: await res.json() };
+  };
+
+  beforeEach(async () => {
+    // 差し替えを外し、設定から S3StorageProvider を作らせる
+    setFileStorageFactory();
+    await setConfig(db, env, "s3_endpoint", "https://s3.example.com");
+    await setConfig(db, env, "s3_bucket", "files");
+    await setConfig(db, env, "s3_region", "auto");
+  });
+
+  it("行の storageKey に対する署名付きの DELETE を送り、行を空欄にする", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    expect(await removeFromS3()).toEqual(OK);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const request = fetchMock.mock.calls[0]![0] as Request;
+    expect(request.method).toBe("DELETE");
+    expect(request.url).toBe(`https://s3.example.com/files/${NAME}`);
+    expect(request.headers.get("Authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
+    expect(names()[0]).toBe("");
+  });
+
+  it("S3 が拒否すれば 153 とし、行を変更しない", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("raw-response", { status: 403 }),
+    );
+
+    expect(await removeFromS3()).toEqual(FAILED);
+    expect(names()).toEqual(ALL_NAMES);
+    expect(await cachedIds()).toEqual(ALL_IDS);
+    expect(log.mock.calls.join()).not.toMatch(/raw-response|dummy-secret/);
   });
 });
 

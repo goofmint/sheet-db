@@ -45,6 +45,7 @@ export const projectStep: SetupStep = {
 
     const workerName =
       config.workerName ?? suggestWorkerName(config.projectName);
+    const previousWorker = config.workerName;
     config.workerName = await resolveAnswer(ctx, {
       id: "workerName",
       schema: workerNameSchema,
@@ -56,6 +57,18 @@ export const projectStep: SetupStep = {
           validate,
         }),
     });
+
+    if (previousWorker !== undefined && previousWorker !== config.workerName) {
+      // 別の Worker になるため、前の Worker の D1 と Secret の登録状況は引き継がない
+      if (config.d1DatabaseId !== undefined) {
+        prompter.info(
+          `Worker 名が変わったため、新しい D1 データベースを作成します。前の Worker（${previousWorker}）と D1（${config.d1DatabaseId}）は削除されません。`,
+        );
+      }
+      delete config.d1DatabaseId;
+      delete config.endpoint;
+      config.secrets = [];
+    }
 
     const currentDomain = config.customDomain ?? "";
     const customDomain = await resolveAnswer(ctx, {

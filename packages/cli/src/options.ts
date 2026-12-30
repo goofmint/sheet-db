@@ -1,7 +1,14 @@
+import type { SecretName } from "@sheetdb/shared";
 import type { ParseArgsOptionsConfig } from "node:util";
 
-/** ウィザードの回答を、対話の代わりに渡すためのフラグと環境変数。 */
-export const ANSWER_OPTIONS = {
+export interface AnswerOption {
+  /** 秘匿情報は履歴やプロセス一覧に残るため、フラグを定義せず環境変数だけで受け付ける。 */
+  flag?: string;
+  env: string;
+  description: string;
+}
+
+const DEFINITIONS = {
   projectName: {
     flag: "project-name",
     env: "SHEETDB_PROJECT_NAME",
@@ -32,22 +39,57 @@ export const ANSWER_OPTIONS = {
     env: "SHEETDB_ALLOW_CREATE_SHEET",
     description: "API からのシート作成: true / false（既定: true）",
   },
-} as const satisfies Record<
-  string,
-  { flag: string; env: string; description: string }
->;
+  MASTER_KEY: {
+    env: "SHEETDB_MASTER_KEY",
+    description:
+      "マスターキー（--yes では未登録なら必須。対話モードでは省略すると生成する）。登録済みなら、この値に置き換える",
+  },
+  GOOGLE_CLIENT_ID: {
+    flag: "google-client-id",
+    env: "SHEETDB_GOOGLE_CLIENT_ID",
+    description: "Google OAuth のクライアント ID（--yes では未登録なら必須）",
+  },
+  GOOGLE_CLIENT_SECRET: {
+    env: "SHEETDB_GOOGLE_CLIENT_SECRET",
+    description:
+      "Google OAuth のクライアントシークレット（--yes では未登録なら必須）",
+  },
+  googleApiKey: {
+    flag: "google-api-key",
+    env: "SHEETDB_GOOGLE_API_KEY",
+    description: "Google Picker 用のブラウザ API キー（--yes では必須）",
+  },
+  googleProjectNumber: {
+    flag: "google-project-number",
+    env: "SHEETDB_GOOGLE_PROJECT_NUMBER",
+    description: "Google Cloud のプロジェクト番号（--yes では必須）",
+  },
+} as const satisfies Record<string, AnswerOption>;
 
-export type AnswerId = keyof typeof ANSWER_OPTIONS;
+export type AnswerId = keyof typeof DEFINITIONS;
 
-/** フラグ・環境変数で渡された未検証の回答。 */
-export type Answers = Partial<Record<AnswerId, string>>;
+/**
+ * ウィザードの回答を、対話の代わりに渡すためのフラグと環境変数。
+ * Workers Secret になる回答の ID は、Secret 名と同じにする。
+ */
+export const ANSWER_OPTIONS: Readonly<Record<AnswerId, AnswerOption>> =
+  DEFINITIONS;
+
+/**
+ * フラグ・環境変数で渡された未検証の回答と、ステップが集めた Workers Secret の値。
+ * Secret は Secret 名をキーにして入れる。設定ファイルには保存しない。
+ */
+export type Answers = Partial<Record<AnswerId | SecretName, string>>;
 
 export const ANSWER_IDS = Object.keys(ANSWER_OPTIONS) as AnswerId[];
 
 /** `util.parseArgs` に渡すフラグの定義。 */
 export function answerFlags(): ParseArgsOptionsConfig {
   return Object.fromEntries(
-    ANSWER_IDS.map((id) => [ANSWER_OPTIONS[id].flag, { type: "string" }]),
+    ANSWER_IDS.flatMap((id) => {
+      const { flag } = ANSWER_OPTIONS[id];
+      return flag === undefined ? [] : [[flag, { type: "string" }]];
+    }),
   );
 }
 
@@ -59,7 +101,7 @@ export function collectAnswers(
   const answers: Answers = {};
   for (const id of ANSWER_IDS) {
     const option = ANSWER_OPTIONS[id];
-    const flag = flags[option.flag];
+    const flag = option.flag === undefined ? undefined : flags[option.flag];
     const value =
       typeof flag === "string" ? flag : env[option.env] || undefined;
     if (value !== undefined) {

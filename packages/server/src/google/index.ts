@@ -1,5 +1,6 @@
 export {
   createGoogleTokenProvider,
+  getGoogleTokenProvider,
   getGoogleTokenProviderFromEnv,
   type GoogleTokenProvider,
   type GoogleTokenProviderOptions,
