@@ -52,7 +52,7 @@ sheet-db/
 │  ├ server/               Worker 本体（Hono）
 │  │  ├ src/
 │  │  │  ├ routes/         Parse 互換エンドポイント
-│  │  │  ├ middleware/     認証・CORS
+│  │  │  ├ middleware/     認証・CORS・レート制限
 │  │  │  ├ errors/         Parse 形式のエラー、例外の変換、OpenAPI のエラースキーマ
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
@@ -361,7 +361,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）を置く。いずれも認証・ヘッダー不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）、セットアップ画面の `/setup`（§8.2、トークンで保護）を置く。いずれもヘッダーは不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
@@ -386,6 +386,8 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET, PUT, DELETE | `/roles/:objectId` | グループ操作 |
 | POST | `/files/:fileName` | アップロード。`{"name","url"}` を返す（`name` はハッシュ化後のファイル名、`url` はストレージ直結） |
 | DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
+| POST | `/_sheetdb/setup/token` | セットアップトークンの発行（マスターキー必須、§8.2） |
+| GET | `/_sheetdb/setup/status` | セットアップの状態（マスターキー必須、§8.2） |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
 | GET | `/health` | ヘルスチェック（ベースパス外） |
@@ -413,12 +415,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_` 始まりのキーは、マスターキー付きでも 105 とする（ACL カラムや `_password_hash` を直接書けないようにするため）。権限は `ACL` で指定し、省略時は §3.3 の既定 ACL を適用する。§4.1 の `_ApplicationId` などは、ルートに届く前に取り除かれるので該当しない。
 - マスターキー付きで指定された `objectId` は、形式（10 文字の英数字）が不正なら 142（文字列でなければ 111）、同じシートで使用済みなら 142 とする。
 - シートが無ければ、書き込みと同じ直列化の中で作成する（§5.3）。`allow_create_sheet_via_api` が false なら 141。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
-- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
 
@@ -428,7 +429,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - クラス名（103）、セッション（209）、クエリパラメータと `where`（102）の順に調べてから、キャッシュを検索する。同じパラメータの重複は、これらより先に 111 とする。
 - 使えるクラス名は単体取得と同じ。存在しないクラスは、エラーにせず空の結果（`count=1` なら `count: 0`）とする。不正な `where` は、クラスが無くても 102 とする。
 - 読み取り権限の無い行は、`results` にも `count` にも含めない。
-- `_User` の検索では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
+- `_User` の検索（`/users`）では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
 - SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
 - `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
 
@@ -451,7 +452,6 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `ACL` を送ると 9 カラムすべてを置き換える。変更に必要なのは更新権限だけとする（Parse 準拠）。省略時と `null` では変更しない。
 - 成功すると 200 で `{ updatedAt }` を返す。原子操作（`__op`）を指定したフィールドは、適用後の値も返す（Parse 準拠）。`Delete` したフィールドは含めない。読み取り権限が無くても、この値は返す。
 - 本文が `{}` なら `updatedAt` だけを更新する。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 削除 `DELETE /classes/:className/:objectId` は次のように処理する。
 
@@ -459,7 +459,6 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 調べる順序とエラーは単体取得と同じで、権限は `delete` で判定する。権限の不足は 101 とし、行の有無を明かさない。読み取り権限の有無は問わない。
 - ACL はキャッシュの行で判定し（§5.3）、行の有無は書き込みの直列化の中でシートを読んで確かめ直す。キャッシュに残っていてもシートで空欄になっていれば 101 とするため、同時の DELETE で成功するのは 1 件だけになる。
 - 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 グループの `/roles` は、`_Groups` シートに対して次のように処理する。
 
@@ -555,6 +554,10 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
+
+- `packages/server/src/parse-api.ts` で、ルートを選ぶ前にパスの `/classes/_User` と `/classes/_Role` を `/users` と `/roles` に読み替える。リダイレクトはしない。入力の検証、権限、応答、エラーは、すべて読み替えた先と同じになる。
+- `POST` の `Location` も、`<ベースパス>/users/<objectId>` と `<ベースパス>/roles/<objectId>` になる。`GET /classes/_User/me` は `/users/me` と同じ応答を返す。
+- `/users` と `/roles` の作成・更新でも、`objectId`、`createdAt`、`updatedAt`、`ACL` に原子操作（`__op`）を指定すると 105 とする（§4.4）。
 
 `/schemas` は、シートの 1 行目と 2 行目から Parse 形式のスキーマを作る。すべてマスターキー必須で、無ければシートを読まずに 403（119）とする。
 
@@ -697,6 +700,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
 | 202 / 203 | username / email 重複 |
 | 206 / 209 | セッション未指定 / 無効 |
+| 155 | リクエスト数の上限超過（§4.6） |
 | 252 | 未対応の認証方式（§6.2） |
 
 #### HTTP ステータス
@@ -707,6 +711,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 |---|---|
 | 1 | 500 |
 | 101 | 404 |
+| 155 | 429 |
 | その他 | 400 |
 
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
@@ -721,6 +726,27 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
 - 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する。
+
+### 4.6 レート制限
+
+Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
+
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
+- `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
+- 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
+- セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
+- `CF-Connecting-IP` が無い環境（ローカルなど）では、IP アドレスで数えるリクエスト全体で 1 つのキーを共有する。
+- マスターキーのリクエストは対象外とする。
+- 適用範囲は、Parse 共通ミドルウェア（§4.1）を通過したすべてのリクエストと、ベースパス外のセットアップ画面（`/setup` と `/setup/*`。Google OAuth のコールバックを含む）。未定義のルートも含む。セットアップ画面はトークンの有効性によらず IP アドレスで数え、カウンターを API と共有し、超過時は 429 の HTML を返す。`/_sheetdb/setup/*` はマスターキー必須なので、正しいマスターキーが付いていれば数えない。App ID やキーの検証で拒否したリクエスト、CORS のプリフライト、ベースパス外の `/health`・`/docs`・`/openapi.json`、メールのリンク先（`/apps/:appId/*`）は数えない。
+- バッチ（`/batch`）は、本体と各要素をそれぞれ 1 リクエストとして、バッチの送信元と同じキーで数える。途中で上限に達したら、残りの要素の結果が 155 のエラーになる。
+- 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。OpenAPI の 429 は、文書の生成時（`packages/server/src/openapi.ts`）に対象の全ルートへ足すため、ルートごとには書かない。
+- 設定 `rate_limit_enabled`（既定 true）を false にすると、デプロイせずに無効化できる。バインディングが無い環境（テストなど）でも何もしない。
+
+制約:
+
+- カウンターは Cloudflare の拠点ごとに独立し、結果整合で更新される。厳密な上限ではなく、過剰な利用を抑えるための目安とする。
+- IP アドレスで数えるリクエストは、同じ IP アドレスを共有するクライアント（NAT やモバイル回線など）で上限も共有する。
+- IP アドレスを変えながら送る分散した攻撃は防げない。対策が必要なら、Cloudflare の WAF（Rate Limiting Rules）を併用する。
 
 ## 5. キャッシュ
 
@@ -1111,13 +1137,22 @@ R2 の設定:
 
 ### 8.2 Google の Web 画面
 
-1. `/setup` はセットアップトークンが有効な間だけ応答する。
+1. `/setup` はセットアップトークンが有効な間だけ応答する。それ以外は 410 の HTML を返す。
 2. Google OAuth 同意（スコープ: `https://www.googleapis.com/auth/drive.file`。Picker で選んだファイルにのみアクセスできる最小スコープ）。
 3. Google Picker でスプレッドシートを選択。
 4. リフレッシュトークンを AES-GCM で暗号化して D1 `configs` に保存。スプレッドシート ID も保存。
 5. Google Drive を選んだ場合は Picker で保存先フォルダを選択し、フォルダ ID を保存。
 6. `_Users` / `_Groups` / `_Files` が無ければヘッダー行とメタデータ行付きで作成。既にある場合は必須カラムのうち欠けているものをヘッダー行末尾に追加し、2 行目にメタデータを書き込む（既存の行は変更しない）。
 7. セットアップトークンを失効させ、完了を表示。
+
+#### セットアップトークンと状態の確認
+
+CLI は次の 2 つのエンドポイントを使う。どちらもベースパス配下にあり、マスターキー必須。
+
+- `POST /_sheetdb/setup/token`: `{"token", "expiresAt"}` を返す。トークンは 32 バイトの乱数の base64url で、有効期間は 30 分。D1 には SHA-256 だけを保存する。発行すると以前のトークンは無効になる。セットアップの完了後も、やり直すために発行できる。
+- `GET /_sheetdb/setup/status`: `{"state", "spreadsheetId"?, "completedAt"?}` を返す。`state` は `pending` か `completed`、`completedAt` は `completed` のときだけ返す。日時はどちらも ISO 8601 文字列。
+- `completed` は、`spreadsheet_id` と `setup_completed_at` があり、トークンが削除済みであること。トークンは完了時にだけ削除するため、再発行後に放置して期限が切れた場合は `pending` のままになる。このとき、保存済みの設定による API の動作には影響しない。
+- 画面（`/setup` 以下）はベースパスの外に置き、`Cache-Control: no-store` と `Referrer-Policy: no-referrer` を付ける。ページの表示ではトークンを消費しない。
 
 ### 8.3 設定（D1 `configs`）
 
@@ -1148,7 +1183,10 @@ CREATE TABLE configs (
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
+| `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
+| `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
+| `setup_completed_at` | - | 最後にセットアップを完了した日時（Unix 秒） |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
 

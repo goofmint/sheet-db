@@ -9,4 +9,5 @@ export const parseCors = cors({
   origin: "*",
   allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowHeaders: [...Object.values(PARSE_HEADERS), "Content-Type"],
+  exposeHeaders: ["Retry-After"],
 });

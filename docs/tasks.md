@@ -59,7 +59,7 @@
 - [x] T3-7 `PUT /classes/:className/:objectId`（更新）を実装する。変更セルのみ `batchUpdate`、新規カラムのヘッダー拡張を含む
 - [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
-- [ ] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
+- [x] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
 
 ## フェーズ 4: ACL
 
@@ -127,7 +127,7 @@ CLI（`packages/cli`、設計 §8.1）:
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
-- [ ] T9-7 セットアップトークン検証付きの `/setup` ページを実装する（有効期間内のみ応答）
+- [x] T9-7 セットアップトークン検証付きの `/setup` ページを実装する（有効期間内のみ応答）
 - [ ] T9-8 Google OAuth（スコープ `drive.file`）のフローと、リフレッシュトークンの暗号化保存を実装する
 - [ ] T9-9 Google Picker によるスプレッドシート選択と、Google Drive 選択時のフォルダ選択を実装する
 - [ ] T9-10 既定シートの作成・不足カラム補完（T1-7）を呼び出し、完了後にセットアップトークンを失効させる
@@ -135,7 +135,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 ## フェーズ 10: 運用と公開
 
 - [ ] T10-1 構造化ログとエラーハンドリングを整備する（秘匿情報のマスク、Sheets API エラーの分類）
-- [ ] T10-2 レート制限（Application ID またはセッション単位）を実装する
+- [x] T10-2 レート制限（セッションまたは IP アドレス単位、設計 §4.6）を実装する
 - [ ] T10-3 README とセットアップガイド、Parse SDK からの移行ガイドを書く（`sheetdb.dev` のドキュメント原稿を兼ねる）
 - [ ] T10-4 デプロイ手順と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する
 - [ ] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す
