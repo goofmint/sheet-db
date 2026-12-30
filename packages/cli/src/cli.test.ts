@@ -15,13 +15,21 @@ import { CancelledError } from "./errors.ts";
 
 const FILE = "sheetdb.config.json";
 
+/** `--yes` で必須になる項目のダミー値。 */
+const SECRET_ENV = {
+  SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
+  SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
+  SHEETDB_GOOGLE_API_KEY: "browser-key",
+  SHEETDB_GOOGLE_PROJECT_NUMBER: "123456",
+};
+
 async function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
   const { wrangler, commands } = await createFakeWrangler();
   const out: string[] = [];
   const err: string[] = [];
   const environment: CliEnvironment = {
     cwd,
-    env: {},
+    env: SECRET_ENV,
     isTTY: false,
     stdout: (line) => void out.push(line),
     stderr: (line) => void err.push(line),
@@ -49,6 +57,8 @@ describe("ヘルプとバージョン", () => {
       expect(await cli.run(...argv)).toBe(0);
       expect(cli.out.join()).toContain("--project-name");
       expect(cli.out.join()).toContain("SHEETDB_PROJECT_NAME");
+      expect(cli.out.join()).toContain("SHEETDB_GOOGLE_CLIENT_SECRET");
+      expect(cli.out.join()).not.toContain("--google-client-secret");
     },
   );
 
@@ -91,18 +101,28 @@ describe("init --yes", () => {
         storage_provider: "s3",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
+        google_api_key: "browser-key",
+        google_project_number: "123456",
       },
-      secrets: ["APPLICATION_ID", "MASTER_KEY", "CONFIG_ENCRYPTION_KEY"],
+      secrets: [
+        "APPLICATION_ID",
+        "MASTER_KEY",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "CONFIG_ENCRYPTION_KEY",
+      ],
     });
     expect(cli.commands().at(0)).toBe("whoami --json");
     expect(cli.commands().at(-1)).toBe("deploy --name my-app");
     expect(cli.out.join()).toContain("まだ行われていません");
+    expect(cli.out.join()).not.toContain("dummy-client");
   });
 
   it("環境変数と --config を使う", async () => {
     const dir = await tempDir();
     const cli = await harness(dir, {
       env: {
+        ...SECRET_ENV,
         SHEETDB_PROJECT_NAME: "env",
         SHEETDB_CUSTOM_DOMAIN: "API.example.com",
         SHEETDB_ALLOW_CREATE_SHEET: "false",

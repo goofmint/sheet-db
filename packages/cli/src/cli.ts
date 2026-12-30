@@ -27,7 +27,9 @@ export interface CliEnvironment {
 export function helpText(): string {
   const answers = ANSWER_IDS.map((id) => {
     const { flag, env, description } = ANSWER_OPTIONS[id];
-    return `  --${flag} <値>\n      ${description}\n      環境変数: ${env}`;
+    return flag === undefined
+      ? `  環境変数 ${env}\n      ${description}\n      秘匿情報のためフラグでは指定できません`
+      : `  --${flag} <値>\n      ${description}\n      環境変数: ${env}`;
   });
   return `使い方: sheetdb <コマンド> [オプション]
 

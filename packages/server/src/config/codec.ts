@@ -55,6 +55,9 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   rate_limit_enabled: boolean,
   auth0_domain: text,
   auth0_client_id: text,
+  setup_token_hash: text,
+  setup_token_expires_at: integer,
+  setup_completed_at: integer,
 };
 
 /** 保存用の文字列（暗号化前・復号後）を型付きの値に変換する。 */
