@@ -29,6 +29,42 @@ const DEFINITIONS = {
     env: "SHEETDB_STORAGE_PROVIDER",
     description: "ファイルの保存先: s3 / google_drive（既定: s3）",
   },
+  useR2: {
+    flag: "use-r2",
+    env: "SHEETDB_USE_R2",
+    description:
+      "S3 互換ストレージに Cloudflare R2 を使う: true / false（既定: エンドポイントから判定し、未指定なら true）",
+  },
+  s3Bucket: {
+    flag: "s3-bucket",
+    env: "SHEETDB_S3_BUCKET",
+    description: "S3 のバケット名（s3 では必須）",
+  },
+  s3Endpoint: {
+    flag: "s3-endpoint",
+    env: "SHEETDB_S3_ENDPOINT",
+    description: "S3 互換 API の URL。バケット名は含めない（s3 では必須）",
+  },
+  s3Region: {
+    flag: "s3-region",
+    env: "SHEETDB_S3_REGION",
+    description: "S3 のリージョン（R2 の既定: auto。R2 以外では必須）",
+  },
+  s3PublicBaseUrl: {
+    flag: "s3-public-base-url",
+    env: "SHEETDB_S3_PUBLIC_BASE_URL",
+    description:
+      "ファイルの配信 URL のベース（R2 では必須。R2 以外は空文字で解除）",
+  },
+  S3_ACCESS_KEY_ID: {
+    env: "SHEETDB_S3_ACCESS_KEY_ID",
+    description: "S3 のアクセスキー ID（--yes の s3 では未登録なら必須）",
+  },
+  S3_SECRET_ACCESS_KEY: {
+    env: "SHEETDB_S3_SECRET_ACCESS_KEY",
+    description:
+      "S3 のシークレットアクセスキー（--yes の s3 では未登録なら必須）",
+  },
   cacheTtlSeconds: {
     flag: "cache-ttl-seconds",
     env: "SHEETDB_CACHE_TTL_SECONDS",

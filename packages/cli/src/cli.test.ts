@@ -16,8 +16,9 @@ import { CancelledError } from "./errors.ts";
 
 const FILE = "sheetdb.config.json";
 
-/** `--yes` で必須になる項目のダミー値。 */
-const SECRET_ENV = {
+/** `--yes` で必須になる項目のうち、テストの対象でないもの。 */
+const REQUIRED_ENV = {
+  SHEETDB_STORAGE_PROVIDER: "google_drive",
   SHEETDB_MASTER_KEY: "dummy-master-key",
   SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
   SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
@@ -31,7 +32,7 @@ async function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
   const err: string[] = [];
   const environment: CliEnvironment = {
     cwd,
-    env: SECRET_ENV,
+    env: REQUIRED_ENV,
     isTTY: false,
     stdout: (line) => void out.push(line),
     stderr: (line) => void err.push(line),
@@ -101,7 +102,7 @@ describe("init --yes", () => {
       d1DatabaseId: DATABASE_ID,
       endpoint: WORKERS_DEV_URL,
       settings: {
-        storage_provider: "s3",
+        storage_provider: "google_drive",
         cache_ttl_seconds: 1800,
         allow_create_sheet_via_api: true,
         google_api_key: "browser-key",
@@ -124,7 +125,7 @@ describe("init --yes", () => {
   it("マスターキーが無ければ、D1 を作る前に止まる", async () => {
     const dir = await tempDir();
     const cli = await harness(dir, {
-      env: { ...SECRET_ENV, SHEETDB_MASTER_KEY: "" },
+      env: { ...REQUIRED_ENV, SHEETDB_MASTER_KEY: "" },
     });
     expect(await cli.run("init", "--yes", "--project-name", "a")).toBe(1);
     expect(cli.err.join()).toContain("SHEETDB_MASTER_KEY");
@@ -136,7 +137,7 @@ describe("init --yes", () => {
     const dir = await tempDir();
     const cli = await harness(dir, {
       env: {
-        ...SECRET_ENV,
+        ...REQUIRED_ENV,
         SHEETDB_PROJECT_NAME: "env",
         SHEETDB_CUSTOM_DOMAIN: "API.example.com",
         SHEETDB_ALLOW_CREATE_SHEET: "false",
@@ -195,14 +196,7 @@ describe("init（対話）", () => {
 
   it("回答を保存する", async () => {
     const dir = await tempDir();
-    const { prompter } = createFakePrompter([
-      "App",
-      "app",
-      "",
-      "s3",
-      "90",
-      true,
-    ]);
+    const { prompter } = createFakePrompter(["App", "app", "", "90", true]);
     const cli = await harness(dir, {
       isTTY: true,
       createPrompter: () => prompter,
@@ -231,7 +225,7 @@ describe("init（対話）", () => {
   it("既存のファイルは確認してから更新する", async () => {
     const dir = await tempDir();
     await (await harness(dir)).run("init", "--yes", "--project-name", "a");
-    const answers = ["b", "a", "", "s3", "90", true, false];
+    const answers = ["b", "a", "", "90", true, false];
 
     const declined = createFakePrompter([false]);
     const no = await harness(dir, {
