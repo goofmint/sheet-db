@@ -7,8 +7,12 @@ export interface SetupContext {
   /** false なら `--yes` による非対話モード。質問してはならない。 */
   readonly interactive: boolean;
   readonly prompter: Prompter;
-  /** フラグ・環境変数で渡された回答。`resolveAnswer` 経由で使う。 */
-  readonly answers: Readonly<Answers>;
+  /**
+   * フラグ・環境変数で渡された回答。`resolveAnswer` 経由で使う。
+   * Workers Secret の値は、集めたステップが Secret 名をキーにして入れ
+   * （例: `answers.GOOGLE_CLIENT_SECRET`）、デプロイのステップが登録する。
+   */
+  readonly answers: Answers;
   /** 保存する設定。ステップが直接書き換える。秘匿情報の値は入れない。 */
   readonly config: ConfigDraft;
   /**
