@@ -73,7 +73,7 @@ export function createGoogleTokenProvider({
 }: GoogleTokenProviderOptions): GoogleTokenProvider {
   let inFlight: { generation: number; token: Promise<string> } | undefined;
 
-  /** 1 回だけ要求する。再試行できる失敗なら undefined。 */
+  /** 1 回だけ要求する。再試行できる失敗は、例外にせず値で返す。 */
   async function requestToken() {
     const startedAt = now();
     let response: Response;
@@ -91,10 +91,17 @@ export function createGoogleTokenProvider({
       });
       body = parseJson(await response.text());
     } catch {
-      return undefined;
+      return new GoogleAuthError("token_endpoint_unavailable");
     }
 
-    if (response.status === 429 || response.status >= 500) return undefined;
+    const { status } = response;
+    if (status === 429 || status >= 500) {
+      return new GoogleAuthError(
+        "token_endpoint_unavailable",
+        undefined,
+        status,
+      );
+    }
     if (!response.ok) {
       const googleError = errorSchema.safeParse(body).data?.error;
       throw new GoogleAuthError(
@@ -102,6 +109,7 @@ export function createGoogleTokenProvider({
           ? "refresh_token_revoked"
           : "token_request_rejected",
         googleError,
+        status,
       );
     }
 
@@ -114,12 +122,13 @@ export function createGoogleTokenProvider({
   }
 
   async function requestWithRetry() {
-    for (const delay of [...RETRY_DELAYS_MS, undefined]) {
-      const entry = await requestToken();
-      if (entry) return entry;
-      if (delay !== undefined) await sleep(delay);
+    for (let retries = 0; ; retries += 1) {
+      const result = await requestToken();
+      if (!(result instanceof GoogleAuthError)) return result;
+      const delay = RETRY_DELAYS_MS[retries];
+      if (delay === undefined) throw result;
+      await sleep(delay);
     }
-    throw new GoogleAuthError("token_endpoint_unavailable");
   }
 
   return {

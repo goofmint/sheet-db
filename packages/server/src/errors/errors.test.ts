@@ -11,9 +11,12 @@ import { ConfigError } from "../config/index.ts";
 import type { AppEnv } from "../env.ts";
 import { GoogleAuthError } from "../google/index.ts";
 import { MetadataError, validateObject } from "../schema/index.ts";
+import { SheetsApiError } from "../sheets/errors.ts";
 import { ValueCodecError } from "../sheets/values.ts";
 import * as errors from "./index.ts";
 import { ParseError } from "./index.ts";
+import { StorageError } from "../storage/errors.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const INTERNAL_BODY = { code: 1, error: "Internal server error." };
 
@@ -192,21 +195,34 @@ describe("内部エラー", () => {
       status: 500,
       body: INTERNAL_BODY,
     });
-    expect(logged.mock.calls).toEqual([
-      [`Internal server error: ${error.name}`],
+    expect(logsOf(logged)).toEqual([
+      expect.objectContaining({
+        event: "internal_error",
+        errorName: error.name,
+      }),
     ]);
+    expect(logged.mock.calls.join()).not.toContain("dummy-detail");
   });
 
   it.each([
-    new ConfigError("CONFIG_KEY is not set"),
-    new GoogleAuthError("token_request_rejected", "invalid_client"),
-  ])("%o はログにだけ原因を残す", async (error) => {
+    ["internal_error", new ConfigError("CONFIG_KEY is not set")],
+    [
+      "google_auth_error",
+      new GoogleAuthError("token_request_rejected", "invalid_client", 401),
+    ],
+    ["sheets_api_error", new SheetsApiError("server_error", 503)],
+    ["storage_error", new StorageError("not_configured", "s3_bucket")],
+  ] as const)("%s はログにだけ原因を残す", async (event, error) => {
     expect(await respondTo(error)).toEqual({
       status: 500,
       body: INTERNAL_BODY,
     });
-    expect(logged.mock.calls).toEqual([
-      [`Internal server error: ${error.name}: ${error.message}`],
+    expect(logsOf(logged)).toEqual([
+      expect.objectContaining({
+        event,
+        errorName: error.name,
+        message: error.message,
+      }),
     ]);
   });
 

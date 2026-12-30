@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { googleReasonSchema, isQuotaReason } from "../google/error-kind.ts";
 import type { GoogleTokenProvider } from "../google/index.ts";
 import { assertInteger, quoteSheetName } from "./a1.ts";
 import { SheetsApiError } from "./errors.ts";
@@ -10,29 +11,14 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [500, 1000, 2000];
 /** `batchGetValues` が 1 リクエストで読む範囲の数。シート名が最長でも URL を 8 KB 未満に保つ。 */
 const BATCH_GET_RANGES = 40;
-/** 403 のうち、429 と同じクォータ超過として扱う Google のエラーコード。 */
-const QUOTA_REASONS = new Set([
-  "rateLimitExceeded",
-  "userRateLimitExceeded",
-  "quotaExceeded",
-  "dailyLimitExceeded",
-  "RATE_LIMIT_EXCEEDED",
-  "RESOURCE_EXHAUSTED",
-]);
 
-/** 想定外の文字列をエラーに載せないよう、エラーコードの形だけを通す。 */
-const codeSchema = z
-  .string()
-  .regex(/^[A-Za-z_]{1,64}$/)
-  .optional()
-  .catch(undefined);
 const reasonsSchema = z
-  .array(z.object({ reason: codeSchema }))
+  .array(z.object({ reason: googleReasonSchema }))
   .optional()
   .catch(undefined);
 const errorSchema = z.object({
   error: z.object({
-    status: codeSchema,
+    status: googleReasonSchema,
     errors: reasonsSchema,
     details: reasonsSchema,
   }),
@@ -160,7 +146,7 @@ function toError(status: number, body: unknown): SheetsApiError {
     ...(error?.errors ?? []).map(({ reason }) => reason),
     error?.status,
   ].filter((code) => code !== undefined);
-  const quotaCode = codes.find((code) => QUOTA_REASONS.has(code));
+  const quotaCode = codes.find(isQuotaReason);
 
   if (status === 429 || (status === 403 && quotaCode !== undefined)) {
     return new SheetsApiError("rate_limited", status, quotaCode ?? codes[0]);

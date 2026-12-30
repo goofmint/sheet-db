@@ -5,6 +5,7 @@ import {
   handleNotFound,
   handleValidation,
 } from "./errors/index.ts";
+import { requestLog } from "./middleware/request-log.ts";
 import {
   createParseApi,
   DEFAULT_PARSE_BASE_PATH,
@@ -35,6 +36,7 @@ export function createApp({
   const app = new OpenAPIHono<AppEnv>({ defaultHook: handleValidation });
   app.onError(handleError);
   app.notFound(handleNotFound);
+  app.use(requestLog);
   app.route("/", health);
   app.route("/", setupPages);
   app.route("/", createDocs(parseApi, parseBasePath));

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { googleReasonSchema } from "../google/error-kind.ts";
 import { GoogleAuthError, type GoogleTokenProvider } from "../google/index.ts";
 import { discardBody, sizedBody } from "./body.ts";
 import { StorageError } from "./errors.ts";
@@ -26,7 +27,9 @@ const fileListSchema = z.object({
   nextPageToken: z.string().optional(),
 });
 const errorSchema = z.object({
-  error: z.object({ errors: z.array(z.object({ reason: z.string() })) }),
+  error: z.object({
+    errors: z.array(z.object({ reason: googleReasonSchema })),
+  }),
 });
 
 export interface GoogleDriveStorageProviderOptions {
@@ -305,15 +308,18 @@ async function parseBody<T>(
 async function toError(response: Response): Promise<StorageError> {
   const { status } = response;
   const body = parseJson(await response.text().catch(() => ""));
-  const reasons = errorSchema.safeParse(body).data?.error.errors ?? [];
+  const errors = errorSchema.safeParse(body).data?.error.errors ?? [];
+  const reasons = errors.flatMap(({ reason }) => reason ?? []);
+  const quotaReason = reasons.find((reason) => QUOTA_REASONS.has(reason));
   const temporary =
     status === 429 ||
     status >= 500 ||
-    (status === 403 && reasons.some(({ reason }) => QUOTA_REASONS.has(reason)));
+    (status === 403 && quotaReason !== undefined);
   return new StorageError(
     temporary ? "unavailable" : "request_rejected",
     undefined,
     status,
+    quotaReason ?? reasons[0],
   );
 }
 

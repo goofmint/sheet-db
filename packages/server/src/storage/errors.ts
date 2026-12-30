@@ -32,15 +32,23 @@ export class StorageError extends Error {
   readonly code: StorageErrorCode;
   /** 失敗した応答の HTTP ステータス。HTTP エラー以外の失敗では undefined。 */
   readonly status: number | undefined;
+  /** Google Drive が返したエラーコード（例: `rateLimitExceeded`）。 */
+  readonly reason: string | undefined;
 
   /**
    * `detail` に渡してよいのは設定キー名と Secret 名だけ。
-   * `status` は保存先が返した HTTP ステータス。
+   * `status` は保存先が返した HTTP ステータス、`reason` は形を確かめたエラーコード。
    */
-  constructor(code: StorageErrorCode, detail?: string, status?: number) {
+  constructor(
+    code: StorageErrorCode,
+    detail?: string,
+    status?: number,
+    reason?: string,
+  ) {
     const note = detail ?? status;
     super(MESSAGES[code] + (note === undefined ? "" : ` (${note})`));
     this.code = code;
     this.status = status;
+    this.reason = reason;
   }
 }

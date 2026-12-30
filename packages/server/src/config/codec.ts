@@ -1,5 +1,6 @@
 import {
   CACHE_TTL_SECONDS_RANGE,
+  LOG_LEVELS,
   STORAGE_PROVIDERS,
   type ConfigKey,
   type ConfigValueTypes,
@@ -53,6 +54,7 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   google_drive_folder_id: text,
   require_rest_api_key: boolean,
   rate_limit_enabled: boolean,
+  log_level: z.enum(LOG_LEVELS),
   auth0_domain: text,
   auth0_client_id: text,
   setup_token_hash: text,

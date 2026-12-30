@@ -27,10 +27,17 @@ export class GoogleAuthError extends Error {
   readonly code: GoogleAuthErrorCode;
   /** Google が返した OAuth エラーコード（例: `invalid_client`）。 */
   readonly googleError: string | undefined;
+  /** 失敗した応答の HTTP ステータス。応答を受け取れなければ undefined。 */
+  readonly status: number | undefined;
 
-  constructor(code: GoogleAuthErrorCode, googleError?: string) {
+  constructor(
+    code: GoogleAuthErrorCode,
+    googleError?: string,
+    status?: number,
+  ) {
     super(MESSAGES[code] + (googleError ? ` (${googleError})` : ""));
     this.code = code;
     this.googleError = googleError;
+    this.status = status;
   }
 }

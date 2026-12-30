@@ -307,7 +307,11 @@ describe("GoogleDriveStorageProvider.delete", () => {
 
     const error = await catchError(storage.delete(KEY));
 
-    expect(error).toMatchObject({ code: "request_rejected", status: 403 });
+    expect(error).toMatchObject({
+      code: "request_rejected",
+      status: 403,
+      reason: "insufficientFilePermissions",
+    });
     expect(error.message).not.toContain(KEY);
   });
 

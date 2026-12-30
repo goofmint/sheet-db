@@ -2,6 +2,7 @@ import { ConfigError, getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { ParseError } from "../errors/index.ts";
+import { currentLogContext, type LogContext } from "../log/index.ts";
 import type { CreateOptions, RowWrite, UpdateOptions } from "./rows.ts";
 import type { WriteOutcome } from "./sheet-writer.ts";
 
@@ -33,13 +34,13 @@ export interface SheetWriterClient {
 /** RPC の型変換は `unknown` を含む値を扱えないため、実際に渡る形をここで宣言する。 */
 interface SheetWriterRpc {
   createRow(
-    ...args: Parameters<SheetWriterClient["createRow"]>
+    ...args: [...Parameters<SheetWriterClient["createRow"]>, LogContext]
   ): Promise<WriteOutcome>;
   updateRow(
-    ...args: Parameters<SheetWriterClient["updateRow"]>
+    ...args: [...Parameters<SheetWriterClient["updateRow"]>, LogContext]
   ): Promise<WriteOutcome>;
   deleteRow(
-    ...args: Parameters<SheetWriterClient["deleteRow"]>
+    ...args: [...Parameters<SheetWriterClient["deleteRow"]>, LogContext]
   ): Promise<WriteOutcome>;
 }
 
@@ -59,9 +60,12 @@ export async function getSheetWriter(
     spreadsheetId,
   ) as unknown as SheetWriterRpc;
   return {
-    createRow: async (...args) => unwrap(await stub.createRow(...args)),
-    updateRow: async (...args) => unwrap(await stub.updateRow(...args)),
-    deleteRow: async (...args) => unwrap(await stub.deleteRow(...args)),
+    createRow: async (...args) =>
+      unwrap(await stub.createRow(...args, currentLogContext())),
+    updateRow: async (...args) =>
+      unwrap(await stub.updateRow(...args, currentLogContext())),
+    deleteRow: async (...args) =>
+      unwrap(await stub.deleteRow(...args, currentLogContext())),
   };
 }
 

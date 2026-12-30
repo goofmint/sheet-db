@@ -6,6 +6,12 @@ import { createDb } from "../db/index.ts";
 import type { Bindings } from "../env.ts";
 import { logInternalError, toParseError } from "../errors/index.ts";
 import { getGoogleTokenProviderFromEnv } from "../google/index.ts";
+import {
+  currentLogContext,
+  type LogContext,
+  logError,
+  withLogContext,
+} from "../log/index.ts";
 import { createSheetsClient, type SheetsClient } from "../sheets/index.ts";
 import {
   clearRow,
@@ -55,6 +61,7 @@ export function setSheetWriterDependencies(
 /**
  * スプレッドシートへの行の書き込みを、シートごとに直列化する（設計 §5.3）。
  * ACL は評価しない。呼び出しには `getSheetWriter()` を使う。
+ * 末尾の `logContext` は、呼び出し元の要求とログを対応させるために渡す。
  */
 export class SheetWriter extends DurableObject<Bindings> {
   /** シートごとの、最後に受け付けた書き込みの完了。 */
@@ -64,9 +71,12 @@ export class SheetWriter extends DurableObject<Bindings> {
     sheetName: string,
     values: Record<string, unknown>,
     options: CreateOptions,
+    logContext?: LogContext,
   ): Promise<WriteOutcome> {
-    return this.#write(sheetName, (client) =>
-      insertRow(client, sheetName, values, options),
+    return this.#write(
+      sheetName,
+      (client) => insertRow(client, sheetName, values, options),
+      logContext,
     );
   }
 
@@ -75,15 +85,24 @@ export class SheetWriter extends DurableObject<Bindings> {
     objectId: string,
     changes: Record<string, unknown>,
     options: UpdateOptions,
+    logContext?: LogContext,
   ): Promise<WriteOutcome> {
-    return this.#write(sheetName, (client) =>
-      updateRow(client, sheetName, objectId, changes, options),
+    return this.#write(
+      sheetName,
+      (client) => updateRow(client, sheetName, objectId, changes, options),
+      logContext,
     );
   }
 
-  deleteRow(sheetName: string, objectId: string): Promise<WriteOutcome> {
-    return this.#write(sheetName, (client) =>
-      clearRow(client, sheetName, objectId),
+  deleteRow(
+    sheetName: string,
+    objectId: string,
+    logContext?: LogContext,
+  ): Promise<WriteOutcome> {
+    return this.#write(
+      sheetName,
+      (client) => clearRow(client, sheetName, objectId),
+      logContext,
     );
   }
 
@@ -91,13 +110,14 @@ export class SheetWriter extends DurableObject<Bindings> {
   async #write(
     sheetName: string,
     run: (client: SheetsClient) => Promise<RowWrite>,
+    logContext = currentLogContext(),
   ): Promise<WriteOutcome> {
     // Google スプレッドシートはシート名の大文字小文字を区別しない
     const key = sheetName.toLowerCase();
     const previous = this.#tails.get(key);
     const current = (async () => {
       await previous;
-      return this.#execute(run);
+      return withLogContext(logContext, () => this.#execute(sheetName, run));
     })();
     this.#tails.set(key, current);
     try {
@@ -109,6 +129,7 @@ export class SheetWriter extends DurableObject<Bindings> {
 
   /** 後続の書き込みを巻き込まないよう、例外を投げない。 */
   async #execute(
+    sheetName: string,
     run: (client: SheetsClient) => Promise<RowWrite>,
   ): Promise<WriteOutcome> {
     const { createClient, afterWrite } = dependencies;
@@ -123,7 +144,7 @@ export class SheetWriter extends DurableObject<Bindings> {
     } catch (error) {
       const { code, message } = toParseError(error);
       if (code === PARSE_ERROR_CODES.InternalServerError) {
-        logInternalError(error);
+        logInternalError(error, { sheetName });
       }
       return { ok: false, error: { code, error: message } };
     }
@@ -131,7 +152,7 @@ export class SheetWriter extends DurableObject<Bindings> {
       await afterWrite(this.env, write);
     } catch (error) {
       // シートには反映済みなので、失敗と応答して再送させると二重に書き込まれる
-      logInternalError(error);
+      logError("cache_write_failed", error, { sheetName });
     }
     return { ok: true, write };
   }

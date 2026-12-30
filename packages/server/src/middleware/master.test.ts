@@ -105,7 +105,7 @@ describe.each(Object.entries(transports))("%sのマスターキー", (_, init) =
     );
     // 原因は Secret 名だけをログに残し、送られてきたキーは出さない
     const output = JSON.stringify(logged.mock.calls);
-    expect(output).toContain("ConfigError: Workers Secret MASTER_KEY");
+    expect(output).toContain("Workers Secret MASTER_KEY");
     expect(output).not.toContain(MASTER_KEY);
   });
 });

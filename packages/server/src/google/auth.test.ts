@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigError, setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { configs } from "../db/schema.ts";
+import { errorKindOf } from "./error-kind.ts";
 import {
   createGoogleTokenProvider,
   getGoogleTokenProviderFromEnv,
@@ -201,6 +202,7 @@ describe("createGoogleTokenProvider", () => {
     const error = await catchAuthError(provider.getAccessToken());
 
     expect(error.code).toBe("token_endpoint_unavailable");
+    expect(errorKindOf(error)).toBe("unavailable");
     expect(fetchFn).toHaveBeenCalledTimes(4);
     expect(sleep).toHaveBeenCalledTimes(3);
   });
