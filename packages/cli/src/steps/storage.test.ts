@@ -174,6 +174,27 @@ describe("storageStep（--yes）", () => {
     expect(ctx.config.settings).toEqual(settings);
   });
 
+  it("エンドポイントだけが無い設定では、ほかの接続先の値を引き継ぐ", async () => {
+    const settings = {
+      s3_bucket: "files",
+      s3_region: "ap-northeast-1",
+      s3_public_base_url: "https://files.example.com",
+    };
+    const endpoint = "https://s3.example.com";
+    const ctx = await run({ ...KEYS, s3Endpoint: endpoint }, { ...settings });
+    expect(ctx.config.settings).toEqual({
+      ...settings,
+      storage_provider: "s3",
+      s3_endpoint: endpoint,
+    });
+  });
+
+  it("R2 を使わないと答えても、R2 のエンドポイントは受け付けない", async () => {
+    await expect(
+      run({ ...target, useR2: "false", s3Endpoint: `${R2_ENDPOINT}/files` }),
+    ).rejects.toThrow("--use-r2 true");
+  });
+
   it.each([
     ["バケット名", { ...KEYS }, "--s3-bucket"],
     ["エンドポイント", { ...target }, "--s3-endpoint"],
