@@ -1,0 +1,131 @@
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { CliError } from "../errors.ts";
+
+/** `wrangler.toml` を読む。 */
+export async function readWranglerConfig(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    throw new CliError(`wrangler.toml を読み込めません: ${path}`);
+  }
+}
+
+/** 最初のテーブルより前（ルート）に `account_id` があるかを返す。 */
+export function hasAccountId(toml: string): boolean {
+  const [root = ""] = toml.split(/^\s*\[/m);
+  return /^\s*(["']?)account_id\1\s*=/m.test(root);
+}
+
+interface TableEntry {
+  /** `[[table]]` の名前。 */
+  table: string;
+  /** 対象の要素を選ぶための、キーと文字列の値。 */
+  match: readonly [key: string, value: string];
+  /** 値を置き換えるキー。 */
+  key: string;
+}
+
+const DATABASE_ID: TableEntry = {
+  table: "d1_databases",
+  match: ["binding", "DB"],
+  key: "database_id",
+};
+
+const RATE_LIMIT_NAMESPACE: TableEntry = {
+  table: "ratelimits",
+  match: ["name", "RATE_LIMITER"],
+  key: "namespace_id",
+};
+
+/**
+ * `[[table]]` のうち `match` に一致する要素の `key` の値だけを置き換える。
+ * コメントや書式は変えない。一致する要素が無ければ `undefined` を返し、
+ * `key` が無いか、値が 1 行の単純な文字列でなければ `CliError` を投げる。
+ */
+function replaceEntry(
+  toml: string,
+  { table, match: [matchKey, matchValue], key }: TableEntry,
+  replacement: string,
+): string | undefined {
+  // TOML のキーは引用符で囲んでもよい
+  const quoted = (name: string) => `["']?${name}["']?`;
+  const header = new RegExp(`^\\s*\\[\\[\\s*${quoted(table)}\\s*\\]\\]`);
+  const selector = new RegExp(
+    `^\\s*${quoted(matchKey)}\\s*=\\s*["']${matchValue}["']`,
+  );
+  const target = new RegExp(`^\\s*${quoted(key)}\\s*=`);
+  const value = /=\s*(?:"[^"]*"|'[^']*')(?=\s*(?:#[^\n]*)?$)/;
+
+  const lines = toml.split("\n");
+  let start = -1;
+  for (let index = 0; index <= lines.length; index++) {
+    const line = lines[index];
+    if (line !== undefined && !/^\s*\[/.test(line)) {
+      continue;
+    }
+    if (start >= 0) {
+      const block = lines.slice(start, index);
+      if (block.some((entry) => selector.test(entry))) {
+        const offset = block.findIndex((entry) => target.test(entry));
+        const current = block[offset] ?? "";
+        if (!value.test(current)) {
+          throw new CliError(
+            `wrangler.toml の [[${table}]] の ${key} を書き換えられません。${key} = "..." の形で 1 行に書いてください。`,
+          );
+        }
+        lines[start + offset] = current.replace(value, `= "${replacement}"`);
+        return lines.join("\n");
+      }
+    }
+    start = header.test(line ?? "") ? index : -1;
+  }
+  return undefined;
+}
+
+/** `binding = "DB"` の D1 の `database_id` を置き換える。 */
+export function replaceDatabaseId(
+  toml: string,
+  databaseId: string,
+): string | undefined {
+  return replaceEntry(toml, DATABASE_ID, databaseId);
+}
+
+/**
+ * レート制限の `namespace_id` を Worker 名から決める。
+ * 同じアカウントで値が重なるとカウンターが共有されるため、Worker ごとに変える。
+ * 値は正の整数。同じ Worker 名なら常に同じ値になる。
+ */
+export function rateLimitNamespaceId(workerName: string): string {
+  const hash = createHash("sha256").update(`sheetdb:${workerName}`).digest();
+  return String((hash.readUInt32BE(0) >>> 1) + 1);
+}
+
+/** デプロイする Worker に合わせて、D1 の ID とレート制限の `namespace_id` を書き込む。 */
+export async function updateWranglerConfig(
+  path: string,
+  { databaseId, workerName }: { databaseId: string; workerName: string },
+): Promise<void> {
+  const before = await readWranglerConfig(path);
+  const withDatabase = replaceDatabaseId(before, databaseId);
+  if (withDatabase === undefined) {
+    throw new CliError(
+      `${path} に binding = "DB" と database_id = "..." を持つ [[d1_databases]] がありません。`,
+    );
+  }
+  // レート制限は任意の機能で、利用者が設定を消していることもあるため、無ければ何もしない
+  const after =
+    replaceEntry(
+      withDatabase,
+      RATE_LIMIT_NAMESPACE,
+      rateLimitNamespaceId(workerName),
+    ) ?? withDatabase;
+  if (after === before) {
+    return;
+  }
+  try {
+    await writeFile(path, after);
+  } catch {
+    throw new CliError(`wrangler.toml に書き込めません: ${path}`);
+  }
+}

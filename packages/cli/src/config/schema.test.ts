@@ -15,6 +15,8 @@ describe("configSchema", () => {
     const full = {
       ...minimal,
       customDomain: "api.example.com",
+      d1DatabaseId: "11111111-2222-4333-8444-555555555555",
+      endpoint: "https://api.example.com",
       settings: {
         storage_provider: "s3",
         s3_endpoint: "https://s3.example.com",
@@ -44,6 +46,9 @@ describe("configSchema", () => {
     ["64 文字の Worker 名", { workerName: "a".repeat(64) }],
     ["URL 形式のドメイン", { customDomain: "https://example.com" }],
     ["ドットの無いドメイン", { customDomain: "localhost" }],
+    ["UUID でない D1 の ID", { d1DatabaseId: "my-app-db" }],
+    ["http の公開 URL", { endpoint: "http://example.com" }],
+    ["パス付きの公開 URL", { endpoint: "https://example.com/parse" }],
     ["未知の保存先", { settings: { storage_provider: "r2" } }],
     ["負の TTL", { settings: { cache_ttl_seconds: -1 } }],
     ["短すぎる TTL", { settings: { cache_ttl_seconds: 59 } }],

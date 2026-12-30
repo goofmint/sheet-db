@@ -5,6 +5,7 @@ import { CancelledError, CliError } from "../errors.ts";
 import type { Answers } from "../options.ts";
 import type { Prompter } from "../prompts/prompter.ts";
 import { runSteps, SETUP_STEPS, type SetupStep } from "../steps/index.ts";
+import type { Wrangler } from "../wrangler/runner.ts";
 
 export interface InitOptions {
   cwd: string;
@@ -15,6 +16,7 @@ export interface InitOptions {
   force: boolean;
   answers: Answers;
   prompter: Prompter;
+  wrangler: Wrangler;
   steps?: readonly SetupStep[];
 }
 
@@ -56,11 +58,12 @@ export async function init(options: InitOptions): Promise<void> {
     // ステップが Secret の値を書き込むため、呼び出し元のオブジェクトとは分ける
     answers: { ...answers },
     config,
+    wrangler: options.wrangler,
     saveConfig,
   });
   await saveConfig();
 
   prompter.outro(
-    `設定を ${path} に保存しました。デプロイと Google 連携はまだ行われていません。`,
+    `設定を ${path} に保存しました。Google 連携はまだ行われていません。`,
   );
 }
