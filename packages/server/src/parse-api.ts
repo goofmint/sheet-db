@@ -1,5 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context, ExecutionContext } from "hono";
+import { getPath } from "hono/utils/url";
 import type { AppEnv } from "./env.ts";
 import {
   handleError,
@@ -11,30 +12,54 @@ import { parseCors } from "./middleware/cors.ts";
 import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { BASE_PATH_HEADER, PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import { parseAuth, type ParseEnv } from "./middleware/parse.ts";
+import { rateLimit } from "./middleware/rate-limit.ts";
+import { unsupported } from "./routes/unsupported.ts";
 import { auth } from "./routes/auth.ts";
 import { createBatch } from "./routes/batch.ts";
 import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 import { roles } from "./routes/roles.ts";
+import { setupApi } from "./routes/setup-api.ts";
 import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
 import { files } from "./routes/files.ts";
+import { schemas } from "./routes/schemas.ts";
 import { users } from "./routes/users.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
 
+/** 専用のエンドポイントで処理する組み込みクラス（設計 §4.2）。 */
+const BUILT_IN_CLASS_PATHS: Readonly<Record<string, string>> = {
+  _User: "/users",
+  _Role: "/roles",
+};
+
+/**
+ * ルートの選択に使うパスを返す。`/classes/_User` と `/classes/_Role` の配下は、
+ * `/users` と `/roles` の同じ位置のパスとして扱う。
+ */
+function routingPath(request: Request): string {
+  return getPath(request).replace(
+    /^\/classes\/(_User|_Role)(?=\/|$)/,
+    (path, className: string) => BUILT_IN_CLASS_PATHS[className] ?? path,
+  );
+}
+
 /**
  * Parse 互換 API のルートを登録するアプリを組み立てる。
  * ルートのパスはベースパスを除いて書く（例: `/classes/:className`）。
  *
- * 返り値に追加したルートは、すべて `parseAuth` による App ID の検証を受ける。
+ * 返り値に追加したルートは、すべて `parseAuth` による App ID の検証とレート制限を受ける。
  * メールのリンク先（`/apps/:appId/*`）のようにヘッダーを送れないルートは、
  * この関数の中で `api.use(parseAuth)` より前に登録すること。
  */
 export function createParseApi() {
-  const api = new OpenAPIHono<ParseEnv>({ defaultHook: handleValidation });
+  const api = new OpenAPIHono<ParseEnv>({
+    defaultHook: handleValidation,
+    getPath: routingPath,
+  });
   api.onError(handleError);
   api.notFound(handleNotFound);
   api.openAPIRegistry.registerComponent(
@@ -49,6 +74,8 @@ export function createParseApi() {
   );
   api.route("/", emailPages);
   api.use(parseAuth);
+  api.use(rateLimit);
+  api.route("/", unsupported);
   api.route("/", auth);
   api.route("/", usersCrud);
   api.route("/", email);
@@ -56,6 +83,8 @@ export function createParseApi() {
   api.route("/", classes);
   api.route("/", roles);
   api.route("/", files);
+  api.route("/", setupApi);
+  api.route("/", schemas);
   api.route(
     "/",
     createBatch((request, c) =>
