@@ -37,6 +37,9 @@ describe("設定の定数", () => {
       "rate_limit_enabled",
       "auth0_domain",
       "auth0_client_id",
+      "setup_token_hash",
+      "setup_token_expires_at",
+      "setup_completed_at",
     ]);
   });
 

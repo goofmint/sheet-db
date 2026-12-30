@@ -19,6 +19,7 @@ import { createBatch } from "./routes/batch.ts";
 import { cache } from "./routes/cache.ts";
 import { classes } from "./routes/classes.ts";
 import { roles } from "./routes/roles.ts";
+import { setupApi } from "./routes/setup-api.ts";
 import { usersCrud } from "./routes/users-crud.ts";
 import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
@@ -82,6 +83,7 @@ export function createParseApi() {
   api.route("/", classes);
   api.route("/", roles);
   api.route("/", files);
+  api.route("/", setupApi);
   api.route("/", schemas);
   api.route(
     "/",
