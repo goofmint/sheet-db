@@ -19,30 +19,43 @@ export class DriveUnavailableError extends Error {
   }
 }
 
-/** アプリがファイルを追加できるフォルダかを返す。見えないファイルやゴミ箱のフォルダは false。 */
-export async function isWritableFolder(
-  tokenProvider: GoogleTokenProvider,
-  folderId: string,
-): Promise<boolean> {
+async function fetchFolder(accessToken: string, folderId: string) {
   const query = new URLSearchParams({
     fields: "mimeType,trashed,capabilities/canAddChildren",
     supportsAllDrives: "true",
   });
-  const accessToken = await tokenProvider.getAccessToken();
-  let response: Response;
-  let body: unknown;
   try {
-    response = await fetch(
+    const response = await fetch(
       `${FILES_URL}/${encodeURIComponent(folderId)}?${query.toString()}`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
     );
-    body = await response.json().catch(() => undefined);
+    const body: unknown = await response.json().catch(() => undefined);
+    return { response, body };
   } catch {
     throw new DriveUnavailableError();
   }
+}
+
+/**
+ * アプリがファイルを追加できるフォルダかを返す。見えないファイルやゴミ箱のフォルダは false。
+ * 401 はトークンを取り直して 1 回だけ再試行する。
+ */
+export async function isWritableFolder(
+  tokenProvider: GoogleTokenProvider,
+  folderId: string,
+): Promise<boolean> {
+  let result = await fetchFolder(
+    await tokenProvider.getAccessToken(),
+    folderId,
+  );
+  if (result.response.status === 401) {
+    tokenProvider.invalidate();
+    result = await fetchFolder(await tokenProvider.getAccessToken(), folderId);
+  }
+  const { response, body } = result;
   if (response.status === 404) return false;
   if (!response.ok) throw new DriveUnavailableError();
   return writableFolderSchema.safeParse(body).success;
