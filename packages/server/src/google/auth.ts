@@ -89,7 +89,10 @@ export function createGoogleTokenProvider({
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      body = parseJson(await response.text());
+      // 失敗の応答は、本文が途切れてもステータスで分類する
+      body = parseJson(
+        await (response.ok ? response.text() : response.text().catch(() => "")),
+      );
     } catch {
       return new GoogleAuthError("token_endpoint_unavailable");
     }

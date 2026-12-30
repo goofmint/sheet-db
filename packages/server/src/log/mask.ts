@@ -25,6 +25,8 @@ function stripUrlQuery(text: string): string {
 export function maskSensitive(value: unknown, depth = 0): unknown {
   if (typeof value === "string") return stripUrlQuery(value);
   if (typeof value === "bigint") return String(value);
+  // 残すと、JSON にするときに `toJSON` として呼ばれうる
+  if (typeof value === "function") return undefined;
   if (typeof value !== "object" || value === null || value instanceof Date) {
     return value;
   }

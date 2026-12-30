@@ -78,6 +78,11 @@ describe("maskSensitive", () => {
     });
   });
 
+  it("toJSON で秘匿情報を出力させない", () => {
+    const value = { toJSON: () => ({ token: "dummy" }), status: 1 };
+    expect(JSON.stringify(maskSensitive(value))).toBe('{"status":1}');
+  });
+
   it("例外は種類だけにし、JSON にできない値でも失敗しない", () => {
     const loop: Record<string, unknown> = { size: 1n };
     loop.self = loop;

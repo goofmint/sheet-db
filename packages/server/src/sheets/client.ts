@@ -214,7 +214,10 @@ export function createSheetsClient({
         ...(body !== undefined && { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      responseBody = parseJson(await response.text());
+      // 失敗の応答は、本文が途切れてもステータスで分類する
+      responseBody = parseJson(
+        await (response.ok ? response.text() : response.text().catch(() => "")),
+      );
     } catch {
       return new SheetsApiError("network_error");
     }
