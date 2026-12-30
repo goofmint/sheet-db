@@ -124,6 +124,14 @@ async function titles(where: unknown) {
 /** `Post` の最初のデータ行の `photo` セル。 */
 const photoCell = () => fake.cells("Post")[2]?.[COLUMNS.indexOf("photo")];
 
+/** ファイル本体と、`_Files` の行の両方が残っていることを確かめる。 */
+function expectFileKept(name: string) {
+  expect(storage.files.has(name)).toBe(true);
+  const [header = [], , ...rows] = fake.cells("_Files");
+  const column = header.indexOf("name");
+  expect(rows.map((cells) => cells[column])).toContain(name);
+}
+
 describe("File 型のフィールド", () => {
   it("アップロードしたファイルを保存し、単体取得と一覧で返す", async () => {
     const photo = await upload("a.png");
@@ -170,7 +178,7 @@ describe("File 型のフィールド", () => {
     expect((await get(path)).body.photos).toEqual(photos);
   });
 
-  it("別のファイルに置き換えても、元のファイルはストレージに残す", async () => {
+  it("別のファイルに置き換えても、元のファイルは残す", async () => {
     const [before, after] = [await upload("a.png"), await upload("b.png")];
     const path = await create("Post", { title: "t", photo: before });
 
@@ -180,7 +188,7 @@ describe("File 型のフィールド", () => {
 
     expect(JSON.parse(String(photoCell()))).toEqual(after);
     expect((await get(path)).body).toMatchObject({ title: "t", photo: after });
-    expect(storage.files.has(before.name)).toBe(true);
+    expectFileKept(before.name);
   });
 
   it("Delete 操作で、フィールドだけを空にする", async () => {
@@ -197,7 +205,7 @@ describe("File 型のフィールド", () => {
     const saved = (await get(path)).body;
     expect(saved.title).toBe("t");
     expect(saved).not.toHaveProperty("photo");
-    expect(storage.files.has(photo.name)).toBe(true);
+    expectFileKept(photo.name);
   });
 
   it("オブジェクトを削除すると行を空にし、ファイルは残す", async () => {
@@ -209,7 +217,7 @@ describe("File 型のフィールド", () => {
     expect(fake.cells("Post")[2]?.every((cell) => cell === "")).toBe(true);
     expect(await get(path)).toMatchObject(NOT_FOUND);
     expect(await request("DELETE", path)).toMatchObject(NOT_FOUND);
-    expect(storage.files.has(photo.name)).toBe(true);
+    expectFileKept(photo.name);
   });
 
   it("ファイルを削除しても、フィールドの参照は残す", async () => {
