@@ -273,7 +273,10 @@ pnpm install --frozen-lockfile
 
   カスタムドメインを使っていなければ `--domain` は付けない。
 
-Worker 名を変えると別の Worker になる。D1 と Secret は引き継がれず、前の Worker と D1 は残る。
+Worker 名を変えると別の Worker になり、前の Worker と D1 は残る。Secret は引き継がれないため、登録し直す。D1 の扱いは方法によって異なる。
+
+- CLI は新しい D1 を作る。
+- 手動で `--name` だけを変えると、`database_id` が同じなので前の Worker と同じ D1 に接続する。分けるには、D1 を新しく作って `database_id` を書き換える（§3.1）。
 
 Secret だけを変えるときは `wrangler secret put` を使う。登録するとすぐに反映され、デプロイし直す必要は無い。
 
@@ -288,7 +291,15 @@ pnpm --filter @sheetdb/server exec wrangler rollback <バージョン ID> --name
 
 戻るのは Worker のコード、バインディング、Secret だけで、次の点に注意する。
 
-- **Secret**: そのバージョンの時点の値に戻る。変わる Secret があれば wrangler が確認する。漏えいして交換した鍵がある場合、交換前のバージョンに戻すと古い鍵が再び有効になる。戻した後に `wrangler secret put` で新しい値を登録し直す。
+- **Secret**: そのバージョンの時点の値に戻る。変わる Secret があれば wrangler が確認する。**漏えいして交換した鍵がある場合は、交換前のバージョンに `rollback` で戻さない。** 古い鍵が再び有効になる。代わりに、戻したい時点のコードを取り出してデプロイする。`wrangler deploy` は登録済みの Secret を変えない。
+
+  ```bash
+  git switch --detach <戻したいコミット>
+  pnpm install --frozen-lockfile
+  # wrangler.toml の database_id と namespace_id が本番の値であることを確かめてから実行する
+  pnpm --filter @sheetdb/server exec wrangler deploy --name my-app --domain api.example.com
+  ```
+
 - **D1**: マイグレーションは戻らない。取り消し用のマイグレーションも無い。古いコードが新しいスキーマで動かない場合は、ロールバックせずに修正版をデプロイする。
 - **D1 のデータ**: 誤って壊した場合は、Time Travel で過去の時点に戻せる（無料プランは 7 日、有料プランは 30 日以内）。設定、セッション、キャッシュがすべてその時点に戻る。
 
