@@ -123,13 +123,13 @@ CLI（`packages/cli`、設計 §8.1）:
 - [x] T9-2 Cloudflare ログイン確認と、D1 作成・マイグレーション・`wrangler secret put`・`wrangler deploy` の自動実行を実装する
 - [x] T9-3 Google OAuth クライアント ID / シークレットの入力と作成手順の表示を実装する（Application ID / マスターキーの自動生成と表示は、Secret を登録する T9-2 のデプロイのステップで行う）
 - [x] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する
-- [ ] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
+- [x] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
 - [x] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
 - [x] T9-7 セットアップトークン検証付きの `/setup` ページを実装する（有効期間内のみ応答）
-- [ ] T9-8 Google OAuth（スコープ `drive.file`）のフローと、リフレッシュトークンの暗号化保存を実装する
+- [x] T9-8 Google OAuth（スコープ `drive.file`）のフローと、リフレッシュトークンの暗号化保存を実装する
 - [ ] T9-9 Google Picker によるスプレッドシート選択と、Google Drive 選択時のフォルダ選択を実装する
 - [ ] T9-10 既定シートの作成・不足カラム補完（T1-7）を呼び出し、完了後にセットアップトークンを失効させる
 

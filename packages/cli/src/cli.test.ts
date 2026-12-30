@@ -107,6 +107,8 @@ describe("init --yes", () => {
         allow_create_sheet_via_api: true,
         google_api_key: "browser-key",
         google_project_number: "123456",
+        allow_add_column_via_api: true,
+        verify_user_emails: false,
       },
       secrets: [
         "APPLICATION_ID",
@@ -196,7 +198,18 @@ describe("init（対話）", () => {
 
   it("回答を保存する", async () => {
     const dir = await tempDir();
-    const { prompter } = createFakePrompter(["App", "app", "", "90", true]);
+    const { prompter } = createFakePrompter([
+      "App",
+      "app",
+      "",
+      "",
+      "90",
+      true,
+      true,
+      "",
+      "",
+      "",
+    ]);
     const cli = await harness(dir, {
       isTTY: true,
       createPrompter: () => prompter,
@@ -225,7 +238,7 @@ describe("init（対話）", () => {
   it("既存のファイルは確認してから更新する", async () => {
     const dir = await tempDir();
     await (await harness(dir)).run("init", "--yes", "--project-name", "a");
-    const answers = ["b", "a", "", "90", true, false];
+    const answers = ["b", "a", "", "", "90", true, true, "", "", "", false];
 
     const declined = createFakePrompter([false]);
     const no = await harness(dir, {

@@ -40,6 +40,7 @@ export const CONFIG_KEYS = [
   "auth0_client_id",
   "setup_token_hash",
   "setup_token_expires_at",
+  "setup_oauth_state_hash",
   "setup_completed_at",
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
