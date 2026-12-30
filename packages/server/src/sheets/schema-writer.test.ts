@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { RESERVED_COLUMN_METADATA } from "../schema/index.ts";
 import { SheetsApiError } from "./errors.ts";
-import { readHeader } from "./reader.ts";
+import { readHeader, readSheet } from "./reader.ts";
 import {
   addColumns,
   assertColumnName,
@@ -169,7 +169,74 @@ describe("addColumns", () => {
     await expect(
       addColumns(client, header, { 名前: {} }, { allowAdd: false }),
     ).resolves.toBe(header);
+    expect(client.getSheetValues).not.toHaveBeenCalled();
     expect(client.ensureGridSize).not.toHaveBeenCalled();
+  });
+
+  it("見出しより右にデータがあれば、最も右の列のさらに右に追加する", async () => {
+    const rows = [
+      ["abcdefghi1", "a", "", "", "memo"],
+      ["abcdefghi2", "b"],
+    ];
+    const { client, cells } = fakeClient({
+      Posts: sheet([["objectId", "title"], [], ...structuredClone(rows)], 5),
+    });
+    const header = await addColumns(
+      client,
+      await readHeader(client, "Posts"),
+      { score: { type: "number" }, note: { type: "string" } },
+      { allowAdd: true },
+    );
+    expect(header.columns).toEqual([
+      "objectId",
+      "title",
+      "",
+      "",
+      "",
+      "score",
+      "note",
+    ]);
+    expect(header).toEqual(await readHeader(client, "Posts"));
+    expect(client.ensureGridSize).toHaveBeenCalledWith("Posts", {
+      minRows: 2,
+      minCols: 7,
+    });
+    expect(cells("Posts").slice(2)).toEqual(rows);
+    const { rows: objects } = await readSheet(client, "Posts");
+    expect(objects.map(({ values }) => values)).toEqual([
+      { objectId: "abcdefghi1", title: "a" },
+      { objectId: "abcdefghi2", title: "b" },
+    ]);
+  });
+
+  it("計算結果が空の数式がある列も避ける", async () => {
+    const { client } = existing();
+    client.getSheetValues.mockImplementation((_, options) =>
+      Promise.resolve([
+        ["objectId", "", "名前"],
+        [],
+        ["abcdefghi1", "", "x", ...(options?.formulas ? ['=""'] : [])],
+      ]),
+    );
+    const { columns } = await addColumns(
+      client,
+      await readHeader(client, "Posts"),
+      { score: {} },
+      { allowAdd: true },
+    );
+    expect(columns).toEqual(["objectId", "", "名前", "", "score"]);
+  });
+
+  it("使用範囲を読めなければ、何も変更せずにエラーを投げる", async () => {
+    const { client } = existing();
+    const header = await readHeader(client, "Posts");
+    const error = new SheetsApiError("server_error", 503);
+    client.getSheetValues.mockRejectedValueOnce(error);
+    await expect(
+      addColumns(client, header, { score: {} }, { allowAdd: true }),
+    ).rejects.toBe(error);
+    expect(client.ensureGridSize).not.toHaveBeenCalled();
+    expect(client.updateValues).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -182,6 +249,7 @@ describe("addColumns", () => {
     await expect(
       addColumns(client, header, columns, { allowAdd }),
     ).rejects.toMatchObject({ code });
+    expect(client.getSheetValues).not.toHaveBeenCalled();
     expect(client.ensureGridSize).not.toHaveBeenCalled();
     expect(client.updateValues).not.toHaveBeenCalled();
   });
