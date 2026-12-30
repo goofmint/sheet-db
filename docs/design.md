@@ -1154,6 +1154,8 @@ Google Drive プロバイダー（`google_drive`）の動作:
 - 入力された Workers Secret の値は、Secret 名をキーにして `ctx.answers` に入れ（例: `ctx.answers.GOOGLE_CLIENT_SECRET`）、手順 8 で登録するまでメモリにだけ置く。`GOOGLE_CLIENT_ID` は秘匿情報ではないためフラグでも渡せるが、同じ方法で受け渡す。
 - 入力項目としての「R2 を使うか」（`--use-r2`）は案内と検証を切り替えるためだけのもので、保存しない。`--yes` で省略したら、エンドポイントのホスト名から判定する（エンドポイントも無ければ R2 とみなす）。
 - Google Drive を選んだら S3 の鍵は登録しない。既存の設定ファイルにある `s3_*` はそのまま残す。
+- 任意の文字列（`customDomain`、Auth0、メール、`public_url`、R2 以外の `s3_public_base_url`）は、空の回答で設定を消す。フラグでは空文字を渡す（環境変数の空文字は未指定とみなす）。
+- Auth0 はドメインと Client ID の両方を必要とし、ドメインを消したら Client ID も消す。`verify_user_emails` を true にするには `email_from` と `public_url` が必要（確認メールを送れないと、登録したユーザーがログインできなくなるため）。対話モードでは、どちらかが無ければ質問せず false にする。
 - 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
