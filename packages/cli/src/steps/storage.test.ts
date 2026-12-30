@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
+import { setupContext } from "../../test/setup-context.ts";
 import type { SheetDbConfig } from "../config/schema.ts";
 import type { SetupContext } from "./step.ts";
 import { storageStep } from "./storage.ts";
@@ -10,27 +11,24 @@ const KEYS = {
   S3_SECRET_ACCESS_KEY: "dummy-secret",
 };
 
-function setup(
+async function setup(
   replies: (string | boolean)[],
   settings: SheetDbConfig["settings"] = {},
   overrides: Partial<SetupContext> = {},
 ) {
   const fake = createFakePrompter(replies);
   const password = vi.spyOn(fake.prompter, "password");
-  const ctx: SetupContext = {
-    interactive: true,
+  const ctx = await setupContext({
     prompter: fake.prompter,
-    answers: {},
     config: { version: 1, settings, secrets: [] },
-    saveConfig: () => Promise.resolve(),
     ...overrides,
-  };
+  });
   return { fake, password, ctx };
 }
 
 describe("storageStep（対話）", () => {
   it("R2 の準備を案内し、鍵は非表示で受け取ってメモリにだけ残す", async () => {
-    const { fake, password, ctx } = setup([
+    const { fake, password, ctx } = await setup([
       "s3",
       true,
       "files",
@@ -63,7 +61,7 @@ describe("storageStep（対話）", () => {
   });
 
   it("R2 では不正なエンドポイントと配信 URL を聞き直す", async () => {
-    const { fake, ctx } = setup([
+    const { fake, ctx } = await setup([
       "s3",
       true,
       "a/b",
@@ -86,7 +84,7 @@ describe("storageStep（対話）", () => {
   });
 
   it("R2 以外では案内を出さず、配信 URL を省略できる", async () => {
-    const { fake, ctx } = setup([
+    const { fake, ctx } = await setup([
       "s3",
       false,
       "files",
@@ -107,7 +105,7 @@ describe("storageStep（対話）", () => {
   });
 
   it("R2 から切り替えたら、前の接続先を初期値にしない", async () => {
-    const { fake, ctx } = setup(
+    const { fake, ctx } = await setup(
       ["s3", false, "files", "https://s3.example.com", "r", "", "id", "secret"],
       {
         s3_bucket: "files",
@@ -131,7 +129,11 @@ describe("storageStep（対話）", () => {
   });
 
   it("Google Drive では接続先を質問せず、S3 の鍵を渡さない", async () => {
-    const { fake, ctx } = setup(["google_drive"], {}, { answers: { ...KEYS } });
+    const { fake, ctx } = await setup(
+      ["google_drive"],
+      {},
+      { answers: { ...KEYS } },
+    );
     await storageStep.run(ctx);
     expect(ctx.config.settings).toEqual({ storage_provider: "google_drive" });
     expect(ctx.answers).toEqual({});
@@ -144,7 +146,7 @@ describe("storageStep（--yes）", () => {
     answers: SetupContext["answers"],
     settings?: SheetDbConfig["settings"],
   ) => {
-    const { ctx } = setup([], settings, { interactive: false, answers });
+    const { ctx } = await setup([], settings, { interactive: false, answers });
     await storageStep.run(ctx);
     return ctx;
   };

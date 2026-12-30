@@ -43,6 +43,9 @@ export const auth0DomainSchema = hostnameSchema(
   "tenant.us.auth0.com",
 );
 
+/** D1 データベースの ID（UUID）。 */
+export const databaseIdSchema = z.guid("D1 の ID は UUID で指定してください");
+
 export const storageProviderSchema = z.enum(STORAGE_PROVIDERS);
 
 const { min: TTL_MIN, max: TTL_MAX } = CACHE_TTL_SECONDS_RANGE;
@@ -130,12 +133,20 @@ export const settingsSchema = z.strictObject({
   google_project_number: googleProjectNumberSchema.optional(),
 } satisfies Partial<Record<ConfigKey | PickerConfigKey, z.ZodType>>);
 
+/** デプロイ先のオリジン。パスは含めない。 */
+const endpointSchema = z.string().refine((value) => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && url.origin === value;
+}, "https:// とホスト名だけの URL を指定してください");
+
 /** `sheetdb.config.json` の内容（設計 §8.1.1）。秘匿情報の値は持たない。 */
 export const configSchema = z.strictObject({
   version: z.literal(1),
   projectName: projectNameSchema,
   workerName: workerNameSchema,
   customDomain: customDomainSchema.optional(),
+  d1DatabaseId: databaseIdSchema.optional(),
+  endpoint: endpointSchema.optional(),
   settings: settingsSchema,
   /** 登録済みの Workers Secret の名前。値は決して入れない。 */
   secrets: z
@@ -150,7 +161,10 @@ export type SheetDbConfig = z.output<typeof configSchema>;
 
 /** ウィザードの途中の設定。必須項目は対応するステップが埋める。 */
 export type ConfigDraft = Partial<
-  Pick<SheetDbConfig, "projectName" | "workerName" | "customDomain">
+  Pick<
+    SheetDbConfig,
+    "projectName" | "workerName" | "customDomain" | "d1DatabaseId" | "endpoint"
+  >
 > &
   Pick<SheetDbConfig, "version" | "settings" | "secrets">;
 

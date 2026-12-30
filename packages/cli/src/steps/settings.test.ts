@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
+import { setupContext } from "../../test/setup-context.ts";
 import { CACHE_TTL_MESSAGE, type SheetDbConfig } from "../config/schema.ts";
 import { settingsStep } from "./settings.ts";
 import type { SetupContext } from "./step.ts";
@@ -26,27 +27,26 @@ const DEFAULTS: Settings = {
 };
 
 function context(overrides: Partial<SetupContext>, settings: Settings = {}) {
-  const ctx: SetupContext = {
+  return setupContext({
     interactive: false,
-    prompter: createFakePrompter([]).prompter,
-    answers: {},
     config: { version: 1, settings: { ...settings }, secrets: [] },
-    saveConfig: () => Promise.resolve(),
     ...overrides,
-  };
-  return ctx;
+  });
 }
 
 async function interact(replies: (string | boolean)[], settings?: Settings) {
   const fake = createFakePrompter(replies);
-  const ctx = context({ interactive: true, prompter: fake.prompter }, settings);
+  const ctx = await context(
+    { interactive: true, prompter: fake.prompter },
+    settings,
+  );
   await settingsStep.run(ctx);
   expect(fake.queue).toEqual([]);
   return { fake, settings: ctx.config.settings };
 }
 
 async function runYes(answers: SetupContext["answers"], settings?: Settings) {
-  const ctx = context({ answers }, settings);
+  const ctx = await context({ answers }, settings);
   await settingsStep.run(ctx);
   return ctx.config.settings;
 }

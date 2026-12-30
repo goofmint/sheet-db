@@ -10,6 +10,7 @@ import {
   collectAnswers,
 } from "./options.ts";
 import { createSilentPrompter, type Prompter } from "./prompts/prompter.ts";
+import type { Wrangler } from "./wrangler/runner.ts";
 
 /** プロセスとの境界。テストでは差し替える。 */
 export interface CliEnvironment {
@@ -20,6 +21,7 @@ export interface CliEnvironment {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
   createPrompter: () => Prompter;
+  createWrangler: () => Wrangler;
 }
 
 export function helpText(): string {
@@ -32,7 +34,7 @@ export function helpText(): string {
   return `使い方: sheetdb <コマンド> [オプション]
 
 コマンド:
-  init    セットアップウィザードを実行し、${DEFAULT_CONFIG_FILE} を保存する
+  init    セットアップウィザードを実行して Cloudflare にデプロイし、${DEFAULT_CONFIG_FILE} を保存する
 
 共通オプション:
   -h, --help       このヘルプを表示する
@@ -40,7 +42,8 @@ export function helpText(): string {
 
 init のオプション:
   -y, --yes
-      質問せずに実行する（CI 向け）。未指定の項目は現在の値か既定値になる
+      質問せずに実行する（CI 向け）。未指定の項目は現在の値か既定値になる。
+      カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあれば置き換える
   --config <パス>
       設定ファイルのパス（既定: ${DEFAULT_CONFIG_FILE}）
   --force
@@ -108,6 +111,7 @@ async function dispatch(
     prompter: interactive
       ? environment.createPrompter()
       : createSilentPrompter(environment.stdout),
+    wrangler: environment.createWrangler(),
   });
 }
 

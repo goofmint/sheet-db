@@ -112,6 +112,11 @@ const DEFINITIONS = {
     description:
       "ログインにメール確認を必須にする: true / false（既定: false。true には送信元と公開 URL が必要）",
   },
+  MASTER_KEY: {
+    env: "SHEETDB_MASTER_KEY",
+    description:
+      "マスターキー（--yes では未登録なら必須。対話モードでは省略すると生成する）。登録済みなら、この値に置き換える",
+  },
   GOOGLE_CLIENT_ID: {
     flag: "google-client-id",
     env: "SHEETDB_GOOGLE_CLIENT_ID",
