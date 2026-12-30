@@ -43,8 +43,9 @@ node packages/cli/dist/index.js init
 1. D1 データベース `<Worker 名>-db` を作成する。
 2. `packages/server/wrangler.toml` の `database_id` と `RATE_LIMITER` の `namespace_id` を書き換える。
 3. D1 のマイグレーションを適用する。
-4. Secret を登録する。Application ID とマスターキーは、生成したときに一度だけ表示される。**再表示できないため、その場でパスワードマネージャーなどに保管する。**
-5. Worker をデプロイする。
+4. `sheetdb.config.json` の `settings` を D1 の `configs` に書き込む。
+5. Secret を登録する。Application ID とマスターキーは、生成したときに一度だけ表示される。**再表示できないため、その場でパスワードマネージャーなどに保管する。**
+6. Worker をデプロイする。
 
 結果は `sheetdb.config.json` に保存される。途中で失敗したら、原因を直して同じコマンドを再実行すると、済んだ作成を繰り返さずに続ける。
 
@@ -68,7 +69,16 @@ curl https://<ホスト名>/health
 
 `{"status":"ok"}` が返れば Worker は動いている。`/health` は D1 や Google への接続を確認しない。
 
-API を使うには、続けて Google 連携（`/setup` 画面でのログインとスプレッドシートの選択）が必要になる。この画面は実装中で、進み具合は [tasks.md](tasks.md) のフェーズ 9 を参照。
+### Google 連携
+
+API を使うには、続けてブラウザで Google 連携を行う（設計 §8.2）。CLI はワンタイムのセットアップトークンを発行し、`https://<ホスト名>/setup?token=...` を開いて完了を待つ。画面では次の順に進む。
+
+1. Google にログインし、アクセスを許可する。スコープは `drive.file` で、SheetDB が触れるのは、選んだファイルと SheetDB が作ったファイルだけになる。
+2. Google Picker でスプレッドシートを選ぶ。ファイルの保存先を Google Drive にした場合は、保存先のフォルダも選ぶ。
+3. `_Users`、`_Groups`、`_Files` のシートが無ければ作られる。既にあれば、足りないカラムだけが追加される。
+4. セットアップトークンが失効し、完了が表示される。
+
+トークンの有効期間は 30 分。無効か期限切れの場合、`/setup` は 410 を返す。`--yes` で実行した場合や、期限切れ、連携のやり直しでは、§3.5 の方法でトークンを発行し直せる。
 
 ## 3. 手動でデプロイする
 
@@ -130,13 +140,36 @@ pnpm --filter @sheetdb/server exec wrangler deploy --name my-app --domain api.ex
 
 `--name` は Secret の登録と同じ値にする。違う名前にすると、Secret の無い別の Worker ができる。送信前に構成だけを確かめるには `--dry-run` を付ける。
 
+### 3.5 設定を書き込み、Google 連携を行う
+
+Google Picker に渡す次の 2 つを、「設定値を変更する」の SQL で D1 に書く。ファイルの保存先など、ほかに変えたい設定（設計 §8.3）もここで書く。
+
+- `google_api_key`: Google Picker 用のブラウザ API キー
+- `google_project_number`: Google Cloud のプロジェクト番号
+
+続けて、セットアップトークンを発行する。マスターキーは、履歴に残らないよう `read` で入力する。
+
+```bash
+read -rs MASTER_KEY
+curl -X POST https://<ホスト名>/parse/_sheetdb/setup/token \
+  -H "X-Parse-Application-Id: <Application ID>" \
+  -H "X-Parse-Master-Key: $MASTER_KEY"
+unset MASTER_KEY
+```
+
+返された `token` を付けて `https://<ホスト名>/setup?token=<token>` をブラウザで開き、§2 の「Google 連携」の手順に従う。発行し直すと、以前のトークンは無効になる。
+
 ### 複数の環境を使う場合
 
 `wrangler.toml` に `[env.production]` は作らない。D1 などのバインディングは名前付き環境に引き継がれず、CLI もトップレベルの設定だけを書き換える。検証用と本番用を分けるには、作業ディレクトリ（クローン）を分け、それぞれで Worker 名、D1、`namespace_id` を別にする。1 つの `wrangler.toml` を使い回すと、`--name` だけを変えても同じ D1 に接続してしまう。
 
 ### 設定値を変更する
 
-Secret 以外の設定（設計 §8.3）は D1 の `configs` に保存する。現時点では、`sheetdb.config.json` の `settings` を変えても D1 には反映されない。変更するには D1 に直接書く。
+Secret 以外の設定（設計 §8.3）は D1 の `configs` に保存する。
+
+**CLI を使う場合**は、`init` を再実行して回答を変える。`sheetdb.config.json` の `settings` を編集してから再実行してもよい。CLI は実行のたびに `settings` を D1 に書き込む。設定ファイルを正とするため、`settings` に書けるキー（設計 §8.1.1）のうちファイルに無いものは D1 から削除される。これらのキーを SQL で変えると、次の実行で元に戻るか消える。
+
+**手動の場合**と、`rate_limit_enabled` や `require_rest_api_key` のように `settings` に書けないキーは、D1 に直接書く。
 
 ```bash
 pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
@@ -216,7 +249,7 @@ crons = ["*/5 * * * *"]
    ```
 
 2. MX、SPF、DKIM、DMARC のレコードが追加され、設定済みになったことを「Email Sending」→「Settings」で確認する。通常は 5〜15 分で反映される。DMARC レコードが無いドメインには `p=reject` のレコードが追加されるため、**同じドメインから他のサービスでメールを送っている場合は、そのサービスの SPF / DKIM を先に確認する**。影響を避けるには `mail.example.com` のようなサブドメインを登録する。
-3. 設定（§3 の「設定値を変更する」）に次を保存する。
+3. 次の設定を保存する。CLI では `settings` に、手動では SQL で書く（§3 の「設定値を変更する」）。
 
    | キー | 値の例 | 内容 |
    |---|---|---|
@@ -234,7 +267,7 @@ Workers の無料プランでは、アカウントで検証済みの宛先にし
 - CLI は Worker 名から決めた値に自動で書き換える。手で変えた値も、再実行すると上書きされる。
 - 手動の場合は、リポジトリの仮の値 `1001` を、同じアカウントのほかの Worker と重ならない値に変える。
 - 上限（`limit`）を変えるにもデプロイが必要。`period` を変えるときは `packages/server/src/middleware/rate-limit.ts` の `RATE_LIMIT_PERIOD_SECONDS` も合わせる。
-- 一時的に止めるには、設定 `rate_limit_enabled` を `false` にする。デプロイは要らない。
+- 一時的に止めるには、設定 `rate_limit_enabled` を SQL で `false` にする（§3 の「設定値を変更する」）。デプロイは要らない。
 
 ## 8. ログ
 
@@ -257,7 +290,7 @@ pnpm install --frozen-lockfile
 
 その後、CLI か手動のどちらか、最初と同じ方法でデプロイする。
 
-- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。
+- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。`settings` は毎回 D1 に書き込まれる。
 
   ```bash
   pnpm --filter @sheetdb/cli run build
