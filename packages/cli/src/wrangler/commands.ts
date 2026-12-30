@@ -138,7 +138,7 @@ export async function putSecret(
 
 const deployEventSchema = z.object({
   type: z.literal("deploy"),
-  /** デプロイを中断したときは null になる。 */
+  /** 中断したときは null。その場合は検証で弾かれ、完了したデプロイとして扱わない。 */
   version_id: z.string(),
   targets: z.array(z.string()).default([]),
 });

@@ -40,17 +40,21 @@ const RATE_LIMIT_NAMESPACE: TableEntry = {
 
 /**
  * `[[table]]` のうち `match` に一致する要素の `key` の値だけを置き換える。
- * コメントや書式は変えない。対象が無ければ `undefined` を返し、
- * 値が 1 行の単純な文字列でなければ `CliError` を投げる。
+ * コメントや書式は変えない。一致する要素が無ければ `undefined` を返し、
+ * `key` が無いか、値が 1 行の単純な文字列でなければ `CliError` を投げる。
  */
 function replaceEntry(
   toml: string,
   { table, match: [matchKey, matchValue], key }: TableEntry,
   replacement: string,
 ): string | undefined {
-  const header = new RegExp(`^\\s*\\[\\[\\s*${table}\\s*\\]\\]`);
-  const selector = new RegExp(`^\\s*${matchKey}\\s*=\\s*["']${matchValue}["']`);
-  const target = new RegExp(`^\\s*${key}\\s*=`);
+  // TOML のキーは引用符で囲んでもよい
+  const quoted = (name: string) => `["']?${name}["']?`;
+  const header = new RegExp(`^\\s*\\[\\[\\s*${quoted(table)}\\s*\\]\\]`);
+  const selector = new RegExp(
+    `^\\s*${quoted(matchKey)}\\s*=\\s*["']${matchValue}["']`,
+  );
+  const target = new RegExp(`^\\s*${quoted(key)}\\s*=`);
   const value = /=\s*(?:"[^"]*"|'[^']*')(?=\s*(?:#[^\n]*)?$)/;
 
   const lines = toml.split("\n");
@@ -62,8 +66,8 @@ function replaceEntry(
     }
     if (start >= 0) {
       const block = lines.slice(start, index);
-      const offset = block.findIndex((entry) => target.test(entry));
-      if (offset >= 0 && block.some((entry) => selector.test(entry))) {
+      if (block.some((entry) => selector.test(entry))) {
+        const offset = block.findIndex((entry) => target.test(entry));
         const current = block[offset] ?? "";
         if (!value.test(current)) {
           throw new CliError(

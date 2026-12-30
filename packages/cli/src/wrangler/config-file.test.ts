@@ -46,7 +46,6 @@ describe("replaceDatabaseId", () => {
   it.each([
     ["ブロックが無い", 'name = "a"'],
     ["DB 以外だけ", `[[d1_databases]]\nbinding = "X"\ndatabase_id = "a"`],
-    ["database_id が無い", '[[d1_databases]]\nbinding = "DB"'],
   ])("%s なら undefined", (_, toml) => {
     expect(replaceDatabaseId(toml, DATABASE_ID)).toBeUndefined();
   });
@@ -59,6 +58,11 @@ describe("書き換えられない形式の値", () => {
   it.each([
     ["database_id", `${database}"""${ZERO}"""`],
     ["namespace_id", `${database}"${ZERO}"\n${limiter}"""1001"""`],
+    ["database_id", '[[d1_databases]]\nbinding = "DB"'],
+    [
+      "namespace_id",
+      `${database}"${ZERO}"\n[[ratelimits]]\nname = "RATE_LIMITER"`,
+    ],
   ])("%s は黙って残さず、ファイルを変えずにエラーにする", async (key, toml) => {
     const path = join(await tempDir(), "wrangler.toml");
     await writeFile(path, toml);
@@ -66,6 +70,29 @@ describe("書き換えられない形式の値", () => {
       updateWranglerConfig(path, { databaseId: DATABASE_ID, workerName: "a" }),
     ).rejects.toThrow(key);
     expect(await readFile(path, "utf8")).toBe(toml);
+  });
+});
+
+describe("引用符付きのキー", () => {
+  it.each(['"', "'"])("%s で囲まれていても書き換える", async (q) => {
+    const toml = (databaseId: string, namespaceId: string) =>
+      [
+        `[[${q}d1_databases${q}]]`,
+        `${q}binding${q} = "DB"`,
+        `${q}database_id${q} = "${databaseId}"`,
+        `[[${q}ratelimits${q}]]`,
+        `${q}name${q} = "RATE_LIMITER"`,
+        `${q}namespace_id${q} = "${namespaceId}"`,
+      ].join("\n");
+    const path = join(await tempDir(), "wrangler.toml");
+    await writeFile(path, toml(ZERO, "1001"));
+    await updateWranglerConfig(path, {
+      databaseId: DATABASE_ID,
+      workerName: "my-app",
+    });
+    expect(await readFile(path, "utf8")).toBe(
+      toml(DATABASE_ID, rateLimitNamespaceId("my-app")),
+    );
   });
 });
 
