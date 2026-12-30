@@ -25,14 +25,16 @@ function createStorage(overrides: Partial<S3StorageProviderOptions> = {}) {
  */
 async function exists(key: string): Promise<boolean> {
   if (!target) throw new Error("S3_TEST_ENDPOINT が指定されていません");
-  const { endpoint, bucket, region, accessKeyId, secretAccessKey } = target;
+  const { region, accessKeyId, secretAccessKey } = target;
   const client = new AwsClient({
     accessKeyId,
     secretAccessKey,
     region,
     service: "s3",
   });
-  const { status } = await client.fetch(`${endpoint}/${bucket}/${key}`, {
+  // 公開 URL を外すと、保存先と同じ API の URL になる
+  const url = createStorage({ publicBaseUrl: undefined }).publicUrl(key);
+  const { status } = await client.fetch(url, {
     method: "HEAD",
   });
   if (status !== 200 && status !== 404) {
