@@ -1081,6 +1081,17 @@ R2 の設定:
   - 行がキャッシュにだけ残り、シートに無ければ、キャッシュから除いて成功とする。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
 
+Google Drive プロバイダー（`google_drive`）の動作:
+
+- 必要な設定は `google_drive_folder_id` / `google_refresh_token` と、Secret `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`。アクセストークンは Sheets と共用する（§5.5）。
+- OAuth スコープは `drive.file` で足りる。セットアップの同意画面で要求し、保存先フォルダは Picker で選ばせる（§8.2）。`drive.file` ではアプリが作成したか、Picker で選ばれたものにしか触れないため、手で入力したフォルダ ID には保存できない。
+- `put` は再開可能アップロードを使う。(1) `{ name: key, parents: [フォルダ ID] }` でアップロード先を確保し、(2) 本文を 1 回の `PUT` でメモリに溜めずに転送し、(3) `{ role: "reader", type: "anyone" }` の権限を付与する。(3) に失敗したらファイルを削除してエラーを返す。
+- ファイル ID は Drive が割り当てるため、キーから配信 URL は組み立てられない。URL は `put` の戻り値を `_Files.url` に保存して使う。`publicUrl` の引数はこの保存先に限りファイル ID で、キーを渡すと `invalid_key` になる。
+- `_Files` にファイル ID の列は持たない。`delete(key)` はフォルダ内を名前（= キー）で検索して見つかったものをすべて完全に削除する（ゴミ箱のファイルも URL で開けるため対象に含める）。同じインスタンスで `put` したファイルは、検索に反映される前でも覚えている ID で削除する。見つからない場合と 404 は成功とする。
+- 本文の転送以外は §5.4 と同じ間隔で最大 3 回再試行し、401 はトークンを取り直して 1 回だけ再試行する。本文は読み直せないため、転送は再試行しない。転送の期限は 10 分とする。
+- 429 / 5xx / クォータ超過の 403 と、解釈できない応答は `unavailable`、その他の 3xx / 4xx は `request_rejected`、通信エラーは `network_error`、長さの不一致は `size_mismatch`。リフレッシュトークンの失効は `request_rejected`（`google_refresh_token`）。
+- 転送の応答を受け取れなかったときは、公開されていないファイルがフォルダに残ることがある。
+
 ## 8. セットアップ
 
 ### 8.1 CLI ウィザード（`npx sheetdb init`）

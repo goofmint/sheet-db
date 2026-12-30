@@ -1,4 +1,5 @@
 import { AwsClient } from "aws4fetch";
+import { discardBody, sizedBody } from "./body.ts";
 import { StorageError } from "./errors.ts";
 import { isHashedFileName } from "./naming.ts";
 import type {
@@ -63,12 +64,7 @@ export class S3StorageProvider implements StorageProvider {
     { contentType, size }: PutOptions,
   ): Promise<StoredFile> {
     const url = this.publicUrl(key);
-    if (size === 0 && body instanceof ReadableStream) {
-      // 長さ 0 の要求は本文を待たずに確定するため、先に終端を確かめる
-      await assertEmpty(body);
-      body = new Uint8Array();
-    }
-    const upload = sizedBody(body, size);
+    const upload = await sizedBody(body, size);
     const response = await this.#send(
       key,
       {
@@ -132,65 +128,6 @@ export class S3StorageProvider implements StorageProvider {
 /** URL のパスに使うため、`.` や `/` でバケット自体や別のキーを指せないようにする。 */
 function assertKey(key: string): void {
   if (!isHashedFileName(key)) throw new StorageError("invalid_key");
-}
-
-async function assertEmpty(body: ReadableStream<Uint8Array>): Promise<void> {
-  try {
-    // 途中で抜けると、残りのストリームは取り消される
-    for await (const chunk of body) {
-      if (chunk.byteLength > 0) throw new StorageError("size_mismatch");
-    }
-  } catch (error) {
-    throw error instanceof StorageError
-      ? error
-      : new StorageError("network_error");
-  }
-}
-
-/**
- * 長さが `size` と一致することを確かめながら送る本文を作る。
- * S3 は `Content-Length` を要求するため、ストリームは `FixedLengthStream` に通す。
- * 宣言した長さを送り終えると保存が確定するので、最後のチャンクは終端を確かめてから送る。
- */
-function sizedBody(
-  body: StorageBody,
-  size: number,
-): { body: BodyInit; readonly mismatched: boolean } {
-  if (!(body instanceof ReadableStream)) {
-    if (body.byteLength !== size) throw new StorageError("size_mismatch");
-    return { body, mismatched: false };
-  }
-  let received = 0;
-  let held: Uint8Array | undefined;
-  let mismatched = false;
-  const fail = () => {
-    mismatched = true;
-    throw new StorageError("size_mismatch");
-  };
-  const counter = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      if (chunk.byteLength === 0) return;
-      received += chunk.byteLength;
-      if (received > size) fail();
-      if (held) controller.enqueue(held);
-      held = chunk;
-    },
-    flush(controller) {
-      if (received !== size) fail();
-      if (held) controller.enqueue(held);
-    },
-  });
-  return {
-    body: body.pipeThrough(counter).pipeThrough(new FixedLengthStream(size)),
-    get mismatched() {
-      return mismatched;
-    },
-  };
-}
-
-/** 読まない本文を破棄する。結果はステータスで決まるため、破棄の失敗は無視する。 */
-async function discardBody(response: Response): Promise<void> {
-  await response.body?.cancel().catch(() => undefined);
 }
 
 function httpError(status: number): StorageError {
