@@ -25,27 +25,10 @@ import {
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { USERS_SHEET } from "../users/index.ts";
+import { messagePage, page, setPageHeaders } from "../utils/html-page.ts";
 
 /** 再設定フォームで受け付けるパスワードの最小の長さ。 */
 export const MIN_RESET_PASSWORD_LENGTH = 8;
-
-/** 差し込む値は `html` がエスケープする。 */
-const page = (title: string, body: unknown) =>
-  html`<!doctype html>
-    <html lang="ja">
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${title}</title>
-      </head>
-      <body>
-        <h1>${title}</h1>
-        ${body}
-      </body>
-    </html>`;
-
-const messagePage = (title: string, message: string) =>
-  page(title, html`<p>${message}</p>`);
 
 const invalidLinkPage = () =>
   messagePage(
@@ -74,15 +57,6 @@ const resetFormPage = (token: string, error?: string) =>
         <p><button type="submit">設定する</button></p>
       </form>`,
   );
-
-const PAGE_HEADERS = {
-  "Content-Security-Policy":
-    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-  "Cache-Control": "no-store",
-  // トークンを含む URL を外部に送らない
-  "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff",
-};
 
 const AppParamsSchema = z.object({
   appId: z.string().openapi({ description: "Application ID" }),
@@ -210,9 +184,7 @@ emailPages.onError((error, c) => {
 });
 
 emailPages.use("/apps/*", async (c, next) => {
-  for (const [name, value] of Object.entries(PAGE_HEADERS)) {
-    c.header(name, value);
-  }
+  setPageHeaders(c);
   await next();
 });
 

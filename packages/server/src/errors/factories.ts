@@ -40,6 +40,10 @@ export const sheetCreationDisabled = factory(
 export const validationError = factory(PARSE_ERROR_CODES.ValidationError);
 /** 153 */
 export const fileDeleteError = factory(PARSE_ERROR_CODES.FileDeleteError);
+/** 155: レート制限の超過。 */
+export const requestLimitExceeded = factory(
+  PARSE_ERROR_CODES.RequestLimitExceeded,
+);
 /** 200 */
 export const usernameMissing = factory(PARSE_ERROR_CODES.UsernameMissing);
 /** 201 */

@@ -15,6 +15,7 @@ import {
 import { withQueryParams } from "../middleware/body-transport.ts";
 import {
   BASE_PATH_HEADER,
+  CLIENT_IP_HEADER,
   PARSE_HEADERS,
 } from "../middleware/parse-headers.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
@@ -131,7 +132,12 @@ function toRequest(
 ): Request {
   const url = routableUrl(path, c);
   const headers = new Headers();
-  for (const name of [...Object.values(PARSE_HEADERS), BASE_PATH_HEADER]) {
+  for (const name of [
+    ...Object.values(PARSE_HEADERS),
+    BASE_PATH_HEADER,
+    // 要素のレート制限も、バッチの接続元で数える
+    CLIENT_IP_HEADER,
+  ]) {
     const value = c.req.header(name);
     if (value !== undefined) headers.set(name, value);
   }
