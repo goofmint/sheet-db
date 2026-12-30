@@ -1052,6 +1052,22 @@ CREATE TABLE email_tokens (
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
+S3 互換プロバイダー（`s3`）の動作:
+
+- バケットはパス形式（`{s3_endpoint}/{s3_bucket}/{key}`）で指定する。仮想ホスト形式には対応しない。
+- 本文は Worker のメモリに溜めずに転送する。SigV4 のペイロードハッシュは `UNSIGNED-PAYLOAD` とし、`Content-Length` を付けるためストリームは `FixedLengthStream` に通す。`size` と実際の長さが違えば `size_mismatch` で中断し、ファイルは保存されない。`size` が 0 のストリームは、終端を確かめてから送る。
+- ストリームは読み直せないため、失敗しても自動では再試行しない。リダイレクトにも従わない。
+- `key` はハッシュ名の形式だけを受け付ける（`invalid_key`）。3xx / 4xx は `request_rejected`、429 / 5xx は `unavailable`、通信エラーは `network_error`。
+- 削除で 404 が返ったら、応答のコードが `NoSuchKey` の場合だけ成功とする。バケット名や接続先の誤りによる 404 は `request_rejected` にする。
+- 配信 URL は `s3_public_base_url` + `/` + キー。未設定なら `{s3_endpoint}/{s3_bucket}/{key}` とする（匿名で読める AWS S3 / MinIO のバケット向け）。
+- バケットの公開設定は行わない。匿名の読み取り（`s3:GetObject`）は、バケット側であらかじめ許可しておく。
+
+R2 の設定:
+
+- `s3_endpoint` は `https://<account>.r2.cloudflarestorage.com`（ダッシュボードが表示する URL の末尾のバケット名は含めない）、`s3_region` は `auto`。
+- `s3_public_base_url` は必須。R2 の S3 API は匿名で読めないため、バケットに接続したカスタムドメイン（または `r2.dev` の公開 URL）を指定する。未設定なら `not_configured` になる。
+- `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` には、対象バケットの「オブジェクトの読み取りと書き込み」だけを許可した R2 API トークンの値を使う。
+
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
@@ -1213,6 +1229,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
 
 ## 10. 今後の拡張候補
