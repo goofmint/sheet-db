@@ -1,23 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
+import { setupContext } from "../../test/setup-context.ts";
 import { googleOAuthStep, oauthRedirectUri } from "./google-oauth.ts";
 import type { SetupContext } from "./step.ts";
 
-function setup(
+async function setup(
   replies: string[],
   overrides: Partial<SetupContext> = {},
   secrets: SetupContext["config"]["secrets"] = [],
 ) {
   const fake = createFakePrompter(replies);
   const password = vi.spyOn(fake.prompter, "password");
-  const ctx: SetupContext = {
-    interactive: true,
+  const ctx = await setupContext({
     prompter: fake.prompter,
-    answers: {},
     config: { version: 1, workerName: "app", settings: {}, secrets },
-    saveConfig: () => Promise.resolve(),
     ...overrides,
-  };
+  });
   return { fake, password, ctx };
 }
 
@@ -42,7 +40,7 @@ describe("oauthRedirectUri", () => {
 
 describe("googleOAuthStep", () => {
   it("手順を示し、シークレットは非表示で受け取ってメモリにだけ残す", async () => {
-    const { fake, password, ctx } = setup([
+    const { fake, password, ctx } = await setup([
       " dummy-id ",
       "dummy-secret",
       "browser-key",
@@ -67,11 +65,11 @@ describe("googleOAuthStep", () => {
   });
 
   it("カスタムドメインが無いときだけ、サブドメインの置き換えを案内する", async () => {
-    const workersDev = setup(["id", "secret", "key", "1"]);
+    const workersDev = await setup(["id", "secret", "key", "1"]);
     await googleOAuthStep.run(workersDev.ctx);
     expect(workersDev.fake.messages.join()).toContain("置き換える");
 
-    const custom = setup(["id", "secret", "key", "1"]);
+    const custom = await setup(["id", "secret", "key", "1"]);
     custom.ctx.config.customDomain = "api.example.com";
     await googleOAuthStep.run(custom.ctx);
     expect(custom.fake.messages.join()).toContain(
@@ -81,7 +79,7 @@ describe("googleOAuthStep", () => {
   });
 
   it("空の値と空白を含む値は聞き直す", async () => {
-    const { fake, ctx } = setup([
+    const { fake, ctx } = await setup([
       "",
       "id",
       "a b",
@@ -101,7 +99,7 @@ describe("googleOAuthStep", () => {
   });
 
   it("登録済みなら空の入力で変更せずに進める", async () => {
-    const { ctx } = setup(["", "new-secret", "key", "1"], {}, [
+    const { ctx } = await setup(["", "new-secret", "key", "1"], {}, [
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
     ]);
@@ -110,7 +108,7 @@ describe("googleOAuthStep", () => {
   });
 
   it("非対話モードでは渡された値を使い、質問しない", async () => {
-    const { fake, ctx } = setup([], {
+    const { fake, ctx } = await setup([], {
       interactive: false,
       answers: {
         GOOGLE_CLIENT_ID: "id",
@@ -125,7 +123,7 @@ describe("googleOAuthStep", () => {
   });
 
   it("非対話モードでも登録済みの Secret と設定済みの値は省略できる", async () => {
-    const { ctx } = setup([], { interactive: false }, [
+    const { ctx } = await setup([], { interactive: false }, [
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
     ]);
@@ -149,7 +147,7 @@ describe("googleOAuthStep", () => {
       "--google-project-number",
     ],
   ])("非対話モードの不足や不正はエラーにする: %j", async (answers, message) => {
-    const { ctx } = setup([], { interactive: false, answers });
+    const { ctx } = await setup([], { interactive: false, answers });
     const error = await googleOAuthStep.run(ctx).catch((e: unknown) => e);
     expect(String(error)).toContain(message);
     expect(String(error)).not.toContain("dummy value");

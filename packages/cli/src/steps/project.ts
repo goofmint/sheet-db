@@ -58,8 +58,15 @@ export const projectStep: SetupStep = {
         }),
     });
 
-    // Secret は Worker ごとに登録されるため、別の Worker では未登録に戻す
     if (previousWorker !== undefined && previousWorker !== config.workerName) {
+      // 別の Worker になるため、前の Worker の D1 と Secret の登録状況は引き継がない
+      if (config.d1DatabaseId !== undefined) {
+        prompter.info(
+          `Worker 名が変わったため、新しい D1 データベースを作成します。前の Worker（${previousWorker}）と D1（${config.d1DatabaseId}）は削除されません。`,
+        );
+      }
+      delete config.d1DatabaseId;
+      delete config.endpoint;
       config.secrets = [];
     }
 

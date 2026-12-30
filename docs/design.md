@@ -731,7 +731,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
 
-- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。リポジトリの値は仮のもので、`sheetdb init` が Worker 名から決めた値に書き換える（§8.1.3）。`init` を使わずにデプロイする場合は手で変える。
 - `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
 - 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
 - セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
@@ -1119,6 +1119,8 @@ Google Drive プロバイダー（`google_drive`）の動作:
   "projectName": "My App",
   "workerName": "my-app",
   "customDomain": "api.example.com",
+  "d1DatabaseId": "11111111-2222-4333-8444-555555555555",
+  "endpoint": "https://api.example.com",
   "settings": {
     "storage_provider": "s3",
     "cache_ttl_seconds": 1800,
@@ -1134,6 +1136,8 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `projectName` | ○ | プロジェクト名（1〜100 文字） |
 | `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
 | `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `d1DatabaseId` | - | 作成した D1 データベースの ID。あれば再実行時に作成せず、これを使う |
+| `endpoint` | - | デプロイ先のオリジン（`https://` とホスト名のみ） |
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
@@ -1151,6 +1155,23 @@ Google Drive プロバイダー（`google_drive`）の動作:
 - 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
+
+#### 8.1.3 Cloudflare の自動設定
+
+wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
+
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
+   1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
+   3. `wrangler d1 migrations apply DB --remote`。
+   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
+
+- D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
+- Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
+- 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
 
 ### 8.2 Google の Web 画面
 
