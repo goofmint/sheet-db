@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
+import { createFakeHost } from "../test/fake-host.ts";
 import { createFakePrompter } from "../test/fake-prompter.ts";
 import {
   createFakeWrangler,
@@ -36,6 +37,7 @@ async function harness(cwd: string, overrides: Partial<CliEnvironment> = {}) {
     stderr: (line) => void err.push(line),
     createPrompter: () => createFakePrompter([]).prompter,
     createWrangler: () => wrangler,
+    host: createFakeHost().host,
     ...overrides,
   };
   return {
@@ -115,7 +117,7 @@ describe("init --yes", () => {
     });
     expect(cli.commands().at(0)).toBe("whoami --json");
     expect(cli.commands().at(-1)).toBe("deploy --name my-app");
-    expect(cli.out.join()).toContain("まだ行われていません");
+    expect(cli.out.join()).toContain("Google 連携は行っていません");
     expect(cli.out.join()).not.toContain("dummy-");
   });
 
@@ -229,7 +231,7 @@ describe("init（対話）", () => {
   it("既存のファイルは確認してから更新する", async () => {
     const dir = await tempDir();
     await (await harness(dir)).run("init", "--yes", "--project-name", "a");
-    const answers = ["b", "b", "", "s3", "90", true];
+    const answers = ["b", "a", "", "s3", "90", true, false];
 
     const declined = createFakePrompter([false]);
     const no = await harness(dir, {
@@ -272,6 +274,7 @@ describe("エラー処理", () => {
         answers: {},
         prompter: createFakePrompter([]).prompter,
         wrangler: (await createFakeWrangler()).wrangler,
+        host: createFakeHost().host,
         steps: [
           {
             id: "save",

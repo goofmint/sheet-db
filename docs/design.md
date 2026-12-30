@@ -1173,6 +1173,19 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 - Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
 - 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
 
+#### 8.1.4 ブラウザでの Google 連携
+
+デプロイ後の `setup-browser` ステップが、§8.2 の画面を開いて完了を待つ。
+
+1. `POST <endpoint>/parse/_sheetdb/setup/token` を Application ID とマスターキーのヘッダー付きで呼ぶ。デプロイ直後は DNS や証明書が反映されていないことがあるため、通信エラー・5xx・429・Parse 形式でない応答は 3 秒間隔で最大 5 分再試行する。
+2. `<endpoint>/setup?token=...` を既定のブラウザ（`open` / `xdg-open` / `start`）で開く。開けなければ URL を表示する。
+3. `GET <endpoint>/parse/_sheetdb/setup/status` を 3 秒間隔で最大 30 分呼び、`state` が `completed` になるのを待つ。
+4. エンドポイント URL（`<endpoint>/parse`）、Application ID、マスターキーを表示する。
+
+- マスターキーがほかのホストに渡らないよう、リダイレクトには従わない。
+- 登録済みの Secret は読み出せないため、再実行時は Google 連携を行うかを確認し、行う場合だけ Application ID とマスターキーを入力してもらう。
+- `--yes` では画面を操作する人がいないため、このステップはトークンを発行せず、エンドポイント URL と、対話モードで実行する案内だけを表示する。
+
 ### 8.2 Google の Web 画面
 
 1. `/setup` はセットアップトークンが有効な間だけ応答する。それ以外は 410 の HTML を返す。

@@ -1,4 +1,5 @@
 import type { SetupContext } from "../src/steps/index.ts";
+import { createFakeHost } from "./fake-host.ts";
 import { createFakePrompter } from "./fake-prompter.ts";
 import { createFakeWrangler } from "./fake-wrangler.ts";
 
@@ -12,6 +13,7 @@ export async function setupContext(
     answers: {},
     config: { version: 1, settings: {}, secrets: [] },
     wrangler: overrides.wrangler ?? (await createFakeWrangler()).wrangler,
+    host: createFakeHost().host,
     saveConfig: () => Promise.resolve(),
     ...overrides,
   };
