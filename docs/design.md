@@ -1141,7 +1141,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
-- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`google_api_key`、`google_project_number`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`、`google_api_key`、`google_project_number`。
 - 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
 - このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
 

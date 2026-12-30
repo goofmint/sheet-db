@@ -80,9 +80,6 @@ export const googleProjectNumberSchema = z
     "プロジェクト番号は数字だけで入力してください（プロジェクト ID ではありません）",
   );
 
-/** サーバー側の対応（T9-7〜T9-10）で `ConfigKey` に加わる設定。 */
-type PickerConfigKey = "google_api_key" | "google_project_number";
-
 /**
  * D1 `configs` に入れる値のうち、CLI が扱う秘匿でないもの（キー名は設計 §8.3 と同じ）。
  * 省略したキーにはサーバー側の既定値が使われる。
@@ -104,7 +101,7 @@ export const settingsSchema = z.strictObject({
   verify_user_emails: z.boolean().optional(),
   google_api_key: googleApiKeySchema.optional(),
   google_project_number: googleProjectNumberSchema.optional(),
-} satisfies Partial<Record<ConfigKey | PickerConfigKey, z.ZodType>>);
+} satisfies Partial<Record<ConfigKey, z.ZodType>>);
 
 /** デプロイ先のオリジン。パスは含めない。 */
 const endpointSchema = z.string().refine((value) => {
