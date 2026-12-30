@@ -110,7 +110,7 @@ const oauthCallbackRoute = createRoute({
   },
 });
 
-/** Google から戻ったときに、開始したブラウザとトークンを確かめるための Cookie。 */
+/** Google から戻ったときに、セットアップトークンを確かめるための Cookie。 */
 const TOKEN_COOKIE = "sheetdb_setup";
 
 /** 利用者がログインし直せば解決しうる失敗の説明。それ以外は設定の誤りとして扱う。 */
