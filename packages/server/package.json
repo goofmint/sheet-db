@@ -17,6 +17,7 @@
     "@hono/zod-openapi": "^1.7.0",
     "@scalar/hono-api-reference": "0.12.34",
     "@sheetdb/shared": "workspace:*",
+    "aws4fetch": "^1.0.20",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.6",
     "zod": "^4.6.7"

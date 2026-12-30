@@ -28,7 +28,6 @@ import {
   SheetsApiError,
   type SheetsClient,
   type SheetSnapshot,
-  skipUnnamedData,
 } from "../sheets/index.ts";
 import {
   type CellValue,
@@ -37,7 +36,7 @@ import {
   type ParseValue,
 } from "../sheets/values.ts";
 import { canonicalJson } from "../utils/canonical-json.ts";
-import { resolveOperations } from "./operations.ts";
+import { assertOperationTargets, resolveOperations } from "./operations.ts";
 
 /** グリッドの行が足りないときに、まとめて用意する行数。 */
 const ROW_GROWTH = 1000;
@@ -97,6 +96,7 @@ export async function insertRow(
   input: Readonly<Record<string, unknown>>,
   options: CreateOptions,
 ): Promise<RowWrite> {
+  assertOperationTargets(input);
   let snapshot = await readSheetIfExists(client, sheetName);
   // 見出しを書く前に失敗した作成の続きも、作成として扱う
   if (!snapshot || (options.allowCreateSheet && isBlank(snapshot))) {
@@ -116,13 +116,19 @@ export async function insertRow(
     createdAt,
     updatedAt,
   };
-  const plan = await planWrite(client, snapshot, values);
+  const plan = planWrite(snapshot, values);
   assertRequired(snapshot, values, plan);
   assertUnique(snapshot, plan, options);
 
-  const { columns } = await extendHeader(client, plan, options);
+  const { columns, metadata } = await extendHeader(
+    client,
+    snapshot,
+    plan,
+    options,
+  );
   const rowNumber = snapshot.rowCount + 1;
-  await writeNewRow(client, sheetName, rowNumber, plan.cells);
+  const cells = encodeRow(values, columns, metadata);
+  await writeNewRow(client, sheetName, rowNumber, cells);
   return {
     operation: "create",
     sheetName,
@@ -142,6 +148,7 @@ export async function updateRow(
   changes: Readonly<Record<string, unknown>>,
   options: UpdateOptions,
 ): Promise<RowWrite> {
+  assertOperationTargets(changes);
   const snapshot = await readSheet(client, sheetName);
   const row = findRow(snapshot, objectId);
   const matches = Object.entries(options.expected ?? {}).every(
@@ -151,16 +158,22 @@ export async function updateRow(
   const { updatedAt, ...fields } = withUpdateTimestamp(changes);
   const resolved = resolveOperations(fields, snapshot.columns, row);
   const values = { ...validate(resolved, snapshot, "update"), updatedAt };
-  const plan = await planWrite(client, snapshot, values);
+  const plan = planWrite(snapshot, values);
   assertRequired(snapshot, values, plan);
   assertUnique(snapshot, plan, options, row);
 
-  const { columns } = await extendHeader(client, plan, options);
-  const before = encodeRow(row.values, columns, plan.header.metadata);
+  const { columns, metadata } = await extendHeader(
+    client,
+    snapshot,
+    plan,
+    options,
+  );
+  const before = encodeRow(row.values, columns, metadata);
+  const cells = encodeRow(values, columns, metadata);
   const broken = new Set(row.errors.map(({ column }) => column));
   await client.batchUpdateValues(
     columns.flatMap((column, index) => {
-      const cell = plan.cells[index] ?? "";
+      const cell = cells[index] ?? "";
       const changed =
         Object.hasOwn(values, column) &&
         (cell !== before[index] || broken.has(column));
@@ -277,25 +290,18 @@ function validate(
 }
 
 interface WritePlan {
-  /** カラムを追加する前の見出し。追加するときは、見出しの無いデータの列を含む。 */
-  base: SheetHeader;
   /** 追加するカラム。フィールド、予約カラムの順に右端へ並ぶ。 */
   newFields: Record<string, ColumnMetadata>;
   newReserved: Record<string, ColumnMetadata>;
-  /** カラムを追加した後の見出し。 */
-  header: Pick<SheetHeader, "columns" | "metadata">;
-  /** `header.columns` の並びのセル。 */
-  cells: CellValue[];
   /** 書き込む値を、シートから読み直したときの形式にしたもの。 */
   values: Record<string, ParseValue>;
 }
 
 /** 不正な値で見出しだけが書き換わらないよう、何も書く前に行全体を変換する。 */
-async function planWrite(
-  client: SheetsClient,
-  { sheetName, columns, metadata }: SheetHeader,
+function planWrite(
+  { columns, metadata }: SheetHeader,
   values: Record<string, unknown>,
-): Promise<WritePlan> {
+): WritePlan {
   const newFields = inferColumnsFromValues(values, columns);
   // 手作業で作られたシートには、予約カラムが無いことがある
   const newReserved = Object.fromEntries(
@@ -304,23 +310,14 @@ async function planWrite(
     ),
   );
   const added = { ...newFields, ...newReserved };
-  const current = { sheetName, columns, metadata };
-  const base =
-    Object.keys(added).length > 0
-      ? await skipUnnamedData(client, current)
-      : current;
-  const header = {
-    columns: [...base.columns, ...Object.keys(added)],
-    metadata: { ...metadata, ...added },
-  };
-  const cells = encodeRow(values, header.columns, header.metadata);
+  // 実際の追加位置は `addColumns` が決める。値の検証と変換の結果は、列の位置に左右されない
+  const allColumns = [...columns, ...Object.keys(added)];
+  const allMetadata = { ...metadata, ...added };
+  const cells = encodeRow(values, allColumns, allMetadata);
   return {
-    base,
     newFields,
     newReserved,
-    header,
-    cells,
-    values: decodeRow(cells, header.columns, header.metadata).values,
+    values: decodeRow(cells, allColumns, allMetadata).values,
   };
 }
 
@@ -364,18 +361,24 @@ function assertUnique(
   }
 }
 
+/** 追加位置を決める読み込みを 1 回で済ませるため、フィールドと予約カラムをまとめて追加する。 */
 async function extendHeader(
   client: SheetsClient,
-  { base, newFields, newReserved }: WritePlan,
+  header: SheetHeader,
+  { newFields, newReserved }: WritePlan,
   { allowAddColumn }: WriteOptions,
 ): Promise<SheetHeader> {
-  const extended = await addColumns(client, base, newFields, {
-    allowAdd: allowAddColumn,
-  });
-  return addColumns(client, extended, newReserved, {
-    allowAdd: true,
-    system: true,
-  });
+  return addColumns(
+    client,
+    header,
+    { ...newFields, ...newReserved },
+    {
+      // 予約カラムだけなら、設定にかかわらず追加する
+      allowAdd: allowAddColumn || Object.keys(newFields).length === 0,
+      // `newFields` の名前は `inferColumnsFromValues` で検証済み
+      system: true,
+    },
+  );
 }
 
 /** 行を書く。グリッドの行が足りなければ、広げてから書き直す。 */

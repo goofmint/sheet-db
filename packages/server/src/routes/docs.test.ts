@@ -78,6 +78,26 @@ describe("GET /openapi.json", () => {
     }
   });
 
+  it("公開のパスを除くすべての操作に、レート制限の 429 を載せる", async () => {
+    const { paths } = await fetchDocument();
+    for (const [path, item] of Object.entries(paths ?? {})) {
+      const isPublic = /^\/(health|apps)(\/|$)/.test(path);
+      for (const method of ["get", "post", "put", "delete"] as const) {
+        const operation = item[method];
+        if (!operation) continue;
+        const response: unknown = operation.responses?.["429"];
+        if (isPublic) {
+          expect(response, `${method} ${path}`).toBeUndefined();
+        } else {
+          expect(response, `${method} ${path}`).toMatchObject({
+            description: "155: Too many requests",
+            headers: { "Retry-After": { schema: { example: 60 } } },
+          });
+        }
+      }
+    }
+  });
+
   it("ルートごとに必要な認証を示す", async () => {
     const { paths } = await fetchDocument();
 

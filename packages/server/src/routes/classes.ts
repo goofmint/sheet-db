@@ -24,11 +24,14 @@ import {
 } from "../cache/index.ts";
 import { getConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
-import { getSheetWriter } from "../do/index.ts";
+import {
+  assertOperationTargets,
+  getSheetWriter,
+  isOperation,
+} from "../do/index.ts";
 import {
   errorResponse,
   handleValidation,
-  invalidClassName,
   objectNotFound,
 } from "../errors/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
@@ -63,7 +66,6 @@ const BUILT_IN_CLASSES: ReadonlyMap<string, string> = new Map([
  * クラス名に対応するシート名を返す。使えない名前なら 103。
  * `_` 始まりで受け付けるのは `_User` と `_Role` だけで、`_Users` などのシート名も拒否する。
  */
-// TODO(T3-10): `/users` と `/roles` の実装後、組み込みクラスはその処理に渡す
 export function sheetNameOf(className: string): string {
   const builtIn = BUILT_IN_CLASSES.get(className);
   if (builtIn !== undefined) return builtIn;
@@ -86,7 +88,8 @@ export const fieldListSchema = z
 // 形式の誤りは 142 ではなく Parse と同じ 103 / 101 にするため、ハンドラで検証する
 const ClassParamsSchema = z.object({
   className: z.string().openapi({
-    description: "クラス名（シート名）",
+    description:
+      "クラス名（シート名）。`_User` と `_Role` は、`/users` と `/roles` と同じ処理になる",
     example: "GameScore",
   }),
 });
@@ -207,7 +210,7 @@ const getObjectRoute = createRoute({
 
 const CreateObjectSchema = z.record(z.string(), z.unknown()).openapi({
   description:
-    "保存するフィールドと、任意の `ACL`。`createdAt` と `updatedAt` は無視する",
+    "保存するフィールドと、任意の `ACL`。原子操作（`__op`）も指定できる。`createdAt` と `updatedAt` は無視する",
   example: { score: 1337, ACL: { "*": { read: true } } },
 });
 
@@ -310,10 +313,9 @@ export function operationResults(
   written: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(written).filter(([name]) => {
-      const sent = Object.hasOwn(fields, name) ? fields[name] : undefined;
-      return typeof sent === "object" && sent !== null && "__op" in sent;
-    }),
+    Object.entries(written).filter(
+      ([name]) => Object.hasOwn(fields, name) && isOperation(fields[name]),
+    ),
   );
 }
 
@@ -382,21 +384,24 @@ export async function findObjects(
   return { results, ...rest };
 }
 
-/** `/classes` 配下のルート。 */
+/**
+ * `/classes` 配下のルート。`_User` と `_Role` へのリクエストは `createParseApi()` が
+ * `/users` と `/roles` に振り分けるため、ここでは `_` 始まりのクラス名をすべて 103 にする。
+ */
 export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 });
 
 classes.openapi(createObjectRoute, async (c) => {
   const { className } = c.req.valid("param");
-  const sheetName = sheetNameOf(className);
-  // TODO(T3-10): `_User` はサインアップ、`_Role` はグループ作成の処理に渡す
-  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  assertSheetName(className);
   // 作成に権限は要らないが、無効なセッションは匿名として扱わない
   await resolveSession(c);
 
-  const { ACL: bodyAcl, objectId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   const customId =
     objectId === undefined
       ? undefined
@@ -410,9 +415,13 @@ classes.openapi(createObjectRoute, async (c) => {
       getConfig(db, c.env, "allow_create_sheet_via_api"),
       getSheetWriter(c.env),
     ]);
-  const acl = resolveCreateAcl({ bodyAcl, sheetName, defaultAcl });
+  const acl = resolveCreateAcl({
+    bodyAcl,
+    sheetName: className,
+    defaultAcl,
+  });
   const { objectId: createdId, values } = await writer.createRow(
-    sheetName,
+    className,
     mergeAclColumns(fields, acl),
     {
       allowAddColumn,
@@ -433,18 +442,18 @@ classes.openapi(createObjectRoute, async (c) => {
 
 classes.openapi(updateObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
-  const sheetName = sheetNameOf(className);
-  // TODO(T3-10): `_User` と `_Role` は、`/users` と `/roles` の更新処理に渡す
-  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  assertSheetName(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
   const principal = await principalFromContext(c);
 
-  const { ACL: bodyAcl, objectId: bodyId, ...fields } = c.req.valid("json");
+  const body = c.req.valid("json");
+  const { ACL: bodyAcl, objectId: bodyId, ...fields } = body;
   assertNoReservedKeys(fields);
+  assertOperationTargets(body);
   assertSameObjectId(bodyId, objectId);
 
   const context = cacheContextFromHono(c);
-  const row = await createCacheReader(context).getObject(sheetName, objectId);
+  const row = await createCacheReader(context).getObject(className, objectId);
   if (!row) throw objectNotFound();
   assertCan(splitAclColumns(fromCacheRow(row)).acl, "update", principal);
 
@@ -457,7 +466,7 @@ classes.openapi(updateObjectRoute, async (c) => {
     getConfig(context.db, c.env, "allow_add_column_via_api"),
     getSheetWriter(c.env),
   ]);
-  const { values } = await writer.updateRow(sheetName, objectId, changes, {
+  const { values } = await writer.updateRow(className, objectId, changes, {
     allowAddColumn,
   });
 
@@ -472,29 +481,26 @@ classes.openapi(updateObjectRoute, async (c) => {
 
 classes.openapi(findObjectsRoute, async (c) => {
   const { className } = c.req.valid("param");
-  // TODO(T3-10): `_User` と `_Role` は、`/users` と `/roles` の検索処理に渡す
-  return c.json(await findObjects(c, sheetNameOf(className)), 200);
+  assertSheetName(className);
+  return c.json(await findObjects(c, className), 200);
 });
 
 classes.openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
   const { keys, excludeKeys, include = [] } = c.req.valid("query");
-  const sheetName = sheetNameOf(className);
+  assertSheetName(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   // 無効なセッションでは、オブジェクトの有無にかかわらず 209 を返す
   const principal = await principalFromContext(c);
   const cacheCtx = cacheContextFromHono(c);
   const reader = createCacheReader(cacheCtx);
-  const row = await reader.getObject(sheetName, objectId);
+  const row = await reader.getObject(className, objectId);
   if (!row) throw objectNotFound();
 
   assertCan(splitAclColumns(fromCacheRow(row)).acl, "read", principal);
 
-  const object = toResponseObject(sheetName, row, principal, {
-    keys,
-    excludeKeys,
-  });
+  const object = toParseObject(fromCacheRow(row), { keys, excludeKeys });
   await includePointers([object], include, {
     cacheCtx,
     principal,
@@ -505,19 +511,17 @@ classes.openapi(getObjectRoute, async (c) => {
 
 classes.openapi(deleteObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
-  const sheetName = sheetNameOf(className);
-  // TODO(T3-10): `/users` と `/roles` の削除処理に渡す
-  if (BUILT_IN_CLASSES.has(className)) throw invalidClassName();
+  assertSheetName(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   const principal = await principalFromContext(c);
   const reader = createCacheReader(cacheContextFromHono(c));
-  const row = await reader.getObject(sheetName, objectId);
+  const row = await reader.getObject(className, objectId);
   if (!row) throw objectNotFound();
   assertCan(splitAclColumns(fromCacheRow(row)).acl, "delete", principal);
 
   // キャッシュに残っていてもシートに行が無ければ、ここで 101 になる
   const writer = await getSheetWriter(c.env);
-  await writer.deleteRow(sheetName, objectId);
+  await writer.deleteRow(className, objectId);
   return c.json({}, 200);
 });

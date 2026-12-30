@@ -14,6 +14,7 @@ function fakeClient(grid: CellValue[][]) {
     getValues: vi.fn<SheetsClient["getValues"]>(() =>
       Promise.resolve(grid.slice(0, 2)),
     ),
+    batchGetValues: unused,
     getSheetValues: vi.fn<SheetsClient["getSheetValues"]>(() =>
       Promise.resolve(grid),
     ),
