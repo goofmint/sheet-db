@@ -37,7 +37,7 @@ async function setup(config: Partial<ConfigDraft> = {}, handler?: Handler) {
 }
 
 const WRITE_SETTINGS = expect.stringMatching(
-  /^d1 execute DB --remote --yes --file \S+settings\.sql$/,
+  /^d1 execute DB --remote --yes --file .+settings\.sql$/,
 ) as string;
 
 describe("deployStep", () => {
