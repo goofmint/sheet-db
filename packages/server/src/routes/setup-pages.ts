@@ -1,6 +1,8 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import { html } from "hono/html";
+import { getSecret, setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { AppEnv } from "../env.ts";
 import {
@@ -8,14 +10,34 @@ import {
   logInternalError,
   toParseError,
 } from "../errors/index.ts";
+import {
+  buildAuthorizationUrl,
+  exchangeAuthorizationCode,
+  GoogleAuthError,
+} from "../google/index.ts";
+import {
+  consumeOAuthState,
+  issueOAuthState,
+  isValidSetupToken,
+  SETUP_TOKEN_TTL_SECONDS,
+} from "../setup/index.ts";
 import { rateLimitByIp } from "../middleware/rate-limit.ts";
-import { isValidSetupToken } from "../setup/index.ts";
 import { messagePage, page, setPageHeaders } from "../utils/html-page.ts";
 
 const invalidTokenPage = () =>
   messagePage(
     "セットアップを続けられません",
     "リンクが正しくないか、有効期限が切れているか、セットアップが完了しています。CLI からもう一度セットアップを開始してください。",
+  );
+
+const oauthStartUrl = (token: string) =>
+  `/setup/oauth/start?token=${encodeURIComponent(token)}`;
+
+const retryLoginPage = (message: string, token: string) =>
+  page(
+    "Google のログインを完了できませんでした",
+    html`<p>${message}</p>
+      <p><a href="${oauthStartUrl(token)}">もう一度ログインする</a></p>`,
   );
 
 const startPage = (token: string) =>
@@ -29,9 +51,7 @@ const startPage = (token: string) =>
         </li>
       </ol>
       <p>
-        <a href="/setup/oauth/start?token=${encodeURIComponent(token)}"
-          >Google でログイン</a
-        >
+        <a href="${oauthStartUrl(token)}">Google でログイン</a>
       </p>`,
   );
 
@@ -65,8 +85,50 @@ const oauthStartRoute = createRoute({
   path: "/setup/oauth/start",
   summary: "Google OAuth の開始",
   request: { query: TokenQuerySchema },
-  responses: { 501: htmlResponse("未実装"), ...commonResponses },
+  responses: {
+    302: { description: "Google の同意画面へのリダイレクト" },
+    ...commonResponses,
+  },
 });
+
+const oauthCallbackRoute = createRoute({
+  method: "get",
+  path: "/setup/oauth/callback",
+  summary: "Google OAuth のコールバック",
+  request: {
+    query: z.object({
+      state: z.string().optional(),
+      code: z.string().optional(),
+      error: z.string().optional(),
+    }),
+  },
+  responses: {
+    200: htmlResponse("リフレッシュトークンを保存した"),
+    400: htmlResponse("ログインのやり直しが必要"),
+    502: htmlResponse("Google から認可を得られない"),
+    ...commonResponses,
+  },
+});
+
+/** Google から戻ったときに、セットアップトークンを確かめるための Cookie。 */
+const TOKEN_COOKIE = "sheetdb_setup";
+
+/** 利用者がログインし直せば解決しうる失敗の説明。それ以外は設定の誤りとして扱う。 */
+const RETRYABLE_AUTH_ERRORS: Partial<Record<GoogleAuthError["code"], string>> =
+  {
+    authorization_code_rejected:
+      "ログインの有効期限が切れたか、すでに使用されています。",
+    scope_not_granted:
+      "Google Drive のファイルへのアクセスを許可してください。",
+    refresh_token_missing: "Google から必要な認証情報を受け取れませんでした。",
+    invalid_token_response: "Google から必要な認証情報を受け取れませんでした。",
+    token_endpoint_unavailable:
+      "Google に接続できませんでした。しばらくしてからお試しください。",
+  };
+
+/** Google Cloud のクライアントに登録しておくリダイレクト URI。 */
+const redirectUriOf = (c: Context<AppEnv>) =>
+  `${new URL(c.req.url).origin}/setup/oauth/callback`;
 
 const isValid = (c: Context<AppEnv>, token: string) =>
   isValidSetupToken(createDb(c.env.DB), c.env, token);
@@ -109,12 +171,61 @@ setupPages
     if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
     return c.html(startPage(token), 200);
   })
-  // TODO(T9-8): Google の同意画面へリダイレクトする
   .openapi(oauthStartRoute, async (c) => {
     const { token = "" } = c.req.valid("query");
     if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
+    const clientId = getSecret(c.env, "GOOGLE_CLIENT_ID");
+    const state = await issueOAuthState(createDb(c.env.DB), c.env, token);
+    setCookie(c, TOKEN_COOKIE, token, {
+      path: "/setup",
+      httpOnly: true,
+      // Google からの遷移でも送られる必要があるため Strict にはしない
+      sameSite: "Lax",
+      secure: new URL(c.req.url).protocol === "https:",
+      maxAge: SETUP_TOKEN_TTL_SECONDS,
+    });
+    return c.redirect(
+      buildAuthorizationUrl({ clientId, redirectUri: redirectUriOf(c), state }),
+      302,
+    );
+  })
+  .openapi(oauthCallbackRoute, async (c) => {
+    const token = getCookie(c, TOKEN_COOKIE) ?? "";
+    if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
+    const db = createDb(c.env.DB);
+    const { state = "", code, error } = c.req.valid("query");
+    if (!(await consumeOAuthState(db, state, token))) {
+      return c.html(
+        retryLoginPage("ログインの手順が正しくないか、中断されました。", token),
+        400,
+      );
+    }
+    if (code === undefined || error !== undefined) {
+      return c.html(
+        retryLoginPage("Google でアクセスが許可されませんでした。", token),
+        400,
+      );
+    }
+    try {
+      const refreshToken = await exchangeAuthorizationCode({
+        clientId: getSecret(c.env, "GOOGLE_CLIENT_ID"),
+        clientSecret: getSecret(c.env, "GOOGLE_CLIENT_SECRET"),
+        code,
+        redirectUri: redirectUriOf(c),
+      });
+      await setConfig(db, c.env, "google_refresh_token", refreshToken);
+    } catch (cause) {
+      const message =
+        cause instanceof GoogleAuthError && RETRYABLE_AUTH_ERRORS[cause.code];
+      if (!message) throw cause;
+      return c.html(retryLoginPage(message, token), 502);
+    }
+    // TODO(T9-9): スプレッドシートの選択画面へリダイレクトする
     return c.html(
-      messagePage("準備中です", "Google へのログインはまだ利用できません。"),
-      501,
+      messagePage(
+        "Google にログインしました",
+        "スプレッドシートの選択はまだ利用できません。",
+      ),
+      200,
     );
   });

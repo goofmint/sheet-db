@@ -39,6 +39,7 @@ describe("設定の定数", () => {
       "auth0_client_id",
       "setup_token_hash",
       "setup_token_expires_at",
+      "setup_oauth_state_hash",
       "setup_completed_at",
     ]);
   });

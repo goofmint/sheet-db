@@ -1194,6 +1194,14 @@ CLI は次の 2 つのエンドポイントを使う。どちらもベースパ�
 - `completed` は、`spreadsheet_id` と `setup_completed_at` があり、トークンが削除済みであること。トークンは完了時にだけ削除するため、再発行後に放置して期限が切れた場合は `pending` のままになる。このとき、保存済みの設定による API の動作には影響しない。
 - 画面（`/setup` 以下）はベースパスの外に置き、`Cache-Control: no-store` と `Referrer-Policy: no-referrer` を付ける。ページの表示ではトークンを消費しない。
 
+#### Google OAuth
+
+- `/setup/oauth/start?token=...` は `access_type=offline`、`prompt=consent` で同意画面へリダイレクトする。リダイレクト URI は `https://<worker>/setup/oauth/callback`（画面を開いたオリジン）で、Google Cloud の OAuth クライアント（ウェブ アプリケーション）に登録しておく。
+- `state` は 32 バイトの乱数で、セットアップトークンと組にした SHA-256 だけを D1 に保存する。1 回使うか、`/setup/oauth/start` を開き直すか、トークンを再発行すると無効になる。
+- セットアップトークンを持たないブラウザからのコールバック（CSRF）を拒否するため、セットアップトークンを `HttpOnly`、`SameSite=Lax`、`Path=/setup` の Cookie（https では `Secure`）に入れ、`state` と合わせて確かめる。同じトークンを持つ別のブラウザは区別しない（トークンがあれば、自分でログインをやり直せるため）。トークンそのものは Google に送らない。
+- 認可コードは 1 回しか使えないため、交換に失敗しても再試行せず、ログインのやり直しを案内する。スコープ `drive.file` が許可されていない場合や、リフレッシュトークンが返らない場合も保存しない。
+- リフレッシュトークンはログインに成功した時点で上書きする。キャッシュ済みのアクセストークンは、リフレッシュトークンが変わると使われなくなる（§5.5）。再セットアップで別の Google アカウントを使うと、シートを選び終えるまで API がエラーになりうる。
+
 ### 8.3 設定（D1 `configs`）
 
 ```sql
@@ -1226,6 +1234,7 @@ CREATE TABLE configs (
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
+| `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
 | `setup_completed_at` | - | 最後にセットアップを完了した日時（Unix 秒） |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。

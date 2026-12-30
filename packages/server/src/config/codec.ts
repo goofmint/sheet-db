@@ -57,6 +57,7 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   auth0_client_id: text,
   setup_token_hash: text,
   setup_token_expires_at: integer,
+  setup_oauth_state_hash: text,
   setup_completed_at: integer,
 };
 
