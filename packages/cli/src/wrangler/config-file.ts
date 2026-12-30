@@ -40,7 +40,8 @@ const RATE_LIMIT_NAMESPACE: TableEntry = {
 
 /**
  * `[[table]]` のうち `match` に一致する要素の `key` の値だけを置き換える。
- * コメントや書式は変えない。対象が無いか、値が 1 行の単純な文字列でなければ `undefined` を返す。
+ * コメントや書式は変えない。対象が無ければ `undefined` を返し、
+ * 値が 1 行の単純な文字列でなければ `CliError` を投げる。
  */
 function replaceEntry(
   toml: string,
@@ -65,7 +66,9 @@ function replaceEntry(
       if (offset >= 0 && block.some((entry) => selector.test(entry))) {
         const current = block[offset] ?? "";
         if (!value.test(current)) {
-          return undefined;
+          throw new CliError(
+            `wrangler.toml の [[${table}]] の ${key} を書き換えられません。${key} = "..." の形で 1 行に書いてください。`,
+          );
         }
         lines[start + offset] = current.replace(value, `= "${replacement}"`);
         return lines.join("\n");

@@ -1163,11 +1163,11 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
 2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
-   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
    3. `wrangler d1 migrations apply DB --remote`。
-   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。
-   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。
-   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。公開 URL は `WRANGLER_OUTPUT_FILE_PATH` の構造化出力から取得し、`endpoint` に保存する。
+   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
 
 - D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
 - Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。

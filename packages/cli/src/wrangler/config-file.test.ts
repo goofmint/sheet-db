@@ -46,13 +46,26 @@ describe("replaceDatabaseId", () => {
   it.each([
     ["ブロックが無い", 'name = "a"'],
     ["DB 以外だけ", `[[d1_databases]]\nbinding = "X"\ndatabase_id = "a"`],
-    [
-      "値が三重引用符",
-      `[[d1_databases]]\nbinding = "DB"\ndatabase_id = """${ZERO}"""`,
-    ],
     ["database_id が無い", '[[d1_databases]]\nbinding = "DB"'],
   ])("%s なら undefined", (_, toml) => {
     expect(replaceDatabaseId(toml, DATABASE_ID)).toBeUndefined();
+  });
+});
+
+describe("書き換えられない形式の値", () => {
+  const database = `[[d1_databases]]\nbinding = "DB"\ndatabase_id = `;
+  const limiter = `[[ratelimits]]\nname = "RATE_LIMITER"\nnamespace_id = `;
+
+  it.each([
+    ["database_id", `${database}"""${ZERO}"""`],
+    ["namespace_id", `${database}"${ZERO}"\n${limiter}"""1001"""`],
+  ])("%s は黙って残さず、ファイルを変えずにエラーにする", async (key, toml) => {
+    const path = join(await tempDir(), "wrangler.toml");
+    await writeFile(path, toml);
+    await expect(
+      updateWranglerConfig(path, { databaseId: DATABASE_ID, workerName: "a" }),
+    ).rejects.toThrow(key);
+    expect(await readFile(path, "utf8")).toBe(toml);
   });
 });
 

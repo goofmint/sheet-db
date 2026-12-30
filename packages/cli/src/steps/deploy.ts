@@ -1,6 +1,9 @@
 import { SECRET_NAMES } from "@sheetdb/shared";
 import { CliError } from "../errors.ts";
-import { ensureGeneratedSecrets } from "../secrets/generate.ts";
+import {
+  assertMasterKeyAvailable,
+  ensureGeneratedSecrets,
+} from "../secrets/generate.ts";
 import {
   applyMigrations,
   createDatabase,
@@ -22,6 +25,7 @@ export const deployStep: SetupStep = {
     if (workerName === undefined) {
       throw new CliError("Worker 名が決まっていません。");
     }
+    assertMasterKeyAvailable(ctx);
     await saveConfig();
 
     if (config.d1DatabaseId === undefined) {

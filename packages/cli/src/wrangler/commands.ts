@@ -122,12 +122,24 @@ export async function putSecret(
     { input: value },
   );
   if (result.exitCode !== 0) {
-    throw commandError(`Secret ${name} を登録できません。`, result, value);
+    const error = commandError(
+      `Secret ${name} を登録できません。`,
+      result,
+      value,
+    );
+    // 最初の Secret の登録で Worker が作られるため、サブドメインが無いとここで失敗する
+    throw /\b10063\b/.test(result.stderr)
+      ? new CliError(
+          `${error.message}\nアカウントに workers.dev のサブドメインがありません。https://dash.cloudflare.com/?to=/:account/workers/onboarding で登録してから、再実行してください。未登録のキーは生成し直すので、今回表示した値は使わないでください。`,
+        )
+      : error;
   }
 }
 
 const deployEventSchema = z.object({
   type: z.literal("deploy"),
+  /** デプロイを中断したときは null になる。 */
+  version_id: z.string(),
   targets: z.array(z.string()).default([]),
 });
 
@@ -151,12 +163,20 @@ export async function deployWorker(
   if (result.exitCode !== 0) {
     throw commandError("Worker のデプロイに失敗しました。", result);
   }
+  // 確認を断ったときなど、wrangler はデプロイせずに終了コード 0 で終わることがある
+  const deployed = result.events
+    .split("\n")
+    .flatMap((line) => parseJson(deployEventSchema, line) ?? []);
+  if (deployed.length === 0) {
+    throw new CliError(
+      "Worker のデプロイが完了していません。もう一度 sheetdb init を実行してください。",
+    );
+  }
   if (customDomain !== undefined) {
     return `https://${customDomain}`;
   }
-  const url = result.events
-    .split("\n")
-    .flatMap((line) => parseJson(deployEventSchema, line)?.targets ?? [])
+  const url = deployed
+    .flatMap(({ targets }) => targets)
     .find((target) => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
   if (url === undefined) {
     throw new CliError(

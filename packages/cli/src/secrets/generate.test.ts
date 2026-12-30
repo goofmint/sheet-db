@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
 import { setupContext } from "../../test/setup-context.ts";
-import { ensureGeneratedSecrets } from "./generate.ts";
+import {
+  assertMasterKeyAvailable,
+  ensureGeneratedSecrets,
+} from "./generate.ts";
 
 describe("ensureGeneratedSecrets", () => {
   it("3 つの値を生成し、Application ID とマスターキーだけを 1 回表示する", async () => {
@@ -36,5 +39,38 @@ describe("ensureGeneratedSecrets", () => {
     ]);
     expect(ctx.answers.APPLICATION_ID).toBe("existing");
     expect(fake.messages).toEqual([]);
+  });
+});
+
+describe("assertMasterKeyAvailable", () => {
+  const check = async (overrides: Parameters<typeof setupContext>[0]) => {
+    assertMasterKeyAvailable(await setupContext(overrides));
+  };
+
+  it("非対話モードで未登録なら、環境変数での指定を求める", async () => {
+    await expect(check({ interactive: false })).rejects.toThrow(
+      "SHEETDB_MASTER_KEY",
+    );
+  });
+
+  it("対話モード、登録済み、指定済みのどれかなら通す", async () => {
+    const config = {
+      version: 1 as const,
+      settings: {},
+      secrets: ["MASTER_KEY" as const],
+    };
+    await check({ interactive: true });
+    await check({ interactive: false, config });
+    await check({ interactive: false, answers: { MASTER_KEY: "dummy" } });
+  });
+
+  it("空白を含む値を拒否し、値を表示しない", async () => {
+    const error = String(
+      await check({ answers: { MASTER_KEY: "dummy value" } }).catch(
+        (e: unknown) => e,
+      ),
+    );
+    expect(error).toContain("空白");
+    expect(error).not.toContain("dummy");
   });
 });

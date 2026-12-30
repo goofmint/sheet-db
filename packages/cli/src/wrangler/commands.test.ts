@@ -123,6 +123,18 @@ describe("putSecret", () => {
   });
 });
 
+describe("workers.dev のサブドメインが無いアカウント", () => {
+  it("登録方法を案内する", async () => {
+    const { wrangler } = await reply({
+      exitCode: 1,
+      stderr: "You need a workers.dev subdomain [code: 10063]",
+    });
+    await expect(
+      putSecret(wrangler, "app", "MASTER_KEY", "dummy-value"),
+    ).rejects.toThrow("workers/onboarding");
+  });
+});
+
 describe("deployWorker", () => {
   const options = { workerName: "app", interactive: false };
 
@@ -130,6 +142,7 @@ describe("deployWorker", () => {
     const fake = await reply({
       events: `not json\n{"type":"other"}\n${JSON.stringify({
         type: "deploy",
+        version_id: "v1",
         targets: ["schedule: * * * * *", WORKERS_DEV_URL],
       })}\n`,
     });
@@ -138,7 +151,9 @@ describe("deployWorker", () => {
   });
 
   it("カスタムドメインを割り当て、その URL を返す", async () => {
-    const fake = await reply({});
+    const fake = await reply({
+      events: '{"type":"deploy","version_id":"v1","targets":[]}',
+    });
     expect(
       await deployWorker(fake.wrangler, {
         workerName: "app",
@@ -154,8 +169,21 @@ describe("deployWorker", () => {
     ]);
   });
 
+  it.each([
+    ["イベントが無い", ""],
+    ["version_id が null", '{"type":"deploy","version_id":null}'],
+  ])("%sなら、カスタムドメインでも成功として扱わない", async (_, events) => {
+    const { wrangler } = await reply({ events });
+    await expect(
+      deployWorker(wrangler, { ...options, customDomain: "api.example.com" }),
+    ).rejects.toThrow("完了していません");
+  });
+
   it("失敗、または URL が分からなければエラーにする", async () => {
-    const { wrangler } = await reply({ exitCode: 1 }, { events: "" });
+    const { wrangler } = await reply(
+      { exitCode: 1 },
+      { events: '{"type":"deploy","version_id":"v1"}' },
+    );
     await expect(deployWorker(wrangler, options)).rejects.toThrow(
       "失敗しました",
     );

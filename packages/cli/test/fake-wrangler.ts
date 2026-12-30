@@ -41,7 +41,7 @@ function succeed(args: readonly string[]): Partial<WranglerResult> {
       return { stdout: `[[d1_databases]]\ndatabase_id = "${DATABASE_ID}"\n` };
     case "deploy --name":
       return {
-        events: `${JSON.stringify({ type: "deploy", targets: [WORKERS_DEV_URL] })}\n`,
+        events: `${JSON.stringify({ type: "deploy", version_id: "v1", targets: [WORKERS_DEV_URL] })}\n`,
       };
     default:
       return {};

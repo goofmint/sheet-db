@@ -17,6 +17,7 @@ const FILE = "sheetdb.config.json";
 
 /** `--yes` で必須になる項目のダミー値。 */
 const SECRET_ENV = {
+  SHEETDB_MASTER_KEY: "dummy-master-key",
   SHEETDB_GOOGLE_CLIENT_ID: "dummy-client-id",
   SHEETDB_GOOGLE_CLIENT_SECRET: "dummy-client-secret",
   SHEETDB_GOOGLE_API_KEY: "browser-key",
@@ -115,7 +116,18 @@ describe("init --yes", () => {
     expect(cli.commands().at(0)).toBe("whoami --json");
     expect(cli.commands().at(-1)).toBe("deploy --name my-app");
     expect(cli.out.join()).toContain("まだ行われていません");
-    expect(cli.out.join()).not.toContain("dummy-client");
+    expect(cli.out.join()).not.toContain("dummy-");
+  });
+
+  it("マスターキーが無ければ、D1 を作る前に止まる", async () => {
+    const dir = await tempDir();
+    const cli = await harness(dir, {
+      env: { ...SECRET_ENV, SHEETDB_MASTER_KEY: "" },
+    });
+    expect(await cli.run("init", "--yes", "--project-name", "a")).toBe(1);
+    expect(cli.err.join()).toContain("SHEETDB_MASTER_KEY");
+    expect(cli.commands()).toEqual(["whoami --json"]);
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it("環境変数と --config を使う", async () => {
