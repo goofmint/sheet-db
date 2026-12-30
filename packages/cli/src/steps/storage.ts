@@ -30,6 +30,12 @@ const r2EndpointSchema = urlSchema.refine(
   "R2 のエンドポイントは https://<アカウント ID>.r2.cloudflarestorage.com の形式で、バケット名を含めずに指定してください",
 );
 
+/** R2 に固有の検証を、R2 を使わないという回答で避けられないようにする。 */
+const otherEndpointSchema = urlSchema.refine(
+  (value) => !isR2Endpoint(value),
+  "R2 のエンドポイントです。R2 を使う設定（--use-r2 true）にしてください",
+);
+
 /** S3 API のエンドポイントは署名の無い読み取りを受け付けないため、配信には使えない。 */
 const r2PublicBaseUrlSchema = urlSchema.refine(
   (value) => !isR2Endpoint(value),
@@ -59,14 +65,14 @@ async function askS3(ctx: SetupContext): Promise<void> {
 
   // R2 とそれ以外を切り替えたら、前の接続先を初期値にしない
   const current =
-    settings.s3_endpoint !== undefined &&
+    settings.s3_endpoint === undefined ||
     isR2Endpoint(settings.s3_endpoint) === useR2
       ? settings
       : {};
   settings.s3_endpoint = await askText(ctx, {
     id: "s3Endpoint",
     message: "S3 API のエンドポイント（URL。バケット名は含めない）",
-    schema: useR2 ? r2EndpointSchema : urlSchema,
+    schema: useR2 ? r2EndpointSchema : otherEndpointSchema,
     initialValue: current.s3_endpoint,
   });
   settings.s3_region = await askText(ctx, {
