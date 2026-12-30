@@ -63,6 +63,11 @@ export class S3StorageProvider implements StorageProvider {
     { contentType, size }: PutOptions,
   ): Promise<StoredFile> {
     const url = this.publicUrl(key);
+    if (size === 0 && body instanceof ReadableStream) {
+      // 長さ 0 の要求は本文を待たずに確定するため、先に終端を確かめる
+      await assertEmpty(body);
+      body = new Uint8Array();
+    }
     const upload = sizedBody(body, size);
     const response = await this.#send(
       key,
@@ -81,11 +86,12 @@ export class S3StorageProvider implements StorageProvider {
   async delete(key: string): Promise<void> {
     const response = await this.#send(key, { method: "DELETE" });
     if (response.status === 404) {
-      // 存在しないキーに 404 を返す実装がある。バケットが無い場合とは区別する
+      // 存在しないキーに 404 を返す実装がある。バケット名や接続先の誤りによる 404 を
+      // 成功とすると、ファイルを残したまま `_Files` の行だけが消える
       const text = await response.text().catch(() => {
         throw new StorageError("network_error");
       });
-      if (!text.includes("NoSuchBucket")) return;
+      if (text.includes("<Code>NoSuchKey</Code>")) return;
     } else {
       await response.body?.cancel();
     }
@@ -126,6 +132,19 @@ export class S3StorageProvider implements StorageProvider {
 /** URL のパスに使うため、`.` や `/` でバケット自体や別のキーを指せないようにする。 */
 function assertKey(key: string): void {
   if (!isHashedFileName(key)) throw new StorageError("invalid_key");
+}
+
+async function assertEmpty(body: ReadableStream<Uint8Array>): Promise<void> {
+  try {
+    // 途中で抜けると、残りのストリームは取り消される
+    for await (const chunk of body) {
+      if (chunk.byteLength > 0) throw new StorageError("size_mismatch");
+    }
+  } catch (error) {
+    throw error instanceof StorageError
+      ? error
+      : new StorageError("network_error");
+  }
 }
 
 /**

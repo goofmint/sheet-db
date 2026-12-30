@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { AwsClient } from "aws4fetch";
 import { describe, expect, it } from "vitest";
 import {
   hashedFileName,
@@ -18,6 +19,28 @@ function createStorage(overrides: Partial<S3StorageProviderOptions> = {}) {
   return new S3StorageProvider({ ...target, ...overrides });
 }
 
+/**
+ * 署名付きの HEAD でキーの有無を調べる。匿名の応答では、権限不足や障害と区別できない。
+ * 鍵に一覧の権限（`s3:ListBucket`）が無いと、AWS S3 は無いキーに 403 を返す。
+ */
+async function exists(key: string): Promise<boolean> {
+  if (!target) throw new Error("S3_TEST_ENDPOINT が指定されていません");
+  const { endpoint, bucket, region, accessKeyId, secretAccessKey } = target;
+  const client = new AwsClient({
+    accessKeyId,
+    secretAccessKey,
+    region,
+    service: "s3",
+  });
+  const { status } = await client.fetch(`${endpoint}/${bucket}/${key}`, {
+    method: "HEAD",
+  });
+  if (status !== 200 && status !== 404) {
+    throw new Error(`キーの有無を確認できません (${String(status)})`);
+  }
+  return status === 200;
+}
+
 describe.skipIf(!target)("S3 互換サーバーとの結合", () => {
   const contentType = "text/plain";
 
@@ -33,6 +56,7 @@ describe.skipIf(!target)("S3 互換サーバーとの結合", () => {
           size,
         });
 
+        expect(await exists(key)).toBe(true);
         const response = await fetch(url);
         expect(response.status).toBe(200);
         expect(response.headers.get("Content-Type")).toBe(contentType);
@@ -43,9 +67,7 @@ describe.skipIf(!target)("S3 互換サーバーとの結合", () => {
         await storage.delete(key);
       }
       await storage.delete(key);
-      const deleted = await fetch(storage.publicUrl(key));
-      await deleted.body?.cancel();
-      expect(deleted.ok).toBe(false);
+      expect(await exists(key)).toBe(false);
     },
   );
 
@@ -56,9 +78,7 @@ describe.skipIf(!target)("S3 互換サーバーとの結合", () => {
     await expect(
       storage.put(key, new Blob(["abc"]).stream(), { contentType, size: 4 }),
     ).rejects.toMatchObject({ code: "size_mismatch" });
-    const response = await fetch(storage.publicUrl(key));
-    await response.body?.cancel();
-    expect(response.ok).toBe(false);
+    expect(await exists(key)).toBe(false);
   });
 
   it("鍵が誤っていれば request_rejected になる", async () => {

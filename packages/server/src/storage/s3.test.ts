@@ -102,6 +102,26 @@ describe("S3StorageProvider", () => {
     ).toMatchObject({ name: "StorageError", code: "size_mismatch" });
   });
 
+  it("size が 0 のストリームは、終端を確かめるまで送らない", async () => {
+    const { storage, sent } = setup();
+    const empty = { ...options, size: 0 };
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("disconnected"));
+      },
+    });
+
+    expect(
+      await catchError(
+        storage.put(KEY, streamOf(new Uint8Array(), bytes), empty),
+      ),
+    ).toMatchObject({ code: "size_mismatch" });
+    expect(await catchError(storage.put(KEY, broken, empty))).toEqual(
+      new StorageError("network_error"),
+    );
+    expect(sent).toHaveLength(0);
+  });
+
   it("宣言した長さの後に余分なデータが遅れて届いても、本文を送り切らない", async () => {
     let received = 0;
     const { storage } = setup(undefined, {
@@ -143,16 +163,23 @@ describe("S3StorageProvider", () => {
     expect(request.headers.get("Authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
   });
 
-  it("存在しないキーの削除は成功とし、バケットが無い場合は失敗とする", async () => {
+  it("404 は、キーが無いと確かめられたときだけ削除の成功とする", async () => {
     const respond = (code: string) => () =>
       new Response(`<Error><Code>${code}</Code></Error>`, { status: 404 });
 
     await expect(
       setup(respond("NoSuchKey")).storage.delete(KEY),
     ).resolves.toBeUndefined();
-    await expect(
-      setup(respond("NoSuchBucket")).storage.delete(KEY),
-    ).rejects.toMatchObject({ code: "request_rejected", status: 404 });
+    for (const other of [
+      respond("NoSuchBucket"),
+      () => new Response("<html>Not Found</html>", { status: 404 }),
+      () => new Response(null, { status: 404 }),
+    ]) {
+      await expect(setup(other).storage.delete(KEY)).rejects.toMatchObject({
+        code: "request_rejected",
+        status: 404,
+      });
+    }
   });
 
   it("404 の本文を読めなければ、削除の成功とみなさない", async () => {

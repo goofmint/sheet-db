@@ -1029,9 +1029,10 @@ CREATE TABLE email_tokens (
 S3 互換プロバイダー（`s3`）の動作:
 
 - バケットはパス形式（`{s3_endpoint}/{s3_bucket}/{key}`）で指定する。仮想ホスト形式には対応しない。
-- 本文は Worker のメモリに溜めずに転送する。SigV4 のペイロードハッシュは `UNSIGNED-PAYLOAD` とし、`Content-Length` を付けるためストリームは `FixedLengthStream` に通す。`size` と実際の長さが違えば `size_mismatch` で中断し、ファイルは保存されない。
+- 本文は Worker のメモリに溜めずに転送する。SigV4 のペイロードハッシュは `UNSIGNED-PAYLOAD` とし、`Content-Length` を付けるためストリームは `FixedLengthStream` に通す。`size` と実際の長さが違えば `size_mismatch` で中断し、ファイルは保存されない。`size` が 0 のストリームは、終端を確かめてから送る。
 - ストリームは読み直せないため、失敗しても自動では再試行しない。リダイレクトにも従わない。
 - `key` はハッシュ名の形式だけを受け付ける（`invalid_key`）。3xx / 4xx は `request_rejected`、429 / 5xx は `unavailable`、通信エラーは `network_error`。
+- 削除で 404 が返ったら、応答のコードが `NoSuchKey` の場合だけ成功とする。バケット名や接続先の誤りによる 404 は `request_rejected` にする。
 - 配信 URL は `s3_public_base_url` + `/` + キー。未設定なら `{s3_endpoint}/{s3_bucket}/{key}` とする（匿名で読める AWS S3 / MinIO のバケット向け）。
 - バケットの公開設定は行わない。匿名の読み取り（`s3:GetObject`）は、バケット側であらかじめ許可しておく。
 
@@ -1190,7 +1191,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
-  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使う。CI では実行しない。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
 
 ## 10. 今後の拡張候補
