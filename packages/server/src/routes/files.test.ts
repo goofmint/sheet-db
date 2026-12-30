@@ -447,7 +447,7 @@ describe("失敗", () => {
 
   it("保存先の設定が不足していれば、内部エラーにする", async () => {
     setFileStorageFactory(() => {
-      throw new StorageError("not_configured", { detail: "s3_bucket" });
+      throw new StorageError("not_configured", "s3_bucket");
     });
 
     expect(await upload("a.png")).toMatchObject({

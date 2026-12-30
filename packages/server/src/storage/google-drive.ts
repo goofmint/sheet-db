@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GoogleAuthError, type GoogleTokenProvider } from "../google/index.ts";
+import { discardBody, sizedBody } from "./body.ts";
 import { StorageError } from "./errors.ts";
 import { isHashedFileName } from "./naming.ts";
 import type {
@@ -8,7 +9,6 @@ import type {
   StorageProvider,
   StoredFile,
 } from "./provider.ts";
-import { sizedBody } from "./sized-body.ts";
 
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
@@ -96,7 +96,7 @@ export class GoogleDriveStorageProvider implements StorageProvider {
       throw error;
     }
 
-    const upload = sizedBody(body, size);
+    const upload = await sizedBody(body, size);
     let response: Response;
     try {
       // セッション URL 自体が認可を兼ねるため、アクセストークンは送らない
@@ -122,7 +122,7 @@ export class GoogleDriveStorageProvider implements StorageProvider {
         url: `${fileUrl(id)}/permissions`,
         body: { role: "reader", type: "anyone" },
       });
-      await permission.body?.cancel();
+      await discardBody(permission);
     } catch (error) {
       // 配信できないファイルを残さない。削除の失敗より元の原因を伝える
       await this.#deleteFile(id).catch(() => undefined);
@@ -165,7 +165,7 @@ export class GoogleDriveStorageProvider implements StorageProvider {
       },
       body: { name: key, parents: [this.#folderId] },
     });
-    await response.body?.cancel();
+    await discardBody(response);
     const location = response.headers.get("Location");
     if (!location) throw new StorageError("unavailable");
     return location;
@@ -203,7 +203,7 @@ export class GoogleDriveStorageProvider implements StorageProvider {
         method: "DELETE",
         url: fileUrl(id),
       });
-      await response.body?.cancel();
+      await discardBody(response);
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return;
       throw error;
@@ -277,13 +277,12 @@ async function getAccessToken(provider: GoogleTokenProvider): Promise<string> {
     if (!(error instanceof GoogleAuthError)) throw error;
     switch (error.code) {
       case "refresh_token_revoked":
-        throw new StorageError("request_rejected", {
-          detail: "google_refresh_token",
-        });
+        throw new StorageError("request_rejected", "google_refresh_token");
       case "token_request_rejected":
-        throw new StorageError("request_rejected", {
-          detail: "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET",
-        });
+        throw new StorageError(
+          "request_rejected",
+          "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET",
+        );
       default:
         throw new StorageError("unavailable");
     }
@@ -311,9 +310,11 @@ async function toError(response: Response): Promise<StorageError> {
     status === 429 ||
     status >= 500 ||
     (status === 403 && reasons.some(({ reason }) => QUOTA_REASONS.has(reason)));
-  return new StorageError(temporary ? "unavailable" : "request_rejected", {
+  return new StorageError(
+    temporary ? "unavailable" : "request_rejected",
+    undefined,
     status,
-  });
+  );
 }
 
 function parseJson(text: string): unknown {

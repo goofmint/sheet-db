@@ -138,6 +138,7 @@ describe("GoogleDriveStorageProvider.put", () => {
     ["バイト列", () => bytes, 4],
     ["短いストリーム", () => streamOf(bytes), 4],
     ["長いストリーム", () => streamOf(bytes), 2],
+    ["空のはずのストリーム", () => streamOf(bytes), 0],
   ])("size と長さが異なる本文を拒否する: %s", async (_, body, size) => {
     const { storage } = setup(...uploaded());
 
@@ -449,6 +450,6 @@ describe("createStorageProviderFromConfig（google_drive）", () => {
         { storage_provider: "google_drive", ...partial },
         e,
       ),
-    ).toThrow(new StorageError("not_configured", { detail: keys }));
+    ).toThrow(new StorageError("not_configured", keys));
   });
 });

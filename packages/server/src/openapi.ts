@@ -1,9 +1,11 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { PARSE_ERROR_CODES, PARSE_ERROR_MESSAGES } from "@sheetdb/shared";
 import packageJson from "../package.json" with { type: "json" };
 import type { AppEnv } from "./env.ts";
 import { MASTER_KEY_SECURITY } from "./middleware/master.ts";
 import { PARSE_HEADERS } from "./middleware/parse-headers.ts";
 import type { ParseEnv } from "./middleware/parse.ts";
+import { RATE_LIMIT_PERIOD_SECONDS } from "./middleware/rate-limit.ts";
 import { SESSION_TOKEN_SECURITY } from "./middleware/session.ts";
 import { health } from "./routes/health.ts";
 
@@ -58,6 +60,20 @@ const firstSegment = (path: string) => path.split("/")[1] ?? "";
 const isPublicPath = (path: string) =>
   ["health", "apps"].includes(firstSegment(path));
 
+/** レート制限（設計 §4.6）の応答。`rateLimit` を通るすべてのルートで返りうる。 */
+const RATE_LIMIT_RESPONSE = {
+  description: `${String(PARSE_ERROR_CODES.RequestLimitExceeded)}: ${PARSE_ERROR_MESSAGES[PARSE_ERROR_CODES.RequestLimitExceeded]}`,
+  headers: {
+    "Retry-After": {
+      description: "再試行までに待つ秒数",
+      schema: { type: "integer" as const, example: RATE_LIMIT_PERIOD_SECONDS },
+    },
+  },
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/ParseError" } },
+  },
+};
+
 /** 各ルートは固有の要件だけを書くため、`parseAuth` が全ルートに課す要件を足す。 */
 function securityFor(
   path: string,
@@ -83,6 +99,7 @@ export interface OpenApiDocumentOptions {
  * 登録済みのルートから OpenAPI 3.1 の文書を作る（設計 §4.2）。
  * `parseApi` のパスはベースパスを含まないため、`servers` の `serverUrl` で補う。
  * タグとセキュリティは、ルートに指定が無ければパスから決める。
+ * レート制限の 429 は、公開のパスを除く全ルートにここで足す。
  */
 export function buildOpenApiDocument(
   parseApi: OpenAPIHono<ParseEnv>,
@@ -136,6 +153,12 @@ export function buildOpenApiDocument(
         operation.security,
         requireRestApiKey,
       );
+      if (!isPublicPath(path)) {
+        operation.responses = {
+          ...operation.responses,
+          429: RATE_LIMIT_RESPONSE,
+        };
+      }
     }
   }
   // `/health` だけはベースパスの外にある

@@ -54,6 +54,7 @@ describe("ParseError とファクトリ", () => {
     [errors.sheetCreationDisabled, 141, 400],
     [errors.validationError, 142, 400],
     [errors.fileDeleteError, 153, 400],
+    [errors.requestLimitExceeded, 155, 429],
     [errors.usernameMissing, 200, 400],
     [errors.passwordMissing, 201, 400],
     [errors.usernameTaken, 202, 400],
