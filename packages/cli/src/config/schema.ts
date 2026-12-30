@@ -44,10 +44,10 @@ export const cacheTtlSecondsSchema = z
   .min(TTL_MIN, CACHE_TTL_MESSAGE)
   .max(TTL_MAX, CACHE_TTL_MESSAGE);
 
-const textSchema = z.string().trim().min(1, "空文字は指定できません");
+export const textSchema = z.string().trim().min(1, "空文字は指定できません");
 
 /** 認証情報やトークンが紛れ込まないよう、認証情報・クエリ・フラグメント付きの URL は拒否する。 */
-const urlSchema = textSchema.refine((value) => {
+export const urlSchema = textSchema.refine((value) => {
   const url = URL.parse(value);
   return (
     url !== null &&
@@ -58,6 +58,12 @@ const urlSchema = textSchema.refine((value) => {
     !url.hash
   );
 }, "認証情報・クエリ・フラグメントを含まない http(s) の URL を指定してください");
+
+/** S3 のバケット名。URL のパスに使うため、名前に使えない文字は拒否する。 */
+export const s3BucketSchema = textSchema.regex(
+  /^[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/,
+  "バケット名は英数字・ドット・ハイフン・アンダースコアの 3〜63 文字にしてください",
+);
 
 /** Google Picker の `setDeveloperKey` に渡す、ブラウザに公開される API キー。 */
 export const googleApiKeySchema = textSchema.regex(
@@ -84,7 +90,7 @@ type PickerConfigKey = "google_api_key" | "google_project_number";
 export const settingsSchema = z.strictObject({
   storage_provider: storageProviderSchema.optional(),
   s3_endpoint: urlSchema.optional(),
-  s3_bucket: textSchema.optional(),
+  s3_bucket: s3BucketSchema.optional(),
   s3_region: textSchema.optional(),
   s3_public_base_url: urlSchema.optional(),
   cache_ttl_seconds: cacheTtlSecondsSchema.optional(),

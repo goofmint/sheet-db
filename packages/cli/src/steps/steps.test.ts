@@ -86,7 +86,7 @@ describe("各ステップの質問", () => {
     const fake = createFakePrompter([
       "worker",
       "",
-      "s3",
+      "google_drive",
       "id",
       "secret",
       "key",
@@ -108,7 +108,7 @@ describe("各ステップの質問", () => {
       "App",
       "app",
       "",
-      "s3",
+      "google_drive",
       "id",
       "secret",
       "key",
