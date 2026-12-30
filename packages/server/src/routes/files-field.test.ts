@@ -2,9 +2,10 @@ import { createExecutionContext } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
 import { RESERVED_COLUMNS } from "@sheetdb/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { fakeClient, sheet } from "../../test/fake-sheets-client.ts";
 import { createApp } from "../app.ts";
-import { ingestSheet } from "../cache/index.ts";
+import { dropSheetCache, ingestSheet } from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { cacheRows, cacheSheets, configs } from "../db/schema.ts";
@@ -65,9 +66,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** シートを読み直して、キャッシュを作り直す。 */
-const ingest = (sheetName: string) =>
-  ingestSheet(fake.client, db, sheetName, { ttlSeconds: 1800 });
+/**
+ * キャッシュを捨て、シートの内容だけから作り直す。
+ * 捨てずに読み直すと、同じ秒の書き込みとの競合とみなされ、置き換わらないことがある。
+ */
+async function ingest(sheetName: string) {
+  await dropSheetCache(db, sheetName);
+  const { replaced } = await ingestSheet(fake.client, db, sheetName, {
+    ttlSeconds: 1800,
+  });
+  expect(replaced).toBe(true);
+}
 
 async function request(
   method: string,
@@ -95,6 +104,8 @@ const send = (method: string, path: string, body: unknown) =>
   });
 const get = (path: string) => request("GET", path);
 
+const uploadedSchema = z.strictObject({ name: z.string(), url: z.string() });
+
 /** アップロードし、応答を `File` 型の値にする。 */
 async function upload(fileName: string) {
   const { status, body } = await request(
@@ -104,7 +115,7 @@ async function upload(fileName: string) {
     { "X-Parse-Master-Key": MASTER_KEY },
   );
   expect(status).toBe(201);
-  return { __type: "File", name: String(body.name), url: String(body.url) };
+  return { __type: "File", ...uploadedSchema.parse(body) };
 }
 
 async function create(className: string, fields: Record<string, unknown>) {
