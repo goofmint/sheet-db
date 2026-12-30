@@ -167,6 +167,20 @@ async function sharedCache(credentials: string[]): Promise<AccessTokenCache> {
 }
 
 /**
+ * 認証情報からプロバイダーを作る。
+ * リクエストごとに呼び出す。取得済みのトークンは isolate 内で再利用される。
+ */
+export async function getGoogleTokenProvider(
+  options: Omit<GoogleTokenProviderOptions, "cache">,
+): Promise<GoogleTokenProvider> {
+  const { clientId, clientSecret, refreshToken } = options;
+  return createGoogleTokenProvider({
+    ...options,
+    cache: await sharedCache([clientId, clientSecret, refreshToken]),
+  });
+}
+
+/**
  * Secret と D1 の設定からプロバイダーを作る。未設定なら ConfigError。
  * リクエストごとに呼び出す。取得済みのトークンは isolate 内で再利用される。
  */
@@ -183,11 +197,10 @@ export async function getGoogleTokenProviderFromEnv(
     throw new ConfigError("設定 google_refresh_token が設定されていません");
   }
 
-  return createGoogleTokenProvider({
+  return getGoogleTokenProvider({
     ...overrides,
     clientId,
     clientSecret,
     refreshToken,
-    cache: await sharedCache([clientId, clientSecret, refreshToken]),
   });
 }

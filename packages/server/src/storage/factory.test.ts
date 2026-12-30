@@ -82,13 +82,6 @@ describe("createStorageProviderFromConfig", () => {
     });
   });
 
-  it("google_drive は未対応のエラーにする", () => {
-    expect(errorOf({ storage_provider: "google_drive" }, {})).toMatchObject({
-      name: "StorageError",
-      code: "not_implemented",
-    });
-  });
-
   it("未知の保存先は not_configured にする", () => {
     const storage_provider = "unknown" as StorageProviderName;
 

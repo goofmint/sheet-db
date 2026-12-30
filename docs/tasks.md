@@ -37,6 +37,7 @@
 - [x] T1-4 値のエンコード・デコードを実装する（string / number / boolean / Date / Pointer / File / GeoPoint / 配列 / オブジェクト。`type` 無しカラムの推定ルール。設計 §2.2）
 - [x] T1-5 シート読み込みを実装する（ヘッダー行 + メタデータ行 + データ行の取得、空欄行の除外、行番号の保持）
 - [x] T1-6 シート自動生成とカラム自動追加を実装する（予約カラムとメタデータ行の書き込み、`allow_create_sheet_via_api` / `allow_add_column_via_api` の判定。設計 §2.1）
+  - 追補 T1-6b（#127）: `addColumns` の追加位置を、見出しの右端からシート全体の使用範囲の右端に変更した。見出しの無い既存データが新しいカラムの値として読まれるのを防ぐ
 - [x] T1-7 既定シート `_Users` / `_Groups` / `_Files` の定義と「無ければ作成、あれば不足カラムを補完」処理を実装する（設計 §2.3〜§2.5 / §8.2）
 - [ ] T1-8 テスト用スプレッドシートを用意し、CI からシークレット経由で統合テストを実行できるようにする
 
@@ -99,7 +100,7 @@
 
 - [x] T7-1 `StorageProvider` インターフェース（`put` / `delete` / `publicUrl`）とファイル名のハッシュ化関数（SHA-256 + 元の拡張子）を定義する（設計 §7）
 - [x] T7-2 S3 互換プロバイダーを `aws4fetch` で実装する（`publicUrl` は `s3_public_base_url` + キー）。結合テストは S3 互換サーバーの versitygw に対して実施済み
-- [ ] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
+- [x] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
 - [x] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
 - [x] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
 - [ ] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得と削除に ACL が効くことをテストする

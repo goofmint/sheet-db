@@ -95,38 +95,14 @@ async function ensureSheet(
   );
   const { columns: after } = complete
     ? header
-    : await addColumns(
-        client,
-        await skipUnnamedData(client, header),
-        required,
-        {
-          allowAdd: true,
-          system: true,
-        },
-      );
+    : await addColumns(client, header, required, {
+        allowAdd: true,
+        system: true,
+      });
   const known = new Set(before.columns);
   return {
     sheetName,
     created: !exists,
     addedColumns: after.filter((column) => column !== "" && !known.has(column)),
-  };
-}
-
-/**
- * 見出しより右にもデータがあれば、その列を名前の無い列として見出しに含める。
- * 既存のセルが、追加したカラム（`objectId` など）の値として読まれるのを防ぐ。
- */
-export async function skipUnnamedData(
-  client: SheetsClient,
-  header: SheetHeader,
-): Promise<SheetHeader> {
-  const grid = await client.getSheetValues(header.sheetName, {
-    formulas: true,
-  });
-  const width = grid.reduce((max, row) => Math.max(max, row.length), 0);
-  const unnamed = Math.max(0, width - header.columns.length);
-  return {
-    ...header,
-    columns: [...header.columns, ...Array<string>(unnamed).fill("")],
   };
 }
