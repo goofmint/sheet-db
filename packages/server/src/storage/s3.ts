@@ -78,7 +78,7 @@ export class S3StorageProvider implements StorageProvider {
       },
       upload,
     );
-    await response.body?.cancel();
+    await discardBody(response);
     if (!response.ok) throw httpError(response.status);
     return { url };
   }
@@ -93,7 +93,7 @@ export class S3StorageProvider implements StorageProvider {
       });
       if (text.includes("<Code>NoSuchKey</Code>")) return;
     } else {
-      await response.body?.cancel();
+      await discardBody(response);
     }
     if (!response.ok) throw httpError(response.status);
   }
@@ -186,6 +186,11 @@ function sizedBody(
       return mismatched;
     },
   };
+}
+
+/** 読まない本文を破棄する。結果はステータスで決まるため、破棄の失敗は無視する。 */
+async function discardBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined);
 }
 
 function httpError(status: number): StorageError {

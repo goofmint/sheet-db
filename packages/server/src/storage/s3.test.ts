@@ -221,6 +221,32 @@ describe("S3StorageProvider", () => {
     }
   });
 
+  it("応答の本文を破棄できなくても、ステータスで結果を決める", async () => {
+    const respond = (status: number) => () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("disconnected"));
+          },
+        }),
+        { status },
+      );
+    const failed = setup(respond(503)).storage;
+
+    for (const run of [
+      () => failed.put(KEY, bytes, options),
+      () => failed.delete(KEY),
+    ]) {
+      expect(await catchError(run())).toMatchObject({
+        code: "unavailable",
+        status: 503,
+      });
+    }
+    await expect(
+      setup(respond(200)).storage.put(KEY, bytes, options),
+    ).resolves.toEqual({ url: `https://cdn.example.com/${KEY}` });
+  });
+
   it("通信エラーは元の例外を引き継がない", async () => {
     const { storage } = setup(() => {
       throw new TypeError("https://s3.example.com");
