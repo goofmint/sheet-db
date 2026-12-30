@@ -1,3 +1,8 @@
+# 本番へのデプロイ手順は docs/deploy.md を参照。
+# - Worker 名とカスタムドメインは、デプロイ時の `--name` と `--domain` で指定する。
+# - 本番用に [env.production] を作らない。D1 などのバインディングは名前付き環境に引き継がれず、
+#   `sheetdb init` もトップレベルの設定だけを書き換えるため。
+# - 秘匿情報はここに書かず、`wrangler secret put` で登録する。
 name = "sheetdb"
 main = "src/index.ts"
 compatibility_date = "2026-12-17"
@@ -30,6 +35,21 @@ name = "EMAIL"
 name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 600, period = 60 }
+
+# 任意: カスタムドメイン（docs/deploy.md §4）。通常は書かず、`sheetdb init` の設定か
+# `wrangler deploy --domain <ホスト名>` で指定する。ここに書くと `--domain` の指定に追加されるため、
+# 両方は使わない。書いた場合、workers.dev の URL は既定で無効になる
+# [[routes]]
+# pattern = "api.example.com"
+# custom_domain = true
+
+# 任意: ログを保存し、ダッシュボードで検索できるようにする（docs/deploy.md §8）。
+# OAuth の認可コードなどが URL のクエリに含まれるため、redact_query_string は true のままにする。
+# head_sampling_rate は記録するリクエストの割合（0〜1）
+# [observability]
+# enabled = true
+# head_sampling_rate = 1
+# redact_query_string = true
 
 # 任意: キャッシュの先回り更新と、期限切れのセッション・メールトークンの削除（設計 §5.2）。
 # 使うには次の 2 行のコメントを外してデプロイする。使われていないシートも更新し続けるため、

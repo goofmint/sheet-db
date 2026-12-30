@@ -1,0 +1,322 @@
+# SheetDB デプロイガイド
+
+SheetDB を自分の Cloudflare アカウントにデプロイし、運用するための手順。仕様は [design.md](design.md) を正とする。
+
+コマンドは、特に断りがなければリポジトリのルートで実行する。wrangler は `packages/server` が依存するものを次の形で使う。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler <サブコマンド>
+```
+
+例に出てくる `my-app`（Worker 名）、`example.com`、`api.example.com` は、自分の値に置き換える。
+
+## 1. 前提
+
+- Cloudflare アカウント。`workers.dev` のサブドメインを登録しておく（[登録画面](https://dash.cloudflare.com/?to=/:account/workers/onboarding)）。無いと最初の Secret の登録で失敗する。
+- Node.js 24 以上と pnpm（バージョンはルートの `package.json` の `packageManager` に従う）。
+- Google Cloud の OAuth クライアント（ID とシークレット）、Google Picker 用のブラウザ API キー、プロジェクト番号。作成手順は `sheetdb init` が表示する。リダイレクト URI は `https://<ホスト名>/setup/oauth/callback`。
+- 使う場合だけ: Cloudflare で DNS を管理しているドメイン（カスタムドメイン、メール送信）、S3 互換ストレージ。
+
+リポジトリを取得し、Cloudflare にログインする。
+
+```bash
+git clone https://github.com/goofmint/sheet-db.git
+cd sheet-db
+pnpm install --frozen-lockfile
+pnpm --filter @sheetdb/server exec wrangler login
+pnpm --filter @sheetdb/server exec wrangler whoami
+```
+
+`whoami` に複数のアカウントが表示されたら、使うアカウントの ID を環境変数 `CLOUDFLARE_ACCOUNT_ID` に設定する。CI などブラウザを使えない環境では、`wrangler login` の代わりに環境変数 `CLOUDFLARE_API_TOKEN` を使う。
+
+## 2. CLI でデプロイする（推奨）
+
+`npx sheetdb init` に相当する CLI はまだ npm に公開していないため、リポジトリ内でビルドして実行する。
+
+```bash
+pnpm --filter @sheetdb/cli run build
+node packages/cli/dist/index.js init
+```
+
+質問に答えると、次の順に実行される（設計 §8.1.3）。
+
+1. D1 データベース `<Worker 名>-db` を作成する。
+2. `packages/server/wrangler.toml` の `database_id` と `RATE_LIMITER` の `namespace_id` を書き換える。
+3. D1 のマイグレーションを適用する。
+4. Secret を登録する。Application ID とマスターキーは、生成したときに一度だけ表示される。**再表示できないため、その場でパスワードマネージャーなどに保管する。**
+5. Worker をデプロイする。
+
+結果は `sheetdb.config.json` に保存される。途中で失敗したら、原因を直して同じコマンドを再実行すると、済んだ作成を繰り返さずに続ける。
+
+### 質問に答えずに実行する
+
+`--yes` を付けると、フラグと環境変数（`SHEETDB_*`）の値を使う。一覧は `node packages/cli/dist/index.js --help` で確認できる。
+
+- 秘匿情報はフラグでは渡せない。環境変数だけで渡す。
+- `SHEETDB_MASTER_KEY` は必須（登録済みの場合を除く）。出力が CI のログに残るため、`--yes` ではマスターキーを生成しない。`openssl rand -hex 32` などで作り、保管してから渡す。
+- 初回は `SHEETDB_GOOGLE_CLIENT_ID` と `SHEETDB_GOOGLE_CLIENT_SECRET` も必須。
+- 既に `sheetdb.config.json` があるときは `--force` も付ける。
+- カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあると、**確認なしで置き換えられる**（§4）。
+
+CI では、これらの値を CI のシークレット機能から環境変数に渡す。
+
+### デプロイ後
+
+```bash
+curl https://<ホスト名>/health
+```
+
+`{"status":"ok"}` が返れば Worker は動いている。`/health` は D1 や Google への接続を確認しない。
+
+API を使うには、続けて Google 連携（`/setup` 画面でのログインとスプレッドシートの選択）が必要になる。この画面は実装中で、進み具合は [tasks.md](tasks.md) のフェーズ 9 を参照。
+
+## 3. 手動でデプロイする
+
+CLI を使わない場合の手順。CLI と同じ構成になる。
+
+### 3.1 D1 を作成する
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler d1 create my-app-db --update-config=false
+```
+
+表示された `database_id` を、`packages/server/wrangler.toml` の `binding = "DB"` のブロックに書く。`binding`、`database_name`、`migrations_dir` は変えなくてよい（`database_name` が実際の名前と違っていても、接続先は `database_id` で決まる）。
+
+同じファイルの `RATE_LIMITER` の `namespace_id` も変える（§7）。
+
+`database_id` と `namespace_id` は `キー = "値"` の形で 1 行に書く。ほかの書き方にすると、後で `sheetdb init` を使うときに書き換えられずエラーになる。
+
+### 3.2 マイグレーションを適用する
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler d1 migrations apply DB --remote
+```
+
+`--remote` を忘れると、手元のローカル D1 に適用される。
+
+### 3.3 Secret を登録する
+
+Secret ごとに次のコマンドを実行し、入力欄に値を貼り付ける。値を引数や `echo` で渡すと、シェルの履歴に残る。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler secret put MASTER_KEY --name my-app
+```
+
+最初の 1 件では Worker がまだ無いため、作成してよいか尋ねられる。
+
+| Secret | 必要な場合 | 値 |
+|---|---|---|
+| `APPLICATION_ID` | 必須 | クライアントが送る Application ID。`openssl rand -hex 16` などで作る |
+| `MASTER_KEY` | 必須 | ACL を無視できる管理用のキー。`openssl rand -hex 32` などで作る |
+| `CONFIG_ENCRYPTION_KEY` | 必須 | D1 に保存するリフレッシュトークンの暗号鍵。`openssl rand -base64 32` で作る（32 バイトの Base64 以外は使えない） |
+| `GOOGLE_CLIENT_ID` | 必須 | Google OAuth のクライアント ID |
+| `GOOGLE_CLIENT_SECRET` | 必須 | Google OAuth のクライアントシークレット |
+| `REST_API_KEY` | 設定 `require_rest_api_key` を true にする場合 | REST API キー |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | ファイルを S3 互換ストレージに保存する場合 | 対象バケットの読み書きだけを許可した鍵（R2 は設計 §7） |
+
+`MASTER_KEY` と `CONFIG_ENCRYPTION_KEY` は、登録後に読み出せない。登録前に保管しておく。`CONFIG_ENCRYPTION_KEY` を変えると、保存済みのリフレッシュトークンを復号できなくなり、Google 連携をやり直すことになる。
+
+登録済みの Secret の名前は `wrangler secret list --name my-app` で確認できる。
+
+### 3.4 デプロイする
+
+```bash
+# workers.dev で公開する
+pnpm --filter @sheetdb/server exec wrangler deploy --name my-app
+
+# カスタムドメインで公開する
+pnpm --filter @sheetdb/server exec wrangler deploy --name my-app --domain api.example.com
+```
+
+`--name` は Secret の登録と同じ値にする。違う名前にすると、Secret の無い別の Worker ができる。送信前に構成だけを確かめるには `--dry-run` を付ける。
+
+### 複数の環境を使う場合
+
+`wrangler.toml` に `[env.production]` は作らない。D1 などのバインディングは名前付き環境に引き継がれず、CLI もトップレベルの設定だけを書き換える。検証用と本番用を分けるには、作業ディレクトリ（クローン）を分け、それぞれで Worker 名、D1、`namespace_id` を別にする。1 つの `wrangler.toml` を使い回すと、`--name` だけを変えても同じ D1 に接続してしまう。
+
+### 設定値を変更する
+
+Secret 以外の設定（設計 §8.3）は D1 の `configs` に保存する。現時点では、`sheetdb.config.json` の `settings` を変えても D1 には反映されない。変更するには D1 に直接書く。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
+  "INSERT INTO configs (key, value, created_at, updated_at)
+   VALUES ('cache_ttl_seconds', '1800', unixepoch(), unixepoch())
+   ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+```
+
+値の形式は設計 §8.3 の「値の保存形式」に従う。不正な値を書くと、その設定を使う処理がエラーになる。`google_refresh_token` は暗号化して保存するため、この方法では書けない。
+
+## 4. カスタムドメイン
+
+条件は次の 2 つ。
+
+- ドメイン（ゾーン）が、デプロイ先と同じ Cloudflare アカウントで有効になっている。
+- 使うホスト名を他の用途で使っていない。
+
+DNS レコードと証明書は、デプロイ時に Cloudflare が作成する。手で DNS レコードを追加する必要は無い。証明書の発行までしばらく接続できないことがある。ホスト名は、証明書の透明性ログ（CT ログ）で公開される。
+
+指定する場所は 1 つだけにする。
+
+- **CLI**: 「カスタムドメイン」の質問に答えるか、`--custom-domain api.example.com`（環境変数は `SHEETDB_CUSTOM_DOMAIN`）を付ける。CLI が `wrangler deploy --domain` に渡す。
+- **手動**: `wrangler deploy` に `--domain api.example.com` を付ける。**毎回付ける**（下の注意を参照）。
+- **`wrangler.toml` に書く**: CLI を使わず、フラグの付け忘れを避けたい場合は、`[[routes]]` のコメントを外す。
+
+  ```toml
+  [[routes]]
+  pattern = "api.example.com"
+  custom_domain = true
+  ```
+
+  `--domain` はこの設定を置き換えず、追加する。CLI を使う場合は書かない。CLI でカスタムドメインを指定せずにこの設定だけを書くと、`workers.dev` の URL が無効になり、CLI は公開 URL を取得できずエラーになる。
+
+注意:
+
+- 既存の DNS レコードや他の Worker の割り当てがあると、端末での実行では wrangler が置き換えてよいか確認する。CLI の `--yes` や CI では、確認なしで置き換える。
+- カスタムドメインを指定してデプロイすると、`workers.dev` の URL は既定で無効になる。両方を使うには、`wrangler.toml` の最初のテーブル（`[[d1_databases]]`）より前に `workers_dev = true` を書く。
+- 指定を外してデプロイしても、割り当て済みのカスタムドメインは残り、`workers.dev` の URL が有効になる。外すには、ダッシュボードの Worker の「Settings」→「Domains & Routes」で削除する。
+- ホスト名を変えたら、Google の OAuth クライアントのリダイレクト URI、API キーの HTTP リファラー、設定 `public_url`、クライアントの接続先も変える。
+
+## 5. Cron Trigger（任意）
+
+有効にすると、期限が近いキャッシュを先に更新し、期限切れのセッションとメールトークンを削除する（設計 §5.2）。既定では無効で、無効でも API は正しく動く。
+
+有効にするには、`packages/server/wrangler.toml` の末尾にある次の 2 行のコメントを外してデプロイする。反映まで最長 15 分かかる。
+
+```toml
+[triggers]
+crons = ["*/5 * * * *"]
+```
+
+無効に戻すには、行を消さずに `crons = []` としてデプロイする。行を消すかコメントに戻すだけでは、登録済みの Cron が残る。
+
+### Sheets API のクォータへの影響
+
+一度でも読まれたシートは、その後使われなくても更新され続ける。5 分間隔の場合、シート 1 枚あたりの再取得の頻度は次のとおり。
+
+| `cache_ttl_seconds` | 再取得の間隔 | 1 日あたりの回数（1 枚） |
+|---|---|---|
+| 1800（既定） | 25〜30 分 | 約 48〜58 回 |
+| 600 | 5〜10 分 | 約 144〜288 回 |
+| 300 以下 | 5 分（毎回） | 288 回 |
+
+- 1 回の実行で再取得を始めるのは最大 10 枚。残りは次の実行に回る。
+- Sheets API の読み取りの上限は、既定で 1 分あたり、プロジェクトごとに 300 回、ユーザーごとに 60 回。SheetDB は連携した 1 つの Google アカウントで呼び出すため、ユーザーごとの上限が先に効く。実際の値は Google Cloud コンソールの「割り当て」で確認する。書き込みのときのシートの読み取りも同じ枠を使う。
+- シートが多いか TTL が短い場合は、Cron を使わないか、TTL を長くする。
+- Cron の間隔を 5 分より長くすると、更新の対象になる前に期限が切れるシートが出る。
+
+## 6. メール送信（任意）
+
+パスワードリセットとメール確認には、Cloudflare Email Service の Email Sending を使う（設計 §6.3）。
+
+1. 送信元のドメインを Email Sending に登録する。ドメインの DNS は Cloudflare で管理している必要がある。ダッシュボードの「Compute」→「Email Service」→「Email Sending」→「Onboard Domain」で選ぶか、次を実行する。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler email sending enable example.com
+   ```
+
+2. MX、SPF、DKIM、DMARC のレコードが追加され、設定済みになったことを「Email Sending」→「Settings」で確認する。通常は 5〜15 分で反映される。DMARC レコードが無いドメインには `p=reject` のレコードが追加されるため、**同じドメインから他のサービスでメールを送っている場合は、そのサービスの SPF / DKIM を先に確認する**。影響を避けるには `mail.example.com` のようなサブドメインを登録する。
+3. 設定（§3 の「設定値を変更する」）に次を保存する。
+
+   | キー | 値の例 | 内容 |
+   |---|---|---|
+   | `email_from` | `noreply@example.com` | 登録したドメインのアドレス。表示名は付けない |
+   | `app_name` | `My App` | 送信元の表示名と本文に使う名前 |
+   | `public_url` | `https://api.example.com/parse` | メール内のリンクのベース。API のベースパスまで含める |
+   | `verify_user_emails` | `true` | サインアップ時にメール確認を求める場合だけ。上の 3 つを設定し、届くことを確かめてから true にする |
+
+Workers の無料プランでは、アカウントで検証済みの宛先にしか送れない。一般の利用者に送るには Workers Paid プランが必要になる。
+
+## 7. レート制限の `namespace_id`
+
+`[[ratelimits]]` の `namespace_id` は、Cloudflare アカウント内で一意な正の整数（文字列）にする。同じ値を使う Worker とは、カウンターを共有してしまう。
+
+- CLI は Worker 名から決めた値に自動で書き換える。手で変えた値も、再実行すると上書きされる。
+- 手動の場合は、リポジトリの仮の値 `1001` を、同じアカウントのほかの Worker と重ならない値に変える。
+- 上限（`limit`）を変えるにもデプロイが必要。`period` を変えるときは `packages/server/src/middleware/rate-limit.ts` の `RATE_LIMIT_PERIOD_SECONDS` も合わせる。
+- 一時的に止めるには、設定 `rate_limit_enabled` を `false` にする。デプロイは要らない。
+
+## 8. ログ
+
+動作中のログは次のコマンドで見られる。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler tail my-app
+```
+
+保存して後から検索するには、`packages/server/wrangler.toml` の `[observability]` のコメントを外してデプロイする。`redact_query_string = true` は外さない。Google OAuth の認可コードなどが URL のクエリに含まれるため。ログの量が無料枠を超えると課金されることがある。多い場合は `head_sampling_rate` を下げる。
+
+## 9. 更新（再デプロイ）
+
+```bash
+git pull
+pnpm install --frozen-lockfile
+```
+
+`packages/server/wrangler.toml` にはデプロイ時の変更が入っている。先に自分のブランチかフォークにコミットしておき、`git pull` で競合したら、`database_id`、`namespace_id` と、自分で有効にした設定を残す。
+
+その後、CLI か手動のどちらか、最初と同じ方法でデプロイする。
+
+- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。
+
+  ```bash
+  pnpm --filter @sheetdb/cli run build
+  node packages/cli/dist/index.js init
+  ```
+
+- **手動**: マイグレーション、デプロイの順に実行する。
+
+  ```bash
+  pnpm --filter @sheetdb/server exec wrangler d1 migrations apply DB --remote
+  pnpm --filter @sheetdb/server exec wrangler deploy --name my-app --domain api.example.com
+  ```
+
+  カスタムドメインを使っていなければ `--domain` は付けない。
+
+Worker 名を変えると別の Worker になる。D1 と Secret は引き継がれず、前の Worker と D1 は残る。
+
+Secret だけを変えるときは `wrangler secret put` を使う。登録するとすぐに反映され、デプロイし直す必要は無い。
+
+## 10. ロールバック
+
+直前のバージョンに戻す。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler deployments list --name my-app
+pnpm --filter @sheetdb/server exec wrangler rollback <バージョン ID> --name my-app
+```
+
+戻るのは Worker のコード、バインディング、Secret だけで、次の点に注意する。
+
+- **Secret**: そのバージョンの時点の値に戻る。変わる Secret があれば wrangler が確認する。漏えいして交換した鍵がある場合、交換前のバージョンに戻すと古い鍵が再び有効になる。戻した後に `wrangler secret put` で新しい値を登録し直す。
+- **D1**: マイグレーションは戻らない。取り消し用のマイグレーションも無い。古いコードが新しいスキーマで動かない場合は、ロールバックせずに修正版をデプロイする。
+- **D1 のデータ**: 誤って壊した場合は、Time Travel で過去の時点に戻せる（無料プランは 7 日、有料プランは 30 日以内）。設定、セッション、キャッシュがすべてその時点に戻る。
+
+  ```bash
+  pnpm --filter @sheetdb/server exec wrangler d1 time-travel restore DB --timestamp 2026-12-31T00:00:00Z
+  ```
+
+  復元後は、古いキャッシュが返らないよう `POST /parse/_sheetdb/cache/invalidate`（マスターキー必須、設計 §4.2）でキャッシュを無効化する。
+- **Durable Object**: クラスの追加や削除（`[[migrations]]`）をまたいで戻すことはできない。
+- **スプレッドシート**: データの正本であり、ロールバックの影響を受けない。戻すには Google スプレッドシートの変更履歴を使う。
+- **カスタムドメインと Cron**: バージョンに含まれないため、戻らない。`wrangler.toml` を直してデプロイする。
+
+## 11. コミットしてはいけないもの
+
+次の値は、`wrangler.toml`、`sheetdb.config.json`、ソースコード、Issue、CI のログのどこにも書かない。
+
+- `MASTER_KEY`、`CONFIG_ENCRYPTION_KEY`、`REST_API_KEY`
+- `GOOGLE_CLIENT_SECRET`、Google のリフレッシュトークン
+- `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`
+- `CLOUDFLARE_API_TOKEN`
+- セットアップ用の URL（`/setup?token=...`）
+- ローカル開発用の `.dev.vars` と `.env`（`.gitignore` に登録済み）
+
+`wrangler.toml` の `[vars]` にも書かない。平文で保存され、ダッシュボードにも表示される。
+
+次のものは秘匿情報ではなく、自分のリポジトリにコミットしてよい。公開リポジトリに載せるかは運用に合わせて決める。
+
+- `wrangler.toml` の `database_id` と `namespace_id`
+- `sheetdb.config.json`。Secret は名前だけが入る。`google_api_key` はブラウザに公開される値だが、HTTP リファラーと API の制限を必ず設定しておく
+
+誤ってコミットしたら、履歴から消すだけで済ませず、必ずその鍵を無効にして新しい値に交換する。
