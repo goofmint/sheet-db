@@ -37,14 +37,18 @@ const BUILT_IN_CLASS_PATHS: Readonly<Record<string, string>> = {
 };
 
 /**
- * ルートの選択に使うパスを返す。`/classes/_User` と `/classes/_Role` の配下は、
- * `/users` と `/roles` の同じ位置のパスとして扱う。
+ * ルートの選択に使うパスを返す（設計 §4.1、§4.2）。
+ * - 末尾の `/` は 1 つだけ取り除く。SDK の `Parse.Schema.all()` は `/schemas/` を呼ぶ。
+ * - `/classes/_User` と `/classes/_Role` の配下は、`/users` と `/roles` の同じ位置の
+ *   パスとして扱う。
  */
 function routingPath(request: Request): string {
-  return getPath(request).replace(
-    /^\/classes\/(_User|_Role)(?=\/|$)/,
-    (path, className: string) => BUILT_IN_CLASS_PATHS[className] ?? path,
-  );
+  return getPath(request)
+    .replace(/(?<=.)\/$/, "")
+    .replace(
+      /^\/classes\/(_User|_Role)(?=\/|$)/,
+      (path, className: string) => BUILT_IN_CLASS_PATHS[className] ?? path,
+    );
 }
 
 /**
@@ -75,6 +79,9 @@ export function createParseApi() {
   api.route("/", emailPages);
   api.use(parseAuth);
   api.use(rateLimit);
+  // SDK の `Parse.getServerHealth()` と `EventuallyQueue` は、ベースパス配下を呼ぶ。
+  // OpenAPI にはルート直下の `/health` だけを載せる
+  api.get("/health", (c) => c.json({ status: "ok" }));
   api.route("/", unsupported);
   api.route("/", auth);
   api.route("/", usersCrud);

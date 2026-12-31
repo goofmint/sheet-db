@@ -114,6 +114,7 @@
 - [x] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
 - [x] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
 - [ ] T8-5 Parse JavaScript SDK を接続した E2E テスト（サインアップ → オブジェクト作成 → クエリ → ファイル → ACL 拒否 → 削除）を作成する
+- [x] T8-6 Parse JavaScript SDK が実際に呼ぶ経路との互換性を補う（末尾の `/`、`/health`、`/aggregate`、`/classes/_Installation` など）
 
 ## フェーズ 9: セットアップ
 
