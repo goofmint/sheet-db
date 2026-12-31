@@ -145,18 +145,26 @@ pnpm --filter @sheetdb/server exec wrangler deploy --name my-app --domain api.ex
 
 ### 3.5 設定を書き込み、Google 連携を行う
 
-Google Picker に渡す次の 2 つを、「設定値を変更する」の SQL で D1 に書く。ファイルの保存先など、ほかに変えたい設定（設計 §8.3）もここで書く。
+画面を開く前に、次の設定を「設定値を変更する」の SQL で D1 に書く。ほかに変えたい設定（設計 §8.3）もここで書く。
+
+Google Picker に渡す値（必須）:
 
 - `google_api_key`: Google Picker 用のブラウザ API キー
 - `google_project_number`: Google Cloud のプロジェクト番号
 
-続けて、セットアップトークンを発行する。マスターキーは、履歴に残らないよう `read` で入力する。
+ファイルの保存先（ファイルを扱うなら必須。設定しないとアップロードできない）:
+
+- **S3 互換ストレージ**（既定）: `s3_endpoint`、`s3_bucket`、`s3_region` と、Secret の `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`（§3.3）。R2 では `s3_public_base_url` も必須で、`s3_region` は `auto` にする（設計 §7）。
+- **Google Drive**: `storage_provider` を `google_drive` にする。保存先のフォルダは、この後の画面で選ぶ。
+
+続けて、セットアップトークンを発行する。マスターキーは、シェルの履歴とプロセス一覧に残らないよう、`read` で入力して標準入力から渡す。
 
 ```bash
 read -rs MASTER_KEY
-curl -X POST https://<ホスト名>/parse/_sheetdb/setup/token \
-  -H "X-Parse-Application-Id: <Application ID>" \
-  -H "X-Parse-Master-Key: $MASTER_KEY"
+printf 'X-Parse-Master-Key: %s\n' "$MASTER_KEY" |
+  curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
+    -H "X-Parse-Application-Id: <Application ID>" \
+    -H @-
 unset MASTER_KEY
 ```
 
@@ -337,16 +345,49 @@ pnpm --filter @sheetdb/server exec wrangler rollback <バージョン ID> --name
   ```
 
 - **D1**: マイグレーションは戻らない。取り消し用のマイグレーションも無い。古いコードが新しいスキーマで動かない場合は、ロールバックせずに修正版をデプロイする。
-- **D1 のデータ**: 誤って壊した場合は、Time Travel で過去の時点に戻せる（無料プランは 7 日、有料プランは 30 日以内）。設定、セッション、キャッシュがすべてその時点に戻る。
-
-  ```bash
-  pnpm --filter @sheetdb/server exec wrangler d1 time-travel restore DB --timestamp 2026-12-31T00:00:00Z
-  ```
-
-  復元後は、古いキャッシュが返らないよう `POST /parse/_sheetdb/cache/invalidate`（マスターキー必須、設計 §4.2）でキャッシュを無効化する。
+- **D1 のデータ**: 戻らない。誤って壊した場合は、下の「D1 を過去の時点に戻す」を使う。
 - **Durable Object**: クラスの追加や削除（`[[migrations]]`）をまたいで戻すことはできない。
 - **スプレッドシート**: データの正本であり、ロールバックの影響を受けない。戻すには Google スプレッドシートの変更履歴を使う。
 - **カスタムドメインと Cron**: バージョンに含まれないため、戻らない。`wrangler.toml` を直してデプロイする。
+
+### D1 を過去の時点に戻す
+
+Time Travel で、無料プランは 7 日、有料プランは 30 日以内の時点に戻せる。設定、セッション、メールトークン、キャッシュのすべてがその時点に戻り、それ以降の変更は失われる。ログアウトやパスワードの変更で失効したセッションと、使用済みのメールトークンも復活するため、API を止めた状態で復元し、それらを消してから再開する。
+
+1. API を止める。`APPLICATION_ID` を誰も知らない値に変えると、クライアントからの API とメール内のリンクがすべて拒否される。元の値は再開に使うため、手元にあることを先に確かめる。
+
+   ```bash
+   openssl rand -hex 16 | pnpm --filter @sheetdb/server exec wrangler secret put APPLICATION_ID --name my-app
+   ```
+
+   クライアントから接続し、拒否されることを確かめてから次に進む。
+
+2. 復元する。`<日時>` は問題が起きる直前の時刻に置き換える。`2026-01-31T09:00:00+09:00` のように、タイムゾーンを必ず付ける。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler d1 time-travel restore DB --timestamp "<日時>"
+   ```
+
+3. その時点より後に追加されたマイグレーションを適用し直す。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler d1 migrations apply DB --remote
+   ```
+
+4. セッション、メールトークン、古いキャッシュを消す。全員がログインし直すことになる。キャッシュは次の読み取りで取得し直される。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
+     "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; DELETE FROM cache_sheets"
+   ```
+
+5. `APPLICATION_ID` を元の値に戻し、API を再開する。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler secret put APPLICATION_ID --name my-app
+   ```
+
+6. 復元した時点より後に変えた設定があれば、もう一度変える。Google 連携をやり直していた場合は、それも行う（§2）。
 
 ## 11. コミットしてはいけないもの
 
