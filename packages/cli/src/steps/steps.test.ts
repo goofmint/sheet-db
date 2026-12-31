@@ -14,6 +14,7 @@ describe("SETUP_STEPS", () => {
       "google-oauth",
       "settings",
       "deploy",
+      "setup-browser",
     ]);
   });
 });
@@ -40,7 +41,9 @@ describe("runSteps", () => {
 });
 
 /** 質問だけを行うステップ。 */
-const QUESTION_STEPS = SETUP_STEPS.filter((step) => step.id !== "deploy");
+const QUESTION_STEPS = SETUP_STEPS.filter(
+  (step) => !["deploy", "setup-browser"].includes(step.id),
+);
 
 describe("各ステップの質問", () => {
   it("回答を検証して設定に反映し、不正な入力は聞き直す", async () => {

@@ -1191,6 +1191,19 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 - Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
 - 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
 
+#### 8.1.4 ブラウザでの Google 連携
+
+デプロイ後の `setup-browser` ステップが、§8.2 の画面を開いて完了を待つ。
+
+1. `POST <endpoint>/parse/_sheetdb/setup/token` を Application ID とマスターキーのヘッダー付きで呼ぶ。デプロイ直後は DNS や証明書が反映されていないことがあるため、通信エラー・5xx・429・Parse 形式でない応答は 3 秒間隔で最大 5 分再試行する。
+2. `<endpoint>/setup?token=...` を既定のブラウザ（`open` / `xdg-open` / `start`）で開く。開けなければ URL を表示する。
+3. `GET <endpoint>/parse/_sheetdb/setup/status` を 3 秒間隔で最大 30 分呼び、`state` が `completed` になるのを待つ。
+4. エンドポイント URL（`<endpoint>/parse`）、Application ID、マスターキーを表示する。
+
+- マスターキーがほかのホストに渡らないよう、リダイレクトには従わない。
+- 登録済みの Secret は読み出せないため、再実行時は Google 連携を行うかを確認し、行う場合だけ Application ID とマスターキーを入力してもらう。
+- `--yes` では画面を操作する人がいないため、このステップはトークンを発行せず、エンドポイント URL と、対話モードで実行する案内だけを表示する。
+
 ### 8.2 Google の Web 画面
 
 1. `/setup` はセットアップトークンが有効な間だけ応答する。それ以外は 410 の HTML を返す。
@@ -1316,6 +1329,11 @@ v1:<IV の Base64>:<暗号文の Base64>
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
   - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。push / PR の CI では実行しない。実行方法は §9.1。
+  - Google Sheets の結合テスト（`src/sheets/sheets.integration.test.ts`）は、環境変数 `TEST_SPREADSHEET_ID` / `TEST_GOOGLE_CLIENT_ID` / `TEST_GOOGLE_CLIENT_SECRET` / `TEST_GOOGLE_REFRESH_TOKEN` がすべて揃ったときだけ動く。
+    - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、`packages/server` で `node scripts/get-test-credentials.mjs` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値を端末に 1 回だけ表示する。`drive.file` ではアプリが作ったファイルしか扱えないため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら実行し直し、4 つとも登録し直す。
+    - ローカルでの実行: 4 つの環境変数を設定し、`pnpm --filter @sheetdb/server run test:integration:sheets` を実行する。
+    - CI での実行: 同じ名前で GitHub Actions のシークレットに登録すると、`.github/workflows/integration.yml` が main への push と手動実行で動かす。プルリクエストでは動かさない。4 つとも未登録なら省略し、一部だけなら失敗させる。
+    - テストは名前の末尾が `_it_<乱数>` のシートを作り、終了時に削除する。強制終了で残ったものは手で削除してよい。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 
