@@ -6,12 +6,12 @@ import {
   handleValidation,
   internalServerError,
   invalidJson,
-  logInternalError,
   operationForbidden,
   type ParseError,
   ParseErrorSchema,
   toParseError,
 } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import { withQueryParams } from "../middleware/body-transport.ts";
 import {
   BASE_PATH_HEADER,
@@ -177,7 +177,7 @@ async function run(
   try {
     return await toResult(await dispatch(request, c));
   } catch (error) {
-    logInternalError(error);
+    logError("batch_element_failed", error);
     return failure(internalServerError());
   }
 }

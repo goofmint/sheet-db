@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EmailSendError as EmailSendErrorType } from "./index.ts";
+import { logsOf } from "../../test/logs.ts";
 
 // 組み立てた本文を検証できるよう、引数を保持するだけの型に置き換える
 vi.mock("cloudflare:email", () => ({
@@ -157,6 +158,8 @@ describe("createEmailProviderFromEnv", () => {
 
     expect(provider).toBeInstanceOf(NoopEmailProvider);
     expect(provider.delivers).toBe(false);
-    expect(warn).toHaveBeenCalledOnce();
+    expect(logsOf(warn)).toEqual([
+      { level: "warn", event: "email_delivery_disabled" },
+    ]);
   });
 });

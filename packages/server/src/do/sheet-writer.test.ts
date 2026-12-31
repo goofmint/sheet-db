@@ -20,10 +20,13 @@ import { SheetsApiError } from "../sheets/index.ts";
 import type { CellValue } from "../sheets/values.ts";
 import {
   getSheetWriter,
+  prepareDefaultSheets,
   type RowWrite,
   setSheetWriterDependencies,
   type SheetWriterDependencies,
 } from "./index.ts";
+import { withLogContext } from "../log/index.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const ALLOW = { allowAddColumn: true };
 const DENY = { allowAddColumn: false };
@@ -699,8 +702,45 @@ describe("afterWrite", () => {
     await expect(writer.deleteRow("Posts", ID1)).resolves.toMatchObject({
       rowNumber: 3,
     });
-    expect(log.mock.calls).toEqual([["Internal server error: Error"]]);
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_write_failed",
+        sheetName: "Posts",
+        errorName: "Error",
+      },
+    ]);
   });
+});
+
+it("内部エラーの原因を、呼び出し元の要求 ID を付けてログに残す", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { client } = setup();
+  client.updateValues.mockRejectedValueOnce(
+    new SheetsApiError("permission_denied", 403, "PERMISSION_DENIED"),
+  );
+  const writer = await getSheetWriter(env);
+
+  await expect(
+    withLogContext({ requestId: "req-1", level: "error" }, () =>
+      writer.createRow("Posts", {}, DENY),
+    ),
+  ).rejects.toMatchObject({ code: 1 });
+
+  expect(logsOf(log)).toEqual([
+    {
+      level: "error",
+      event: "sheets_api_error",
+      requestId: "req-1",
+      sheetName: "Posts",
+      errorName: "SheetsApiError",
+      errorKind: "auth",
+      errorCode: "permission_denied",
+      status: 403,
+      reason: "PERMISSION_DENIED",
+      message: expect.any(String) as string,
+    },
+  ]);
 });
 
 describe("設定", () => {
@@ -743,5 +783,24 @@ describe("設定", () => {
       error: { code: 1 },
     });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ConfigError"));
+  });
+});
+
+describe("prepareDefaultSheets", () => {
+  it("同時に呼ばれても、カラムを重複させない", async () => {
+    const fake = fakeClient();
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+    });
+    expect(
+      await Promise.all([
+        prepareDefaultSheets(env, "sheet-prepare"),
+        prepareDefaultSheets(env, "sheet-prepare"),
+      ]),
+    ).toEqual([{ ok: true }, { ok: true }]);
+
+    const columns = fake.cells("_Users")[0]!;
+    expect(new Set(columns).size).toBe(columns.length);
+    expect(fake.client.addSheet).toHaveBeenCalledTimes(3);
   });
 });

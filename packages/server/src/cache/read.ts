@@ -13,6 +13,7 @@ import { type ConfigEnv, getConfig } from "../config/index.ts";
 import type { Db } from "../db/index.ts";
 import { cacheRows, cacheSheets } from "../db/schema.ts";
 import type { Clock } from "../parse/index.ts";
+import { logError } from "../log/index.ts";
 import { SheetsApiError, type SheetsClient } from "../sheets/index.ts";
 import { CacheStoreError } from "./errors.ts";
 import { guard } from "./guard.ts";
@@ -153,15 +154,9 @@ async function ingestIfExists(
   }
 }
 
-/** 再取得の失敗を記録する。メッセージはシートの内容を含みうるため、種類だけを残す。 */
-export function logRefreshFailure(error: unknown): void {
-  const kind =
-    error instanceof SheetsApiError
-      ? `${error.name}: ${error.reason}`
-      : error instanceof Error
-        ? error.name
-        : "unknown";
-  console.error(`キャッシュの再取得に失敗しました (${kind})`);
+/** キャッシュの再取得の失敗を記録する。 */
+export function logRefreshFailure(error: unknown, sheetName: string): void {
+  logError("cache_refresh_failed", error, { sheetName });
 }
 
 /** `waitUntil` に渡す再取得。失敗しても投げず、印を残して間隔を空ける。 */
@@ -179,7 +174,7 @@ async function refresh(
       await clearRefreshStarted(ctx.db, sheetName, startedAt);
     }
   } catch (error) {
-    logRefreshFailure(error);
+    logRefreshFailure(error, sheetName);
   }
 }
 
@@ -215,7 +210,7 @@ export async function ensureSheetCache(
         refreshing = await startSheetRefresh(ctx, cached);
       } catch (error) {
         // 再取得を始められなくても、読めた内容は返す
-        logRefreshFailure(error);
+        logRefreshFailure(error, sheetName);
       }
     }
     return { cached, fresh, refreshing };
