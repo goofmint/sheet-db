@@ -361,7 +361,7 @@ describe("GoogleDriveStorageProvider.delete", () => {
       "request_rejected",
       "(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)",
     ],
-    ["token_endpoint_unavailable", "unavailable", ""],
+    ["token_endpoint_unavailable", "network_error", ""],
     ["invalid_token_response", "unavailable", ""],
   ])("認証の失敗 %s を %s にする", async (authCode, code, detail) => {
     const { storage, tokenProvider } = setup();
@@ -376,12 +376,12 @@ describe("GoogleDriveStorageProvider.delete", () => {
   });
 
   it.each([
-    [429, "quota"],
-    [503, "unavailable"],
-    [undefined, "unavailable"],
+    [429, "unavailable", "quota"],
+    [503, "unavailable", "unavailable"],
+    [undefined, "network_error", "network"],
   ])(
-    "トークンエンドポイントの失敗 %s は %s に分類する",
-    async (status, kind) => {
+    "トークンエンドポイントの失敗 %s は %s（%s）に分類する",
+    async (status, code, kind) => {
       const { storage, tokenProvider } = setup();
       tokenProvider.getAccessToken.mockRejectedValue(
         new GoogleAuthError("token_endpoint_unavailable", undefined, status),
@@ -389,7 +389,7 @@ describe("GoogleDriveStorageProvider.delete", () => {
 
       const error = await catchError(storage.delete(KEY));
 
-      expect(error).toMatchObject({ code: "unavailable", status });
+      expect(error).toMatchObject({ code, status });
       expect(errorKindOf(error)).toBe(kind);
     },
   );

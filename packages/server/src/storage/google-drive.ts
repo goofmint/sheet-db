@@ -286,8 +286,14 @@ async function getAccessToken(provider: GoogleTokenProvider): Promise<string> {
           "request_rejected",
           "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET",
         );
+      case "token_endpoint_unavailable":
+        throw new StorageError(
+          error.status === undefined ? "network_error" : "unavailable",
+          undefined,
+          error.status,
+        );
       default:
-        throw new StorageError("unavailable", undefined, error.status);
+        throw new StorageError("unavailable");
     }
   }
 }
