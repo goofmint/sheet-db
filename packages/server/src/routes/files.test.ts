@@ -23,6 +23,7 @@ import { createParseApi } from "../parse-api.ts";
 import { DEFAULT_SHEETS } from "../sheets/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
 import { MemoryStorageProvider, StorageError } from "../storage/index.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -419,7 +420,16 @@ describe("失敗", () => {
     vi.spyOn(storage, "delete").mockRejectedValue(new Error("down"));
 
     expect(await upload("a.png")).toMatchObject(saveError);
-    expect(log).toHaveBeenCalledTimes(2);
+    expect(logsOf(log)).toEqual([
+      expect.objectContaining({
+        event: "file_upload_failed",
+        errorCode: "size_mismatch",
+      }),
+      expect.objectContaining({
+        event: "file_cleanup_failed",
+        errorName: "Error",
+      }),
+    ]);
   });
 
   it("行が書かれなければ、ファイルを消す", async () => {

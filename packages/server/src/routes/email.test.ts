@@ -30,6 +30,7 @@ import { createEmailToken, getEmailToken } from "../email/tokens.ts";
 import type { Bindings } from "../env.ts";
 import { createParseApi } from "../parse-api.ts";
 import { ensureDefaultSheets, readSheet } from "../sheets/index.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -182,7 +183,12 @@ describe.each(REQUESTS)("POST %s", (path) => {
       body: {},
     });
 
-    expect(log).toHaveBeenCalledOnce();
+    expect(logsOf(log)).toEqual([
+      expect.objectContaining({
+        event: "email_send_failed",
+        errorName: "Error",
+      }),
+    ]);
     expect(JSON.stringify(log.mock.calls)).not.toContain(EMAIL);
   });
 });

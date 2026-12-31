@@ -489,14 +489,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - MIME タイプは `Content-Type`（SDK の形式では `_ContentType`）を使い、無ければ `application/octet-stream` とする。
 - `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
 - 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
-- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す（`file_upload_failed`、後始末の失敗は `file_cleanup_failed`。§10）。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
 
 削除 `DELETE /files/:fileName` は次のように処理する。処理の順序は §7 を参照。
 
 - 成功すると 200 で `{}` を返す。
 - マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。マスターキーは ACL をバイパスするため、`_Files` の行の ACL は関与しない。
 - `:fileName` は `_Files` の `name` と完全に一致するものだけを対象とする。該当する行が無ければ、101 ではなく 153（HTTP 400、`File not found.`）とする。Parse Server がファイルの削除の失敗をすべて 153 で返すのに合わせる。削除済みのファイルの再削除も同じ。
-- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
+- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す（`file_delete_failed`、§10）。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
 - JavaScript SDK の形式（`POST` + 本文の `_method: "DELETE"`、§4.1）も受け付ける。`X-Parse-Application-Id` ヘッダーを付けた POST は、本文がファイルの内容になるためアップロードとして扱う。
 
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
@@ -549,7 +549,7 @@ Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の�
   - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。`Content-Type: application/json` を付けて本文を空にした場合も、不正な JSON として 142（HTTP 400）になる。
   - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
   - 行を削除し、`cache_sheets` は「未取得」（`fetched_at` が 0、§5.3）に戻す。期限切れにするのとは異なり、次の読み取りは古い内容を返さずにシートからの取得を待つ。
-  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
+  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類とシート名だけをログに出す（`cache_refresh_failed`、§10）。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
   - 無効化の前に始まっていた取得は、行単位の更新と競合した場合（§5.3）と同じく期限切れとして保存し、次の読み取りで再取得する。判定のため `last_write_at` を無効化の 1 秒前まで進める。無効化の時刻としないのは、同じ秒に始まる取り直しまで期限切れにしないため。
   - 既知の制約: 無効化と同じ秒に始まっていた取得と、初めてのシートの取得は、期限内として保存されることがある。同時に処理中の読み取りは、対象が見つからない応答や内部エラー（1）になることがある。いずれも、もう一度実行すれば解消する。
 - `GET /_sheetdb/cache/status`: `{"results": [{"sheetName", "fetchedAt", "expiresAt", "rowCount", "refreshing"}]}` をシート名の順に返す。期限切れのシートも含む。日時は ISO 8601 文字列、`rowCount` は最終行番号（§5.1 の `row_count`）、`refreshing` は再取得中か（開始から 2 分を過ぎたものは中断とみなし false）。
@@ -606,7 +606,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 位置情報: `$nearSphere`（`$maxDistance` / `$maxDistanceInRadians` / `$maxDistanceInMiles` / `$maxDistanceInKilometers`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、それ以外は SQL で候補を絞った後に Worker 内で判定・並べ替えを行う。
 - `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
-  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§11）。
   - `$containedBy`: 対応しない。
   - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
   - `$eq`: 対応しない。値を直接指定する。
@@ -734,7 +734,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 - 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
-- 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する。
+- 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する（§10.3）。
 
 ### 4.6 レート制限
 
@@ -827,7 +827,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800、範囲は §8.3）。取り込
 
 - **期限の判定**: 現在時刻が `expires_at` 以上なら期限切れとする。
 - **再取得の権利**: 応答する前に、条件付きの UPDATE で `refresh_started_at` に開始時刻を入れる。入れられた 1 つの要求だけが再取得する。判定に使った `fetched_at` から変わっていれば、他の要求の再取得が既に終わっているので開始しない。
-- **再取得の失敗**: 期限切れの内容を残し、エラーの種類だけをログに出す。`refresh_started_at` を更新できない場合も含め、応答には影響しない。取得に失敗しても `refresh_started_at` は消さず、開始から 2 分たつまで次の再取得を始めない。失敗のたびに Sheets API を呼び直してクォータを消費しないためで、Worker が途中で終了した場合も同じ仕組みで回復する。
+- **再取得の失敗**: 期限切れの内容を残し、エラーの種類とシート名だけをログに出す（`cache_refresh_failed`、§10）。`refresh_started_at` を更新できない場合も含め、応答には影響しない。取得に失敗しても `refresh_started_at` は消さず、開始から 2 分たつまで次の再取得を始めない。失敗のたびに Sheets API を呼び直してクォータを消費しないためで、Worker が途中で終了した場合も同じ仕組みで回復する。
 - **キャッシュが無いときの同時要求**: まとめずに、それぞれが取得する。置き換えはトランザクションなので内容は壊れない。取得の失敗は呼び出し元に伝える。
 - **存在しないシート**: 読み込みが `invalid_request` で失敗したときだけ `getSpreadsheetMeta()` で有無を確かめる。無ければエラーにせず `undefined` を返し、応答はルートが決める（Parse と同じく、クエリは空の `results`、1 件取得は 101）。「無い」という結果はキャッシュしない。再取得でシートが無くなったと分かれば、そのキャッシュを削除する。
 - **シート全体の読み取り**: カラム名と行を 1 つの D1 バッチで読み、再取得と重なっても食い違わないようにする。
@@ -842,7 +842,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
 - **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。期限の 300 秒前から対象になるため、1 枚あたりの読み取りの間隔は、おおむね TTL から 300 秒を引いた時間を Cron の間隔の倍数に切り上げたものになる。5 分間隔の Cron なら、TTL 1800 秒で 25〜30 分に 1 回、TTL 600 秒で 5〜10 分に 1 回（TTL ごとに最大で約 2 回）。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
 - **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
-- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す。
+- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す（`scheduled_job_failed`、§10）。
 
 ### 5.3 書き込みフロー
 
@@ -855,7 +855,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 
 行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。
 
-- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。
+- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。呼び出し元の要求と対応付けられるよう、要求 ID とログレベルも RPC で渡す（§10.1）。
 - **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
 - **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
@@ -865,7 +865,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **カラムの追加**: 追加位置は §2.1 に従う。読み込みと書き込みを 1 回ずつで済ませるため、新しいフィールドと不足している予約カラムはまとめて追加する。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
-- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
+- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す（`cache_write_failed`、§10）。
 - **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。書けない値が含まれていれば、シートも作らない。見出しもデータも無いシートは作成の途中で失敗したものとみなし、同じように見出しから作る。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
 - ACL の評価は行わない。
 
@@ -990,8 +990,8 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
   - `text` と `html` はどちらも必須。Worker 内で RFC 5322 の MIME メッセージ（`multipart/alternative`、本文は UTF-8 の Base64、非 ASCII の件名・表示名は RFC 2047）を組み立て、`cloudflare:email` の `EmailMessage` としてバインディング `EMAIL` に渡す。送信元の表示名は `app_name`。
   - アドレスの形式が不正な場合や、件名・表示名が改行などの制御文字を含む場合は送信しない（ヘッダーインジェクション対策）。
   - `email_from` は表示名なしのアドレスとし、そのドメインを Cloudflare Email Service の Email Sending に登録しておく。アカウントのプランによっては、検証済みの宛先にしか送信できない。
-  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
-  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す。宛先とトークンはログにも例外にも出さない。
+  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告（`email_delivery_disabled`、§10）をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
+  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す（`email_send_failed`、§10）。宛先とトークンはログにも例外にも出さない。
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
@@ -1268,6 +1268,7 @@ CREATE TABLE configs (
 | `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
+| `log_level` | `info` | 出力するログの最低レベル。`debug` / `info` / `warn` / `error`（§10）。CLI では尋ねず、D1 を直接書き換えて変更する |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
 | `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
@@ -1318,7 +1319,75 @@ v1:<IV の Base64>:<暗号文の Base64>
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 
-## 10. 今後の拡張候補
+## 10. ログ
+
+サーバーのログは `packages/server/src/log/` のロガーだけで出力し、`console` を直接使わない。1 件を 1 行の JSON とし、レベルに応じて `console.log`（`debug` / `info`）、`console.warn`、`console.error` に出す。Workers Logs は JSON の各項目を検索できる形で取り込む。保存して検索するには、`wrangler.toml` に `[observability]` の `enabled = true` を加える（既定では有効にしていない。無効でも `wrangler tail` では見られる）。
+
+### 10.1 項目
+
+| 項目 | 必須 | 内容 |
+|---|---|---|
+| `level` | ○ | `debug` / `info` / `warn` / `error` |
+| `event` | ○ | イベント名（§10.2） |
+| `ts` | ○ | 出力した日時（ISO 8601） |
+| `requestId` | | 要求 ID。定期処理のログには無い |
+| `className` / `sheetName` | | 対象のクラス名 / シート名 |
+| `job` | | 定期処理の名前（`prefetch_caches` / `purge_sessions` / `purge_email_tokens`） |
+| `durationMs` | | 処理時間（ミリ秒） |
+| `errorName` | | 例外のコンストラクター名。`Error` 以外が投げられた場合は型名 |
+| `errorKind` | | 外部サービスの呼び出しに失敗した原因の分類（§10.4） |
+| `errorCode` | | `SheetsApiError` などの自前の例外が持つ固定の分類（例: `permission_denied`）、またはメール送信基盤のエラーコード |
+| `status` | | 外部サービスが返した HTTP ステータス |
+| `reason` | | Google が返したエラーコード（例: `rateLimitExceeded`、`invalid_grant`） |
+| `code` / `message` | | `ParseError` のコードと、秘匿情報を含めないと定めた例外のメッセージ（§10.3） |
+
+- 要求 ID は `cf-ray` ヘッダーの値とし、無いか形式が不正なら UUID を生成する。すべての応答に `X-Request-Id` ヘッダーとして付け、応答の本文は変えない。応答後の処理（`waitUntil`）、バッチの各要素、`SheetWriter`（§5.3）のログにも、元の要求と同じ値が付く。
+- 出力するのは設定 `log_level`（§8.3）以上のレベルだけとする。値は isolate ごとに 60 秒使い回すため、変更の反映には最長 60 秒かかる。D1 を読めない場合と値が不正な場合は、要求を失敗させずに `info` とする（§8.3 の「不正な値はエラーにする」の例外）。
+
+### 10.2 イベント
+
+| `event` | レベル | 内容 |
+|---|---|---|
+| `internal_error` | error | 内部エラー（コード 1）として応答した例外のうち、次の 3 つ以外 |
+| `sheets_api_error` | error | 同上。Sheets API の失敗 |
+| `google_auth_error` | error | 同上。アクセストークンの取得の失敗 |
+| `storage_error` | error | 同上。ファイルストレージの失敗（設定の不足を含む） |
+| `cache_refresh_failed` | error | キャッシュの再取得の失敗（§5.2） |
+| `cache_write_failed` | error | 書き込んだ行をキャッシュに反映できない（§5.3） |
+| `email_send_failed` | error | 応答後のメール送信の失敗。設定の不足を含む（§6.3） |
+| `email_delivery_disabled` | warn | `EMAIL` バインディングが無く、メールを配送しない（§6.3） |
+| `file_upload_failed` | error | ファイルの保存か `_Files` への記録の失敗（130） |
+| `file_cleanup_failed` | error | 保存に失敗したファイルや行の後始末の失敗。不要なファイルか行が残りうる |
+| `file_delete_failed` | error | ファイルの削除の失敗（153） |
+| `batch_element_failed` | error | バッチの要素の応答を解釈できない（§4.2） |
+| `scheduled_job_failed` | error | 定期処理の失敗（§5.2） |
+
+`SheetWriter` の内部エラーは、原因が Durable Object のログに、応答したことが Worker の `internal_error` に、同じ `requestId` で残る。
+
+### 10.3 秘匿情報のマスク
+
+- キー名から大文字小文字と記号の違いを除き、`token` `secret` `password` `authorization` を含むか、`key` か `keyid` で終わる項目の値を `"[REDACTED]"` にする。`accessToken` や `X-Parse-Master-Key` のように語が付いたものと、入れ子の中も対象とする。
+- 文字列の中の URL は、クエリ文字列とフラグメントを落とす。
+- 例外の `name`、`message`、`stack`、`cause` は出さず、コンストラクター名だけを出す。`message` を出すのは、秘匿情報を含めないと定めた `ParseError`（コード 1 を除く）、`ConfigError`、`EmailDisabledError`、`GoogleAuthError`、`SheetsApiError`、`StorageError` に限る。
+- 外部サービスの応答本文は出さない。Google のエラーコードは、英字と `_` だけの 64 文字以内のものに限って `reason` に出す。
+
+### 10.4 外部サービスのエラーの分類
+
+`packages/server/src/google/error-kind.ts` で分類し、`errorKind` に出す。応答は分類によらずコード 1（ファイルの保存と削除は 130 / 153）のまま変えない。
+
+| `errorKind` | 条件 | 主な原因 |
+|---|---|---|
+| `auth` | 401、クォータ以外の 403、リフレッシュトークン・認可コード・クライアント情報の拒否（`invalid_grant` など） | 認可の失効、権限の不足 |
+| `not_found` | 404、一覧に指定した名前のシートが無い | スプレッドシートやシートの削除 |
+| `quota` | 429、`rateLimitExceeded` / `userRateLimitExceeded` / `quotaExceeded` などを理由とする 403 | クォータの超過 |
+| `invalid_request` | 400 とその他の 3xx / 4xx | 範囲の誤り。値の読み取りでは、シートが無い場合も Google が 400 を返すためここに入る |
+| `unavailable` | 5xx | Google や保存先の障害 |
+| `network` | 応答を受け取れない | 通信エラー、タイムアウト |
+| `unknown` | 上のどれでもない | 成功応答を解釈できないなど |
+
+S3 互換ストレージの失敗も、HTTP ステータスにより同じ表で分類する。Google Drive への保存で、アクセストークンを取得できない場合も同じように分類する。ただし、Drive とトークンエンドポイントの成功応答を解釈できない場合は `unavailable` とする。
+
+## 11. 今後の拡張候補
 
 - `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
 - Cloud Functions 相当（Workers 上のフック）

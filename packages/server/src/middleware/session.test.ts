@@ -7,6 +7,7 @@ import { sessions } from "../db/schema.ts";
 import type { Bindings } from "../env.ts";
 import { createParseApi } from "../parse-api.ts";
 import { requireSession, resolveSession } from "./session.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -153,8 +154,13 @@ it("D1 の失敗は 209 ではなく内部エラーにし、トークンをロ�
 
   expect(res.status).toBe(500);
   expect(await res.text()).not.toContain(UNKNOWN_TOKEN);
-  expect(logged.mock.calls).toEqual([
-    ["Internal server error: SessionStoreError"],
+  expect(logsOf(logged)).toEqual([
+    {
+      level: "error",
+      event: "internal_error",
+      requestId: res.headers.get("X-Request-Id"),
+      errorName: "SessionStoreError",
+    },
   ]);
   logged.mockRestore();
 });

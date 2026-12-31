@@ -2,12 +2,8 @@ import { PARSE_ERROR_CODES, type ResolvedConfig } from "@sheetdb/shared";
 import { aclToColumns, mergeAclColumns } from "../acl/index.ts";
 import { getSheetWriter, type SheetWriterClient } from "../do/index.ts";
 import type { Bindings } from "../env.ts";
-import {
-  fileSaveError,
-  logInternalError,
-  ParseError,
-  validationError,
-} from "../errors/index.ts";
+import { fileSaveError, ParseError, validationError } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import { generateObjectId } from "../parse/index.ts";
 import {
   hashedFileName,
@@ -61,7 +57,7 @@ export async function uploadFile(
   try {
     ({ url } = await storage.put(name, body, { contentType, size }));
   } catch (error) {
-    logInternalError(error);
+    logError("file_upload_failed", error);
     await deleteQuietly(storage, name);
     throw fileSaveError();
   }
@@ -82,7 +78,7 @@ export async function uploadFile(
       objectId,
     });
   } catch (error) {
-    logInternalError(error);
+    logError("file_upload_failed", error);
     if (await ensureNoRow(writer, objectId, error)) {
       await deleteQuietly(storage, name);
     }
@@ -99,7 +95,7 @@ async function deleteQuietly(
   try {
     await storage.delete(key);
   } catch (error) {
-    logInternalError(error);
+    logError("file_cleanup_failed", error);
   }
 }
 
@@ -126,7 +122,7 @@ async function ensureNoRow(
     ) {
       return true;
     }
-    logInternalError(error);
+    logError("file_cleanup_failed", error);
     return false;
   }
 }
