@@ -1323,18 +1323,74 @@ docker stop sheetdb-minio
 - 長さの不一致を確かめるテストでは、成功しても workerd が `uncaught exception` を標準エラーに出す。
 - `S3_TEST_ENDPOINT` を外すとテストはスキップされる。通常のテストに戻るときは `unset S3_TEST_ENDPOINT` を実行する。
 
-**R2 / AWS S3**: リポジトリのシークレットを登録し、ワークフロー `.github/workflows/s3-integration.yml` を手動で実行する。Actions の画面で `target` を選ぶか、`gh workflow run s3-integration.yml -f target=r2`（AWS S3 は `target=aws`）を使う。
+**AWS S3（ローカルのエミュレーター）**: 実際の AWS アカウントは使わず、S3 API を実装した [CloudServer](https://github.com/scality/cloudserver) で確かめる。
 
-| R2 | AWS S3 | 値 |
-|---|---|---|
-| `R2_TEST_ENDPOINT` | `AWS_TEST_ENDPOINT` | バケット名を含めない S3 API の URL。R2 は `https://<account>.r2.cloudflarestorage.com`、AWS S3 は `https://s3.<region>.amazonaws.com` |
-| `R2_TEST_BUCKET` | `AWS_TEST_BUCKET` | 匿名で読めるテスト専用のバケット |
-| `R2_TEST_REGION` | `AWS_TEST_REGION` | R2 は `auto`、AWS S3 はバケットのリージョン |
-| `R2_TEST_ACCESS_KEY_ID` | `AWS_TEST_ACCESS_KEY_ID` | テスト専用バケットだけに、読み取り・書き込み・削除・一覧を許可した鍵 |
-| `R2_TEST_SECRET_ACCESS_KEY` | `AWS_TEST_SECRET_ACCESS_KEY` | 同上 |
-| `R2_TEST_PUBLIC_BASE_URL` | `AWS_TEST_PUBLIC_BASE_URL` | 配信 URL のベース。R2 はカスタムドメインか `r2.dev` の URL、AWS S3 は `https://s3.<region>.amazonaws.com/<bucket>` |
+```bash
+export S3_TEST_ENDPOINT=http://127.0.0.1:8000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
 
-選んだ接続先のシークレットが 1 つでも空なら、テストの前に、足りない名前を表示して失敗する。
+docker run -d --rm --name sheetdb-cloudserver --platform linux/amd64 \
+  -p 127.0.0.1:8000:8000 -e S3BACKEND=mem \
+  -e SCALITY_ACCESS_KEY_ID="$S3_TEST_ACCESS_KEY_ID" \
+  -e SCALITY_SECRET_ACCESS_KEY="$S3_TEST_SECRET_ACCESS_KEY" \
+  ghcr.io/scality/cloudserver:9.6.13
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec -i sheetdb-cloudserver node - <<'EOF'
+const { S3Client, CreateBucketCommand, PutBucketPolicyCommand } = require("@aws-sdk/client-s3");
+const s3 = new S3Client({
+  endpoint: "http://127.0.0.1:8000",
+  region: "us-east-1",
+  forcePathStyle: true,
+  maxAttempts: 10,
+  credentials: {
+    accessKeyId: process.env.SCALITY_ACCESS_KEY_ID,
+    secretAccessKey: process.env.SCALITY_SECRET_ACCESS_KEY,
+  },
+});
+const Bucket = "sheetdb-test";
+const Policy = JSON.stringify({
+  Version: "2012-10-17",
+  Statement: [
+    { Effect: "Allow", Principal: "*", Action: "s3:GetObject", Resource: `arn:aws:s3:::${Bucket}/*` },
+  ],
+});
+(async () => {
+  while (!(await fetch("http://127.0.0.1:8000").catch(() => null))) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await s3.send(new CreateBucketCommand({ Bucket }));
+  await s3.send(new PutBucketPolicyCommand({ Bucket, Policy }));
+})();
+EOF
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-cloudserver
+```
+
+- イメージは amd64 だけで配布されている。arm64 では Docker の amd64 エミュレーションを有効にするか、公式リポジトリの `Dockerfile` からビルドしたイメージを使い、`--platform` を外す。
+- CloudServer を選んだのは、署名の検証と、バケットポリシーによる匿名の読み取りの両方に対応しているため。ほかの候補では 5 件すべてを通せなかった（2026-12-31 に確認）。
+  - LocalStack: `2026.12.2` は認証トークンが無いと起動しない。トークンの要らない `4.14.0` は署名を検証せず、誤った鍵でも保存できてしまう。
+  - moto `5.2.7`: 署名の検証を有効にすると、匿名の GET が 500 になる。
+- エミュレーターでの成功は、実際の AWS S3 での動作を保証しない。
+
+**R2**: リポジトリのシークレットを登録し、ワークフロー `.github/workflows/s3-integration.yml` を手動で実行する。Actions の画面から実行するか、`gh workflow run s3-integration.yml -f target=r2` を使う。
+
+| シークレット | 値 |
+|---|---|
+| `R2_TEST_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com`（バケット名は含めない） |
+| `R2_TEST_BUCKET` | 匿名で読めるテスト専用のバケット |
+| `R2_TEST_REGION` | `auto` |
+| `R2_TEST_ACCESS_KEY_ID` | テスト専用バケットだけに「オブジェクトの読み取りと書き込み」を許可した R2 API トークンの値 |
+| `R2_TEST_SECRET_ACCESS_KEY` | 同上 |
+| `R2_TEST_PUBLIC_BASE_URL` | 配信 URL のベース（カスタムドメインか `r2.dev` の URL） |
+
+シークレットが 1 つでも空なら、テストの前に、足りない名前を表示して失敗する。
 
 ## 10. 今後の拡張候補
 
