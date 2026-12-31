@@ -1302,6 +1302,7 @@ export S3_TEST_BUCKET=sheetdb-test
 export S3_TEST_REGION=us-east-1
 export S3_TEST_ACCESS_KEY_ID=sheetdb-test
 export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
 
 docker run -d --rm --name sheetdb-minio -p 127.0.0.1:9000:9000 \
   -e MINIO_ROOT_USER="$S3_TEST_ACCESS_KEY_ID" \
@@ -1331,6 +1332,7 @@ export S3_TEST_BUCKET=sheetdb-test
 export S3_TEST_REGION=us-east-1
 export S3_TEST_ACCESS_KEY_ID=sheetdb-test
 export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
 
 docker run -d --rm --name sheetdb-cloudserver --platform linux/amd64 \
   -p 127.0.0.1:8000:8000 -e S3BACKEND=mem \
