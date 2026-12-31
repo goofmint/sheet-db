@@ -2,6 +2,7 @@ import type { SecretName } from "@sheetdb/shared";
 import { z } from "zod";
 import type { AnswerId } from "../options.ts";
 import type { SetupContext } from "../steps/step.ts";
+import { emptyAsUnset } from "./ask.ts";
 import { resolveAnswer } from "./resolve.ts";
 
 const secretSchema = z
@@ -11,11 +12,7 @@ const secretSchema = z
   .regex(/^\S*$/, "空白を含めることはできません");
 
 /** 空文字は「登録済みの値を変更しない」を表す。 */
-const keepableSecretSchema = z
-  .string()
-  .trim()
-  .transform((value) => value || undefined)
-  .pipe(secretSchema.optional());
+const keepableSecretSchema = emptyAsUnset(secretSchema);
 
 export interface SecretQuestion {
   /** Workers Secret の名前。 */

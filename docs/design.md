@@ -1102,12 +1102,12 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
-3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
+3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。どちらもバケット / エンドポイント / リージョン / 配信 URL のベース / 鍵を入力。リージョンは R2 なら `auto` を既定にし、配信 URL は R2 では必須、他は省略可）、または Google Drive（保存先フォルダは Web 画面で選択）。
 4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。続けて、Google Picker に渡すブラウザ API キー（`google_api_key`。`setDeveloperKey` 用）とプロジェクト番号（`google_project_number`。`setAppId` 用で、スコープ `drive.file` では必須）を入力。どちらもブラウザに公開される値なので `settings` に保存し、API キーは HTTP リファラー（Worker のホストと `https://docs.google.com/*`）で制限するよう案内する。
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。
-8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
+8. D1 マイグレーション、`settings` の D1 `configs` への書き込み、`wrangler secret put`、`wrangler deploy` を実行（§8.1.3）。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
 
@@ -1141,7 +1141,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
-- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`、`google_api_key`、`google_project_number`。
 - 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
 - このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
 
@@ -1152,6 +1152,10 @@ Google Drive プロバイダー（`google_drive`）の動作:
 - 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
 - 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。対話モードでは非表示で入力し、`--yes` では環境変数だけで受け取る（例: `SHEETDB_GOOGLE_CLIENT_SECRET`）。
 - 入力された Workers Secret の値は、Secret 名をキーにして `ctx.answers` に入れ（例: `ctx.answers.GOOGLE_CLIENT_SECRET`）、手順 8 で登録するまでメモリにだけ置く。`GOOGLE_CLIENT_ID` は秘匿情報ではないためフラグでも渡せるが、同じ方法で受け渡す。
+- 入力項目としての「R2 を使うか」（`--use-r2`）は案内と検証を切り替えるためだけのもので、保存しない。`--yes` で省略したら、エンドポイントのホスト名から判定する（エンドポイントも無ければ R2 とみなす）。
+- Google Drive を選んだら S3 の鍵は登録しない。既存の設定ファイルにある `s3_*` はそのまま残す。
+- 任意の文字列（`customDomain`、Auth0、メール、`public_url`、R2 以外の `s3_public_base_url`）は、空の回答で設定を消す。フラグでは空文字を渡す（環境変数の空文字は未指定とみなす）。
+- Auth0 はドメインと Client ID の両方を必要とし、ドメインを消したら Client ID も消す。`verify_user_emails` を true にするには `email_from` と `public_url` が必要（確認メールを送れないと、登録したユーザーがログインできなくなるため）。対話モードでは、どちらかが無ければ質問せず false にする。
 - 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
@@ -1165,9 +1169,13 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
    2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
    3. `wrangler d1 migrations apply DB --remote`。
-   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
-   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
-   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
+   4. `settings` を D1 `configs` に反映する。SQL を一時ファイルに書き、`wrangler d1 execute DB --remote --yes --file <一時ファイル>` で実行して、成否によらず削除する。サーバー側に書き込み API は設けない。
+      - 値は §8.3 の保存形式の文字列にして upsert する。`created_at` は維持し、`updated_at` は現在時刻にする。
+      - 設定ファイルを正とし、`settings` に書けるキー（§8.1.1）のうちファイルに無いものは削除する。それ以外のキー（`spreadsheet_id`、`google_refresh_token`、`google_drive_folder_id`、`setup_*` など）には触れない。
+      - 再実行時も毎回書き込む。セットアップ画面が Picker 用の値を使うため、ブラウザを開く前に済ませる。
+   5. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   6. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   7. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
 
 - D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
 - Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
@@ -1191,6 +1199,25 @@ CLI は次の 2 つのエンドポイントを使う。どちらもベースパ�
 - `GET /_sheetdb/setup/status`: `{"state", "spreadsheetId"?, "completedAt"?}` を返す。`state` は `pending` か `completed`、`completedAt` は `completed` のときだけ返す。日時はどちらも ISO 8601 文字列。
 - `completed` は、`spreadsheet_id` と `setup_completed_at` があり、トークンが削除済みであること。トークンは完了時にだけ削除するため、再発行後に放置して期限が切れた場合は `pending` のままになる。このとき、保存済みの設定による API の動作には影響しない。
 - 画面（`/setup` 以下）はベースパスの外に置き、`Cache-Control: no-store` と `Referrer-Policy: no-referrer` を付ける。ページの表示ではトークンを消費しない。
+
+#### Google OAuth
+
+- `/setup/oauth/start?token=...` は `access_type=offline`、`prompt=consent` で同意画面へリダイレクトする。リダイレクト URI は `https://<worker>/setup/oauth/callback`（画面を開いたオリジン）で、Google Cloud の OAuth クライアント（ウェブ アプリケーション）に登録しておく。
+- `state` は 32 バイトの乱数で、セットアップトークンと組にした SHA-256 だけを D1 に保存する。1 回使うか、`/setup/oauth/start` を開き直すか、トークンを再発行すると無効になる。
+- セットアップトークンを持たないブラウザからのコールバック（CSRF）を拒否するため、セットアップトークンを `HttpOnly`、`SameSite=Lax`、`Path=/setup` の Cookie（https では `Secure`）に入れ、`state` と合わせて確かめる。同じトークンを持つ別のブラウザは区別しない（トークンがあれば、自分でログインをやり直せるため）。トークンそのものは Google に送らない。
+- 認可コードは 1 回しか使えないため、交換に失敗しても再試行せず、ログインのやり直しを案内する。スコープ `drive.file` が許可されていない場合や、リフレッシュトークンが返らない場合も保存しない。
+- リフレッシュトークンはログインに成功した時点で上書きする。キャッシュ済みのアクセストークンは、リフレッシュトークンが変わると使われなくなる（§5.5）。再セットアップで別の Google アカウントを使うと、シートを選び終えるまで API がエラーになりうる。
+
+#### Google Picker
+
+- `/setup/picker` は `https://apis.google.com/js/api.js` から Picker を読み込む。スプレッドシートを選んで保存した後、`storage_provider` が `google_drive` なら `?target=folder` でフォルダを選ばせる。
+- Picker に渡すアクセストークンは、画面を開くたびにリフレッシュトークンから取得し直し、D1 や Cookie には保存しない。セットアップトークンの Cookie を持つブラウザにだけ返す。スコープは `drive.file` なので、このトークンで触れるのは利用者が選んだファイルに限られる。
+- Picker には次の 2 つの設定を必ず渡す。どちらも必須で、未設定なら Picker の画面に不足しているキー名を表示し、Google には問い合わせない。
+  - `google_api_key`: `setDeveloperKey` に渡すブラウザ用 API キー。OAuth クライアントと同じプロジェクトで作る。ブラウザに公開されるため、Google Cloud で Google Picker API と HTTP リファラーに制限しておく。Picker は `docs.google.com` の iframe で動くため、リファラーには Worker のホスト（`https://<worker>/*`）と `https://docs.google.com/*` の両方を含める。
+  - `google_project_number`: `setAppId` に渡す Google Cloud のプロジェクト番号（数字列）。スコープ `drive.file` では、これが無いと選んだファイルへの権限がアプリに付かない。
+- Google Cloud のプロジェクトで Google Picker API、Google Sheets API、Google Drive API（Google Drive に保存する場合）を有効にしておく。
+- `POST /setup/select` はフォーム形式で `token` と、`spreadsheetId` か `folderId` のどちらか一方を受け取る。リフレッシュトークンで実際に開けること（フォルダはファイルを追加できること）を確かめてから保存する。スプレッドシートを保存したら、以前の内容を返さないよう D1 のキャッシュをすべて破棄する。
+- CSP で、スクリプトは nonce 付きのものと Google の配信元に、画面の埋め込みは Google に限る。`Referrer-Policy` はこの画面だけ `strict-origin` とする。
 
 ### 8.3 設定（D1 `configs`）
 
@@ -1220,10 +1247,13 @@ CREATE TABLE configs (
 | `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
+| `google_api_key` | - | Google Picker に渡すブラウザ用 API キー（必須、§8.2） |
+| `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
+| `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
 | `setup_completed_at` | - | 最後にセットアップを完了した日時（Unix 秒） |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。

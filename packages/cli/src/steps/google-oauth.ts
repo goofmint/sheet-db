@@ -1,13 +1,11 @@
-import type { z } from "zod";
 import {
   googleApiKeySchema,
   googleProjectNumberSchema,
   type ConfigDraft,
 } from "../config/schema.ts";
-import type { AnswerId } from "../options.ts";
-import { resolveAnswer } from "../prompts/resolve.ts";
+import { askText } from "../prompts/ask.ts";
 import { resolveSecret } from "../prompts/secret.ts";
-import type { SetupContext, SetupStep } from "./step.ts";
+import type { SetupStep } from "./step.ts";
 
 type HostConfig = Pick<ConfigDraft, "customDomain" | "workerName">;
 
@@ -45,25 +43,6 @@ function guide(config: ConfigDraft): string {
 8. プロジェクトの「ダッシュボード」で、プロジェクト番号（数字だけの値。プロジェクト ID とは別）を控える`;
 }
 
-function askSetting(
-  ctx: SetupContext,
-  question: {
-    id: AnswerId;
-    message: string;
-    schema: z.ZodType<string>;
-    current: string | undefined;
-  },
-): Promise<string> {
-  const { id, message, schema, current } = question;
-  const initial = current === undefined ? {} : { initialValue: current };
-  return resolveAnswer(ctx, {
-    id,
-    schema,
-    ...initial,
-    ask: (validate) => ctx.prompter.text({ message, ...initial, validate }),
-  });
-}
-
 /**
  * Google OAuth クライアントの作成手順を示し、ID とシークレットを集める。
  * 値は `ctx.answers.GOOGLE_CLIENT_ID` / `ctx.answers.GOOGLE_CLIENT_SECRET` に入れ、
@@ -90,17 +69,17 @@ export const googleOAuthStep: SetupStep = {
     });
 
     const { settings } = ctx.config;
-    settings.google_api_key = await askSetting(ctx, {
+    settings.google_api_key = await askText(ctx, {
       id: "googleApiKey",
       message: "Google Picker 用のブラウザ API キー",
       schema: googleApiKeySchema,
-      current: settings.google_api_key,
+      initialValue: settings.google_api_key,
     });
-    settings.google_project_number = await askSetting(ctx, {
+    settings.google_project_number = await askText(ctx, {
       id: "googleProjectNumber",
       message: "Google Cloud のプロジェクト番号",
       schema: googleProjectNumberSchema,
-      current: settings.google_project_number,
+      initialValue: settings.google_project_number,
     });
   },
 };
