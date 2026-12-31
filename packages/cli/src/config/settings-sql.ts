@@ -2,7 +2,7 @@ import { settingsSchema, type SheetDbConfig } from "./schema.ts";
 
 type Settings = SheetDbConfig["settings"];
 
-/** SQL の文字列リテラルにする。 */
+/** SQL の文字列リテラルにする。NUL は表せないため、`settingsSchema` で拒否している。 */
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 /**
