@@ -1307,6 +1307,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 | `Relation` 型と `$relatedTo` | `$relatedTo` は 102（§4.3）、`AddRelation` / `RemoveRelation` は `/roles` を除き 119（§4.4） | [#192](https://github.com/goofmint/sheet-db/issues/192) |
 | 全文検索（`$text`） | 102（§4.3） | [#193](https://github.com/goofmint/sheet-db/issues/193) |
 | Push 通知と Installations | `/push` と `/installations` は 119（§4.2） | [#194](https://github.com/goofmint/sheet-db/issues/194) |
+| Auth0 以外の `authData` プロバイダー（Google / Apple / 匿名など） | `auth0` 以外は 252（§6.2） | [#199](https://github.com/goofmint/sheet-db/issues/199) |
 | `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離） | セルフホストの単一テナントのみ（§1、要件 §12 #12） | [#195](https://github.com/goofmint/sheet-db/issues/195) |
 
 初期リリースに残る次の制約も、第 2 フェーズで扱う。

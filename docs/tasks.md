@@ -150,6 +150,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 - [ ] `Relation` 型と `$relatedTo`: [#192](https://github.com/goofmint/sheet-db/issues/192)
 - [ ] 全文検索（`$text`）: [#193](https://github.com/goofmint/sheet-db/issues/193)
 - [ ] Push 通知と Installations: [#194](https://github.com/goofmint/sheet-db/issues/194)
+- [ ] Auth0 以外の `authData` プロバイダー（Google / Apple / 匿名など）: [#199](https://github.com/goofmint/sheet-db/issues/199)
 - [ ] `sheetdb.dev` でのホステッド提供（マルチテナント化）: [#195](https://github.com/goofmint/sheet-db/issues/195)
 - [ ] スプレッドシート切り替え時に古い内容がキャッシュに残る競合を防ぐ: [#196](https://github.com/goofmint/sheet-db/issues/196)
 - [ ] 大きなバッチが D1 のクエリ数の上限に達しないか確かめて対処する: [#197](https://github.com/goofmint/sheet-db/issues/197)
