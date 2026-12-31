@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { errorKindOf } from "../google/error-kind.ts";
 import { GoogleAuthError, type GoogleAuthErrorCode } from "../google/index.ts";
 import {
   createStorageProviderFromConfig,
@@ -373,6 +374,25 @@ describe("GoogleDriveStorageProvider.delete", () => {
     expect(error.code).toBe(code);
     expect(error.message).toContain(detail);
   });
+
+  it.each([
+    [429, "quota"],
+    [503, "unavailable"],
+    [undefined, "unavailable"],
+  ])(
+    "トークンエンドポイントの失敗 %s は %s に分類する",
+    async (status, kind) => {
+      const { storage, tokenProvider } = setup();
+      tokenProvider.getAccessToken.mockRejectedValue(
+        new GoogleAuthError("token_endpoint_unavailable", undefined, status),
+      );
+
+      const error = await catchError(storage.delete(KEY));
+
+      expect(error).toMatchObject({ code: "unavailable", status });
+      expect(errorKindOf(error)).toBe(kind);
+    },
+  );
 
   it("認証以外の想定外の例外はそのまま投げる", async () => {
     const { storage, tokenProvider } = setup();

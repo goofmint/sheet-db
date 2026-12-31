@@ -287,7 +287,7 @@ async function getAccessToken(provider: GoogleTokenProvider): Promise<string> {
           "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET",
         );
       default:
-        throw new StorageError("unavailable");
+        throw new StorageError("unavailable", undefined, error.status);
     }
   }
 }
