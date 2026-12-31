@@ -68,7 +68,8 @@ export function setSheetWriterDependencies(
 
 /**
  * 何も書かずに準備が済んだスプレッドシートに、書き込めることを確かめる。
- * 見出しのセルに同じ値を書くため、内容は変わらない。
+ * 見出しのセルに同じ値を書くため、見える内容は変わらない（数式で入力した見出しは文字列になる）。
+ * Drive API の `canEdit` は、保存先が S3 なら API を有効にしていないため使わない。
  */
 async function assertWritable(client: SheetsClient): Promise<void> {
   const { columns } = await readHeader(client, "_Users");
