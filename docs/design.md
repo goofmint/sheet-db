@@ -1298,7 +1298,18 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 ## 10. 今後の拡張候補
 
-- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
-- Cloud Functions 相当（Workers 上のフック）
-- LiveQuery 相当（Durable Objects + WebSocket）
-- `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）
+初期リリースには含めず、第 2 フェーズ以降で扱う。設計の論点と完了条件は各 Issue（ラベル `phase-2`）に記載し、着手するときに本書へ仕様を定める。
+
+| 候補 | 現在の挙動 | Issue |
+|---|---|---|
+| Cloud Code 相当（Workers 上の保存・削除のフックと Cloud Functions） | `/functions/*` と `/jobs/*` は 119（§4.2） | [#190](https://github.com/goofmint/sheet-db/issues/190) |
+| LiveQuery 相当（Durable Objects + WebSocket） | エンドポイントなし | [#191](https://github.com/goofmint/sheet-db/issues/191) |
+| `Relation` 型と `$relatedTo` | `$relatedTo` は 102（§4.3）、`AddRelation` / `RemoveRelation` は `/roles` を除き 119（§4.4） | [#192](https://github.com/goofmint/sheet-db/issues/192) |
+| 全文検索（`$text`） | 102（§4.3） | [#193](https://github.com/goofmint/sheet-db/issues/193) |
+| Push 通知と Installations | `/push` と `/installations` は 119（§4.2） | [#194](https://github.com/goofmint/sheet-db/issues/194) |
+| `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離） | セルフホストの単一テナントのみ（§1、要件 §12 #12） | [#195](https://github.com/goofmint/sheet-db/issues/195) |
+
+初期リリースに残る次の制約も、第 2 フェーズで扱う。
+
+- スプレッドシートの切り替え前に始まった取得が、切り替え後に古い内容をキャッシュへ保存することがある: [#196](https://github.com/goofmint/sheet-db/issues/196)
+- `/batch` の D1 クエリ数の合計が、Workers の 1 回の呼び出しあたりの上限に達する可能性がある（未検証）: [#197](https://github.com/goofmint/sheet-db/issues/197)
