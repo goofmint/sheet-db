@@ -33,7 +33,9 @@ import {
   errorResponse,
   handleValidation,
   objectNotFound,
+  operationForbidden,
 } from "../errors/index.ts";
+import { FILES_SHEET } from "../files/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { resolveSession } from "../middleware/session.ts";
 import { isValidObjectId } from "../parse/index.ts";
@@ -73,6 +75,16 @@ export function sheetNameOf(className: string): string {
   return className;
 }
 
+/** ファイルのメタ情報を読み取るためのクラス名。書き込みは `/files` で行う。 */
+const FILE_CLASS = "_File";
+
+/** 取得と検索の対象にするシート名を返す。使えないクラス名なら 103。 */
+function readableSheetOf(className: string): string {
+  if (className === FILE_CLASS) return FILES_SHEET;
+  assertSheetName(className);
+  return className;
+}
+
 /** カンマ区切りのフィールド名。空なら指定なしとして扱う。 */
 export const fieldListSchema = z
   .string()
@@ -89,7 +101,7 @@ export const fieldListSchema = z
 const ClassParamsSchema = z.object({
   className: z.string().openapi({
     description:
-      "クラス名（シート名）。`_User` と `_Role` は、`/users` と `/roles` と同じ処理になる",
+      "クラス名（シート名）。`_User` と `_Role` は、`/users` と `/roles` と同じ処理になる。`_File`（ファイルのメタ情報）は取得と検索だけに使える",
     example: "GameScore",
   }),
 });
@@ -300,7 +312,7 @@ const deleteObjectRoute = createRoute({
       description: "削除した。本文は空のオブジェクト",
       content: { "application/json": { schema: z.strictObject({}) } },
     },
-    400: errorResponse(103, 209),
+    400: errorResponse(103, 119, 209),
     403: errorResponse(119),
     404: errorResponse(101),
     500: errorResponse(1),
@@ -386,10 +398,18 @@ export async function findObjects(
 
 /**
  * `/classes` 配下のルート。`_User` と `_Role` へのリクエストは `createParseApi()` が
- * `/users` と `/roles` に振り分けるため、ここでは `_` 始まりのクラス名をすべて 103 にする。
+ * `/users` と `/roles` に振り分けるため、ここには届かない。`_File` は読み取り専用で、
+ * その他の `_` 始まりのクラス名は 103 にする。
  */
 export const classes = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
+});
+
+// 本文の検証より先に拒否するため、各ルートより前に登録する
+classes.on(["POST", "PUT", "DELETE"], `/classes/${FILE_CLASS}/*`, () => {
+  throw operationForbidden(
+    `${FILE_CLASS} is read-only. Use /files to upload or delete files.`,
+  );
 });
 
 classes.openapi(createObjectRoute, async (c) => {
@@ -481,21 +501,20 @@ classes.openapi(updateObjectRoute, async (c) => {
 
 classes.openapi(findObjectsRoute, async (c) => {
   const { className } = c.req.valid("param");
-  assertSheetName(className);
-  return c.json(await findObjects(c, className), 200);
+  return c.json(await findObjects(c, readableSheetOf(className)), 200);
 });
 
 classes.openapi(getObjectRoute, async (c) => {
   const { className, objectId } = c.req.valid("param");
   const { keys, excludeKeys, include = [] } = c.req.valid("query");
-  assertSheetName(className);
+  const sheetName = readableSheetOf(className);
   if (!isValidObjectId(objectId)) throw objectNotFound();
 
   // 無効なセッションでは、オブジェクトの有無にかかわらず 209 を返す
   const principal = await principalFromContext(c);
   const cacheCtx = cacheContextFromHono(c);
   const reader = createCacheReader(cacheCtx);
-  const row = await reader.getObject(className, objectId);
+  const row = await reader.getObject(sheetName, objectId);
   if (!row) throw objectNotFound();
 
   assertCan(splitAclColumns(fromCacheRow(row)).acl, "read", principal);

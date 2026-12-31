@@ -261,6 +261,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
 - `originalName`: アップロード時のファイル名。
 - `url`: ストレージ直結の配信 URL。
+- 既定 ACL: アップロードしたユーザーの read のみ（`_users_read` にその objectId）。マスターキーでアップロードした行は、どの主体にも権限を付けない。`default_acl` は使わない（§3.3）。
 
 ## 3. ACL
 
@@ -326,7 +327,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 3.3 新規オブジェクトの既定 ACL
 
-リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
+リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users`、`_Groups`、`_Files` の新規行には使わず、以下の細則のとおりとする。
 
 適用の細則:
 
@@ -336,6 +337,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
 - `_Users` の作成で `ACL` が送られた場合は、`{}` や本人の権限を外す指定であっても、本人の `read` / `write` を必ず加える（Parse Server 準拠）。本人以外は送られた内容だけを使い、public read は補わない。
 - `_Groups` にも `default_acl` を使わない。`POST /roles` は `ACL` を必須とし（Parse 準拠）、マスターキーで省略した場合だけ `{"*":{"read":true}}`（変更と削除はマスターキーのみ）とする。誰でも `users` を書き換えられるグループがあると、そのグループに与えた権限を誰でも得られるため。
+- `_Files` にも `default_acl` を使わない。public read にすると、`GET /classes/_File` で誰でも配信 URL の一覧を取得でき、ハッシュ名で URL を推測不能にした意味が無くなるため。update と delete は、API から更新・削除できない（§4.2）ので誰にも付けない。
 - `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
 
 ## 4. Parse 互換 API
@@ -419,7 +421,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
-- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
+- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。`_File` は、後述のとおり取得と検索だけを受け付ける。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
 
@@ -432,6 +434,13 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_User` の検索（`/users`）では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
 - SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
 - `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
+
+ファイルのメタ情報は、`_File` クラスとして `_Files` シート（§2.5）から読み取る。
+
+- `GET /classes/_File` と `GET /classes/_File/:objectId` は、一般のクラスの検索・単体取得と同じクエリと ACL で処理する。マスターキーは ACL をバイパスする。応答のフィールドは `_Files` のカラムと同じで、`storageKey` と `provider` も含む。
+- POST、PUT、DELETE は、マスターキー付きでも本文を検証せずに 119（HTTP 400）とする。アップロードと削除には `/files` を使う。
+- `include` とサブクエリの対象にはできない。
+- ファイルの本文は返さない。`url` はストレージ直結の配信 URL で、`GET /files/:fileName` は未定義のルート（119、HTTP 404）とする。
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
 
@@ -485,7 +494,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 削除 `DELETE /files/:fileName` は次のように処理する。処理の順序は §7 を参照。
 
 - 成功すると 200 で `{}` を返す。
-- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。`_Files` の行の ACL は使わない。
+- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。マスターキーは ACL をバイパスするため、`_Files` の行の ACL は関与しない。
 - `:fileName` は `_Files` の `name` と完全に一致するものだけを対象とする。該当する行が無ければ、101 ではなく 153（HTTP 400、`File not found.`）とする。Parse Server がファイルの削除の失敗をすべて 153 で返すのに合わせる。削除済みのファイルの再削除も同じ。
 - ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す（`file_delete_failed`、§10）。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
 - JavaScript SDK の形式（`POST` + 本文の `_method: "DELETE"`、§4.1）も受け付ける。`X-Parse-Application-Id` ヘッダーを付けた POST は、本文がファイルの内容になるためアップロードとして扱う。
@@ -1071,10 +1080,11 @@ R2 の設定:
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
-  - 行の ACL は `default_acl`（§3.3）とする。アップロードしたユーザーは記録しない。
+  - 行の ACL は、アップロードしたユーザーの read のみとする。マスターキーでのアップロードでは権限を付けず、マスターキーでのみ読める（§2.5、§3.3）。以前の版が `default_acl` で書いた行は変更しないので、一覧に出したくなければシートで `_public_read` を FALSE にする。
+  - 他のユーザーに URL を渡すには、`File` 型の値（`{"__type":"File","name","url"}`）をオブジェクトのフィールドに保存する。値は親オブジェクトの一部として返すため、親オブジェクトの ACL で守られ、`_Files` の ACL は関与しない。
   - ストレージ、`_Files` の順に書く。ストレージへの保存に失敗したら行を追加せず、途中まで保存されたファイルが残らないよう削除を試みる。
   - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
-- 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
+- 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得（`GET /classes/_File`、§4.2）にのみ効く。削除はマスターキー必須のため、ACL は関与しない。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
   - 保存先は現在の `storage_provider` ではなく、行の `provider` で選び、`storageKey` のファイルを削除する。保存先を切り替えた後も、以前のファイルを削除するには元の保存先の設定と Secret を残しておく。
   - ストレージ、`_Files` の順に消す。ストレージからの削除に失敗したら行を変更しない。行の空欄化に失敗したら、ファイルは消えて行だけが残る。`delete` は既に無いファイルも成功とするため、同じリクエストを再送すれば行を消せる。
@@ -1307,6 +1317,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
   - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
+  - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 
 ## 10. ログ
 

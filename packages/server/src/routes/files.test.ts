@@ -41,6 +41,18 @@ const master = { "X-Parse-Master-Key": MASTER_KEY };
 const COLUMNS = [...RESERVED_COLUMNS, ...Object.keys(DEFAULT_SHEETS._Files)];
 const CONTENT = new Uint8Array([0, 1, 2, 253, 254, 255]);
 const LIMIT = 10;
+/** どの主体にも権限が無い行の ACL カラム。 */
+const NO_ACL = {
+  _public_read: false,
+  _public_update: false,
+  _public_delete: false,
+  _users_read: "[]",
+  _users_update: "[]",
+  _users_delete: "[]",
+  _groups_read: "[]",
+  _groups_update: "[]",
+  _groups_delete: "[]",
+};
 const HASHED = /^[0-9a-f]{64}\.png$/;
 
 let storage: MemoryStorageProvider;
@@ -151,23 +163,19 @@ describe("POST /files/:fileName", () => {
         contentType: "image/png",
         storageKey: name,
         provider: "s3",
-        _public_read: true,
-        _public_update: true,
-        _public_delete: true,
+        ...NO_ACL,
       }),
     ]);
     expect(rows()[0]?.objectId).toMatch(/^[A-Za-z0-9]{10}$/);
   });
 
-  it("設定 default_acl と storage_provider を使う", async () => {
+  it("設定 storage_provider を記録し、default_acl は使わない", async () => {
     await setConfig(db, env, "default_acl", { "*": { read: true } });
     await setConfig(db, env, "storage_provider", "google_drive");
 
     await upload("a.png");
 
-    expect(rows()).toMatchObject([
-      { provider: "google_drive", _public_read: true, _public_delete: false },
-    ]);
+    expect(rows()).toMatchObject([{ provider: "google_drive", ...NO_ACL }]);
   });
 
   it("Content-Type が無ければ application/octet-stream とする", async () => {
@@ -360,7 +368,7 @@ describe("サイズの上限", () => {
 });
 
 describe("認証", () => {
-  it("有効なセッションで保存できる", async () => {
+  it("有効なセッションで保存でき、本人の read だけを付ける", async () => {
     const { token } = await createSession(db, {
       userObjectId: "alice00001",
       ttlSeconds: 60,
@@ -369,6 +377,9 @@ describe("認証", () => {
     expect(
       await upload("a.png", CONTENT, { "X-Parse-Session-Token": token }),
     ).toMatchObject({ status: 201 });
+    expect(rows()).toMatchObject([
+      { ...NO_ACL, _users_read: '["alice00001"]' },
+    ]);
   });
 
   it.each([
