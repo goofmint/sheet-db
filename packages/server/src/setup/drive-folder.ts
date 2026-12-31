@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { GoogleTokenProvider } from "../google/index.ts";
+import { discardBody } from "../storage/body.ts";
 
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -34,7 +35,7 @@ async function fetchFolder(accessToken: string, folderId: string) {
     );
     // 失敗の応答は状態コードだけで判定する。成功の本文が途中で切れたら、使えないフォルダと区別する
     if (!response.ok) {
-      await response.body?.cancel();
+      await discardBody(response);
       return { response };
     }
     const body: unknown = await response.json();

@@ -9,6 +9,17 @@ const folder = () =>
     capabilities: { canAddChildren: true },
   });
 
+/** 本文の途中で切断された応答 */
+const broken = (status: number) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new Error("切断"));
+      },
+    }),
+    { status },
+  );
+
 describe("isWritableFolder", () => {
   const fetchSpy = vi.spyOn(globalThis, "fetch");
   let generation: number;
@@ -53,20 +64,21 @@ describe("isWritableFolder", () => {
   });
 
   it("成功応答の本文を読み取れなければ、使えないフォルダとは扱わない", async () => {
-    fetchSpy.mockImplementation(() =>
-      Promise.resolve(
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.error(new Error("切断"));
-            },
-          }),
-        ),
-      ),
-    );
+    fetchSpy.mockImplementation(() => Promise.resolve(broken(200)));
 
     await expect(isWritableFolder(tokenProvider, "folder-1")).rejects.toThrow(
       DriveUnavailableError,
     );
+  });
+
+  it("失敗応答の本文が壊れていても、状態コードで判定する", async () => {
+    fetchSpy
+      .mockImplementationOnce(() => Promise.resolve(broken(401)))
+      .mockImplementationOnce(() => Promise.resolve(broken(404)));
+
+    await expect(isWritableFolder(tokenProvider, "folder-1")).resolves.toBe(
+      false,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });
