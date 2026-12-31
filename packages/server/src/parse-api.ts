@@ -80,7 +80,8 @@ export function createParseApi() {
   api.use(parseAuth);
   api.use(rateLimit);
   // SDK の `Parse.getServerHealth()` と `EventuallyQueue` は、ベースパス配下を呼ぶ。
-  // OpenAPI にはルート直下の `/health` だけを載せる
+  // OpenAPI のパスはベースパスを含まず、ルート直下の `/health` と同じキーになるため、
+  // 定義は `routes/health.ts` の 1 つだけにする
   api.get("/health", (c) => c.json({ status: "ok" }));
   api.route("/", unsupported);
   api.route("/", auth);
