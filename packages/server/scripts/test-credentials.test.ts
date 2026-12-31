@@ -4,6 +4,7 @@ import {
   createTestSpreadsheet,
   parseCallback,
   randomToken,
+  readClientCredentials,
 } from "./test-credentials.ts";
 
 describe("PKCE", () => {
@@ -18,6 +19,26 @@ describe("PKCE", () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(randomToken()).not.toBe(token);
   });
+});
+
+describe("readClientCredentials", () => {
+  const env = { GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "dummy" };
+
+  it("環境変数からクライアントの情報を読む", () => {
+    expect(readClientCredentials(env)).toEqual({
+      clientId: "client",
+      clientSecret: "dummy",
+    });
+  });
+
+  it.each([{ GOOGLE_CLIENT_ID: "" }, { GOOGLE_CLIENT_ID: undefined }])(
+    "無いか空なら、入力値を含めずにエラーにする (%#)",
+    (override) => {
+      const read = () => readClientCredentials({ ...env, ...override });
+      expect(read).toThrow("GOOGLE_CLIENT_ID");
+      expect(read).not.toThrow("dummy");
+    },
+  );
 });
 
 describe("parseCallback", () => {

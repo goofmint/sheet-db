@@ -19,6 +19,7 @@ import {
   createTestSpreadsheet,
   parseCallback,
   randomToken,
+  readClientCredentials,
 } from "./test-credentials.ts";
 
 const PORT = 8765;
@@ -59,13 +60,7 @@ function waitForCode(state, onListening) {
 }
 
 async function main() {
-  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } =
-    process.env;
-  if (!clientId || !clientSecret) {
-    throw new Error(
-      "環境変数 GOOGLE_CLIENT_ID と GOOGLE_CLIENT_SECRET を指定してください",
-    );
-  }
+  const { clientId, clientSecret } = readClientCredentials(process.env);
   if (!process.stdout.isTTY) {
     throw new Error(
       "秘匿情報をファイルやログに残さないため、端末で直接実行してください",

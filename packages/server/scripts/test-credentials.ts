@@ -24,6 +24,33 @@ export async function codeChallengeOf(verifier: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
+const clientEnvSchema = z.object({
+  GOOGLE_CLIENT_ID: z.string().min(1),
+  GOOGLE_CLIENT_SECRET: z.string().min(1),
+});
+
+/** OAuth クライアントの情報を環境変数から読む。エラーには入力値を含めない。 */
+export function readClientCredentials(
+  env: Readonly<Record<string, string | undefined>>,
+): { clientId: string; clientSecret: string } {
+  const { data } = clientEnvSchema.safeParse(env);
+  if (!data) {
+    throw new Error(
+      "環境変数 GOOGLE_CLIENT_ID と GOOGLE_CLIENT_SECRET を指定してください",
+    );
+  }
+  return {
+    clientId: data.GOOGLE_CLIENT_ID,
+    clientSecret: data.GOOGLE_CLIENT_SECRET,
+  };
+}
+
+/** 想定外の文字列を端末に出さないよう、OAuth エラーコードの形だけを通す。 */
+const oauthErrorSchema = z
+  .string()
+  .regex(/^[a-z_]{1,64}$/)
+  .catch("unknown_error");
+
 export type CallbackResult =
   | { type: "code"; code: string }
   /** Google が返したエラー。`access_denied` など */
@@ -47,11 +74,9 @@ export function parseCallback(
   }
   const code = url.searchParams.get("code");
   if (code) return { type: "code", code };
-  const error = url.searchParams.get("error") ?? "";
-  // 想定外の文字列を端末に出さないよう、OAuth エラーコードの形だけを通す
   return {
     type: "denied",
-    error: /^[a-z_]{1,64}$/.test(error) ? error : "unknown_error",
+    error: oauthErrorSchema.parse(url.searchParams.get("error")),
   };
 }
 
