@@ -168,6 +168,8 @@ printf 'X-Parse-Master-Key: %s\n' "$MASTER_KEY" |
 unset MASTER_KEY
 ```
 
+設定 `require_rest_api_key` を true にしている場合は、`-H "X-Parse-REST-API-Key: <REST API キー>"` も付ける。
+
 返された `token` を付けて `https://<ホスト名>/setup?token=<token>` をブラウザで開き、§2 の「Google 連携」の手順に従う。発行し直すと、以前のトークンは無効になる。
 
 ### 複数の環境を使う場合
@@ -354,10 +356,11 @@ pnpm --filter @sheetdb/server exec wrangler rollback <バージョン ID> --name
 
 Time Travel で、無料プランは 7 日、有料プランは 30 日以内の時点に戻せる。設定、セッション、メールトークン、キャッシュのすべてがその時点に戻り、それ以降の変更は失われる。ログアウトやパスワードの変更で失効したセッションと、使用済みのメールトークンも復活するため、API を止めた状態で復元し、それらを消してから再開する。
 
-1. API を止める。`APPLICATION_ID` を誰も知らない値に変えると、クライアントからの API とメール内のリンクがすべて拒否される。元の値は再開に使うため、手元にあることを先に確かめる。
+1. API を止める。`APPLICATION_ID` を一時的な値に変えると、クライアントからの API とメール内のリンクがすべて拒否される。元の値は再開に使うため、手元にあることを先に確かめる。一時的な値は手順 5 で使うことがあるので控え、ほかの人に知らせない。
 
    ```bash
-   openssl rand -hex 16 | pnpm --filter @sheetdb/server exec wrangler secret put APPLICATION_ID --name my-app
+   openssl rand -hex 16   # 表示された値を次のコマンドの入力欄に貼り付ける
+   pnpm --filter @sheetdb/server exec wrangler secret put APPLICATION_ID --name my-app
    ```
 
    クライアントから接続し、拒否されることを確かめてから次に進む。
@@ -381,13 +384,12 @@ Time Travel で、無料プランは 7 日、有料プランは 30 日以内の�
      "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; DELETE FROM cache_sheets"
    ```
 
-5. `APPLICATION_ID` を元の値に戻し、API を再開する。
+5. API を止めたまま、設定を直す。復元した時点より後に変えた設定（`require_rest_api_key` など）は古い値に戻っているため、SQL でもう一度変える（§3 の「設定値を変更する」）。Google 連携をやり直していた場合は、`<Application ID>` に手順 1 の一時的な値を使ってトークンを発行し、連携も行う（§3.5）。
+6. `APPLICATION_ID` を元の値に戻し、API を再開する。
 
    ```bash
    pnpm --filter @sheetdb/server exec wrangler secret put APPLICATION_ID --name my-app
    ```
-
-6. 復元した時点より後に変えた設定があれば、もう一度変える。Google 連携をやり直していた場合は、それも行う（§2）。
 
 ## 11. コミットしてはいけないもの
 
