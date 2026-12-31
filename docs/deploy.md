@@ -44,7 +44,7 @@ node packages/cli/dist/index.js init
 2. `packages/server/wrangler.toml` の `database_id` と `RATE_LIMITER` の `namespace_id` を書き換える。
 3. D1 のマイグレーションを適用する。
 4. `sheetdb.config.json` の `settings` を D1 の `configs` に書き込む。
-5. Secret を登録する。Application ID とマスターキーは、生成したときに一度だけ表示される。**再表示できないため、その場でパスワードマネージャーなどに保管する。**
+5. Secret を登録する。Application ID とマスターキーは、生成したときに表示される。**後から読み出せないため、その場でパスワードマネージャーなどに保管する。**
 6. Worker をデプロイする。
 
 結果は `sheetdb.config.json` に保存される。途中で失敗したら、原因を直して同じコマンドを再実行すると、済んだ作成を繰り返さずに続ける。
@@ -72,7 +72,7 @@ curl https://<ホスト名>/health
 
 ### Google 連携
 
-API を使うには、続けてブラウザで Google 連携を行う（設計 §8.2）。ワンタイムのセットアップトークンを付けた `https://<ホスト名>/setup?token=...` を開く。CLI がこの画面を開かずに終わったとき（終了時に「Google 連携はまだ行われていません。」と表示されたときや、`--yes` で実行したとき）は、§3.5 の `curl` でトークンを発行し、自分で開く。
+API を使うには、続けてブラウザで Google 連携を行う（設計 §8.2）。対話モードの CLI は、デプロイの後にワンタイムのセットアップトークンを発行し、`https://<ホスト名>/setup?token=...` をブラウザで開いて完了を待つ。ブラウザを開けないときは URL を表示する。`--yes` では開かないため、対話モードで `init` をもう一度実行するか、§3.5 の `curl` でトークンを発行して自分で開く。
 
 画面では次の順に進む。
 
@@ -81,7 +81,7 @@ API を使うには、続けてブラウザで Google 連携を行う（設計 �
 3. `_Users`、`_Groups`、`_Files` のシートが無ければ作られる。既にあれば、足りないカラムだけが追加される。
 4. セットアップトークンが失効し、完了が表示される。
 
-トークンの有効期間は 30 分。無効か期限切れの場合、`/setup` は 410 を返す。期限切れのときや連携をやり直すときも、§3.5 の `curl` でトークンを発行し直す。
+トークンの有効期間は 30 分。無効か期限切れの場合、`/setup` は 410 を返す。期限が切れたときや連携をやり直すときも、同じ方法でトークンを発行し直す。
 
 ## 3. 手動でデプロイする
 
@@ -168,7 +168,17 @@ printf 'X-Parse-Master-Key: %s\n' "$MASTER_KEY" |
 unset MASTER_KEY
 ```
 
-設定 `require_rest_api_key` を true にしている場合は、`-H "X-Parse-REST-API-Key: <REST API キー>"` も付ける。
+設定 `require_rest_api_key` を true にしている場合は、REST API キーも同じ方法で渡す。
+
+```bash
+read -rs MASTER_KEY
+read -rs REST_API_KEY
+printf 'X-Parse-Master-Key: %s\nX-Parse-REST-API-Key: %s\n' "$MASTER_KEY" "$REST_API_KEY" |
+  curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
+    -H "X-Parse-Application-Id: <Application ID>" \
+    -H @-
+unset MASTER_KEY REST_API_KEY
+```
 
 返された `token` を付けて `https://<ホスト名>/setup?token=<token>` をブラウザで開き、§2 の「Google 連携」の手順に従う。発行し直すと、以前のトークンは無効になる。
 
@@ -284,7 +294,7 @@ Workers の無料プランでは、アカウントで検証済みの宛先にし
 
 ## 8. ログ
 
-動作中のログは次のコマンドで見られる。
+ログは 1 件 1 行の JSON で出力される（項目とイベントは設計 §10）。動作中のログは次のコマンドで見られる。
 
 ```bash
 pnpm --filter @sheetdb/server exec wrangler tail my-app
@@ -303,7 +313,7 @@ pnpm install --frozen-lockfile
 
 その後、CLI か手動のどちらか、最初と同じ方法でデプロイする。
 
-- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。`settings` は毎回 D1 に書き込まれる。
+- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。`settings` は毎回 D1 に書き込まれる。Google 連携をやり直すかは、最後に尋ねられる。
 
   ```bash
   pnpm --filter @sheetdb/cli run build
@@ -377,11 +387,11 @@ Time Travel で、無料プランは 7 日、有料プランは 30 日以内の�
    pnpm --filter @sheetdb/server exec wrangler d1 migrations apply DB --remote
    ```
 
-4. セッション、メールトークン、古いキャッシュを消す。全員がログインし直すことになる。キャッシュは次の読み取りで取得し直される。
+4. セッション、メールトークン、古いキャッシュ、セットアップトークンを消す。全員がログインし直すことになる。キャッシュは次の読み取りで取得し直される。
 
    ```bash
    pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
-     "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; DELETE FROM cache_sheets"
+     "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; DELETE FROM cache_sheets; DELETE FROM configs WHERE key IN ('setup_token_hash', 'setup_token_expires_at', 'setup_oauth_state_hash')"
    ```
 
 5. API を止めたまま、設定を直す。復元した時点より後に変えた設定（`require_rest_api_key` など）は古い値に戻っているため、SQL でもう一度変える（§3 の「設定値を変更する」）。Google 連携をやり直していた場合は、`<Application ID>` に手順 1 の一時的な値を使ってトークンを発行し、連携も行う（§3.5）。
