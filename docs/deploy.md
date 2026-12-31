@@ -55,7 +55,8 @@ node packages/cli/dist/index.js init
 
 - 秘匿情報はフラグでは渡せない。環境変数だけで渡す。
 - `SHEETDB_MASTER_KEY` は必須（登録済みの場合を除く）。出力が CI のログに残るため、`--yes` ではマスターキーを生成しない。`openssl rand -hex 32` などで作り、保管してから渡す。
-- 初回は `SHEETDB_GOOGLE_CLIENT_ID` と `SHEETDB_GOOGLE_CLIENT_SECRET` も必須。
+- 初回は、プロジェクト名（`SHEETDB_PROJECT_NAME`）と Google の 4 つの値（`SHEETDB_GOOGLE_CLIENT_ID`、`SHEETDB_GOOGLE_CLIENT_SECRET`、`SHEETDB_GOOGLE_API_KEY`、`SHEETDB_GOOGLE_PROJECT_NUMBER`）も必須。
+- ファイルの保存先の既定は S3 互換ストレージ（`s3`）で、バケット、エンドポイント、鍵（`SHEETDB_S3_*`）が必須になる。R2 では配信 URL、R2 以外ではリージョンも要る。使わない場合は `SHEETDB_STORAGE_PROVIDER=google_drive` を指定する。
 - 既に `sheetdb.config.json` があるときは `--force` も付ける。
 - カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあると、**確認なしで置き換えられる**（§4）。
 
@@ -256,7 +257,7 @@ crons = ["*/5 * * * *"]
    | `email_from` | `noreply@example.com` | 登録したドメインのアドレス。表示名は付けない |
    | `app_name` | `My App` | 送信元の表示名と本文に使う名前 |
    | `public_url` | `https://api.example.com/parse` | メール内のリンクのベース。API のベースパスまで含める |
-   | `verify_user_emails` | `true` | サインアップ時にメール確認を求める場合だけ。上の 3 つを設定し、届くことを確かめてから true にする |
+   | `verify_user_emails` | `true` | ログインにメール確認を必須にする場合だけ。上の 3 つを設定し、届くことを確かめてから true にする |
 
 Workers の無料プランでは、アカウントで検証済みの宛先にしか送れない。一般の利用者に送るには Workers Paid プランが必要になる。
 
