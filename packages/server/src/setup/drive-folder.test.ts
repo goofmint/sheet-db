@@ -9,7 +9,7 @@ const folder = () =>
     capabilities: { canAddChildren: true },
   });
 
-describe("isWritableFolder の 401 の扱い", () => {
+describe("isWritableFolder", () => {
   const fetchSpy = vi.spyOn(globalThis, "fetch");
   let generation: number;
   const tokenProvider = {
@@ -50,5 +50,23 @@ describe("isWritableFolder の 401 の扱い", () => {
     );
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(tokenProvider.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("成功応答の本文を読み取れなければ、使えないフォルダとは扱わない", async () => {
+    fetchSpy.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error("切断"));
+            },
+          }),
+        ),
+      ),
+    );
+
+    await expect(isWritableFolder(tokenProvider, "folder-1")).rejects.toThrow(
+      DriveUnavailableError,
+    );
   });
 });

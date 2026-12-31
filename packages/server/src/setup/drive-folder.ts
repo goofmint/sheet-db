@@ -32,7 +32,12 @@ async function fetchFolder(accessToken: string, folderId: string) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
     );
-    const body: unknown = await response.json().catch(() => undefined);
+    // 失敗の応答は状態コードだけで判定する。成功の本文が途中で切れたら、使えないフォルダと区別する
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { response };
+    }
+    const body: unknown = await response.json();
     return { response, body };
   } catch {
     throw new DriveUnavailableError();
