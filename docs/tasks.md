@@ -141,7 +141,21 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 - [x] T10-2 レート制限（セッションまたは IP アドレス単位、設計 §4.6）を実装する
 - [ ] T10-3 README とセットアップガイド、Parse SDK からの移行ガイドを書く（`sheetdb.dev` のドキュメント原稿を兼ねる）
 - [x] T10-4 デプロイ手順（`docs/deploy.md`）と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する
-- [ ] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す
+- [x] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す
+
+## フェーズ 11（第 2 フェーズ候補）
+
+初期リリースには含めない（要件 §9、設計 §10）。論点と完了条件は各 Issue に記載する。
+
+- [ ] Cloud Code 相当（保存・削除のフックと Cloud Functions）: [#190](https://github.com/goofmint/sheet-db/issues/190)
+- [ ] LiveQuery 相当（Durable Objects + WebSocket）: [#191](https://github.com/goofmint/sheet-db/issues/191)
+- [ ] `Relation` 型と `$relatedTo`: [#192](https://github.com/goofmint/sheet-db/issues/192)
+- [ ] 全文検索（`$text`）: [#193](https://github.com/goofmint/sheet-db/issues/193)
+- [ ] Push 通知と Installations: [#194](https://github.com/goofmint/sheet-db/issues/194)
+- [ ] Auth0 以外の `authData` プロバイダー（Google / Apple / 匿名など）: [#199](https://github.com/goofmint/sheet-db/issues/199)
+- [ ] `sheetdb.dev` でのホステッド提供（マルチテナント化）: [#195](https://github.com/goofmint/sheet-db/issues/195)
+- [ ] スプレッドシート切り替え時に古い内容がキャッシュに残る競合を防ぐ: [#196](https://github.com/goofmint/sheet-db/issues/196)
+- [ ] 大きなバッチが D1 のクエリ数の上限に達しないか確かめて対処する: [#197](https://github.com/goofmint/sheet-db/issues/197)
 
 ## 依存関係の目安
 
@@ -152,7 +166,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
                          ├─▶ 7 ────┤
                          └─▶ 8 ◀───┘
 フェーズ 1 ─▶ 9（セットアップは Sheets 連携ができ次第、並行して進められる）
-全フェーズ ─▶ 10
+フェーズ 0〜9 ─▶ 10 ─▶ 11（初期リリース後）
 ```
 
 フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6、T9-11）はフェーズ 0 完了後すぐに着手できる。
