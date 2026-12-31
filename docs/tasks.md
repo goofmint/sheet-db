@@ -103,7 +103,7 @@
 - [x] T7-3 Google Drive プロバイダーを Drive API v3 で実装する（T1-1 のトークンを流用、`google_drive_folder_id` 配下に保存、「リンクを知る全員が閲覧可」の権限付与と `uc?id=` 形式の URL）
 - [x] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
 - [x] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
-- [ ] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得と削除に ACL が効くことをテストする
+- [x] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得（`GET /classes/_File`、読み取り専用）に ACL が効くことをテストする
 - [x] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
 - [ ] T7-8 S3 互換プロバイダーの結合テストを R2 / AWS S3 / MinIO に対して実行する（T7-2 の残り。接続先の用意が必要。実行方法は設計 §9）
 
@@ -124,7 +124,7 @@ CLI（`packages/cli`、設計 §8.1）:
 - [x] T9-3 Google OAuth クライアント ID / シークレットの入力と作成手順の表示を実装する（Application ID / マスターキーの自動生成と表示は、Secret を登録する T9-2 のデプロイのステップで行う）
 - [x] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する
 - [x] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
-- [ ] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
+- [x] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
 - [x] T9-11 `sheetdb.config.json` の `settings` を、`deploy` ステップで D1 `configs` に書き込む
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
@@ -136,7 +136,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
 ## フェーズ 10: 運用と公開
 
-- [ ] T10-1 構造化ログとエラーハンドリングを整備する（秘匿情報のマスク、Sheets API エラーの分類）
+- [x] T10-1 構造化ログとエラーハンドリングを整備する（秘匿情報のマスク、Sheets API エラーの分類）
 - [x] T10-2 レート制限（セッションまたは IP アドレス単位、設計 §4.6）を実装する
 - [ ] T10-3 README とセットアップガイド、Parse SDK からの移行ガイドを書く（`sheetdb.dev` のドキュメント原稿を兼ねる）
 - [ ] T10-4 デプロイ手順と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する

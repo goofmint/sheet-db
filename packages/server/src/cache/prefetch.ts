@@ -55,7 +55,7 @@ export async function prefetchExpiringSheets(
         started = await startSheetRefresh(ctx, cached);
       } catch (error) {
         // 1 枚の失敗で残りのシートを止めない
-        logRefreshFailure(error);
+        logRefreshFailure(error, cached.sheetName);
       }
     }
     (started ? result.started : result.skipped).push(cached.sheetName);

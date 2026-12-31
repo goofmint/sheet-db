@@ -20,6 +20,7 @@ import {
 import { createEmailToken } from "./email/index.ts";
 import type { Bindings } from "./env.ts";
 import worker from "./index.ts";
+import { logsOf } from "../test/logs.ts";
 
 const env: Bindings = {
   DB: testEnv.DB,
@@ -135,8 +136,14 @@ describe("scheduled", () => {
     await runScheduled();
 
     expect(await getCachedSheet(db, "Todo")).toBeDefined();
-    expect(log.mock.calls).toEqual([
-      ["キャッシュの再取得に失敗しました (ConfigError)"],
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_refresh_failed",
+        sheetName: "Todo",
+        errorName: "ConfigError",
+        message: expect.any(String) as string,
+      },
     ]);
   });
 
@@ -154,8 +161,13 @@ describe("scheduled", () => {
       sessions: ["active0001"],
       emailTokens: ["active0001"],
     });
-    expect(log.mock.calls).toEqual([
-      ["定期処理に失敗しました: キャッシュの先回り更新 (CacheStoreError)"],
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "scheduled_job_failed",
+        job: "prefetch_caches",
+        errorName: "CacheStoreError",
+      },
     ]);
   });
 });
