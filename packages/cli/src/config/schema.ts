@@ -56,7 +56,12 @@ export const cacheTtlSecondsSchema = z
   .min(TTL_MIN, CACHE_TTL_MESSAGE)
   .max(TTL_MAX, CACHE_TTL_MESSAGE);
 
-export const textSchema = z.string().trim().min(1, "空文字は指定できません");
+/** NUL は SQLite の文字列リテラルで表せず、D1 に書き込めないため拒否する。 */
+export const textSchema = z
+  .string()
+  .trim()
+  .min(1, "空文字は指定できません")
+  .refine((value) => !value.includes("\0"), "NUL 文字は指定できません");
 
 /** 認証情報やトークンが紛れ込まないよう、認証情報・クエリ・フラグメント付きの URL は拒否する。 */
 export const urlSchema = textSchema.refine((value) => {

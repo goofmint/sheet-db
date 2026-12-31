@@ -125,6 +125,7 @@ CLI（`packages/cli`、設計 §8.1）:
 - [x] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する
 - [x] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
 - [ ] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
+- [x] T9-11 `sheetdb.config.json` の `settings` を、`deploy` ステップで D1 `configs` に書き込む
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
@@ -153,4 +154,4 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 全フェーズ ─▶ 10
 ```
 
-フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6）はフェーズ 0 完了後すぐに着手できる。
+フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6、T9-11）はフェーズ 0 完了後すぐに着手できる。
