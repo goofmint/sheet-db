@@ -1,10 +1,5 @@
 import { PARSE_ERROR_CODES, type ResolvedConfig } from "@sheetdb/shared";
-import {
-  loadDefaultAcl,
-  mergeAclColumns,
-  resolveCreateAcl,
-} from "../acl/index.ts";
-import type { Db } from "../db/index.ts";
+import { aclToColumns, mergeAclColumns } from "../acl/index.ts";
 import { getSheetWriter, type SheetWriterClient } from "../do/index.ts";
 import type { Bindings } from "../env.ts";
 import {
@@ -29,6 +24,8 @@ export interface UploadInput extends FileBody {
   /** クライアントが指定したファイル名。 */
   fileName: string;
   contentType: string;
+  /** アップロードしたユーザーの objectId。マスターキーなら undefined。 */
+  ownerObjectId: string | undefined;
 }
 
 export interface UploadedFile extends StoredFile {
@@ -42,10 +39,9 @@ export interface UploadedFile extends StoredFile {
  * 保存か記録に失敗したら、もう一方を取り消して 130 を投げる。
  */
 export async function uploadFile(
-  db: Db,
   env: Bindings,
   config: ResolvedConfig,
-  { fileName, contentType, body, size }: UploadInput,
+  { fileName, contentType, body, size, ownerObjectId }: UploadInput,
 ): Promise<UploadedFile> {
   const originalName = sanitizeOriginalName(fileName);
   if (originalName === "") throw validationError("Invalid file name.");
@@ -53,15 +49,11 @@ export async function uploadFile(
 
   // 設定の誤りでファイルだけが残らないよう、保存の前に準備を済ませる
   const storage = getFileStorage(config, env);
-  const [defaultAcl, writer] = await Promise.all([
-    loadDefaultAcl(db, env),
-    getSheetWriter(env),
-  ]);
-  const acl = resolveCreateAcl({
-    bodyAcl: undefined,
-    sheetName: FILES_SHEET,
-    defaultAcl,
-  });
+  const writer = await getSheetWriter(env);
+  // 配信 URL の一覧を他人に見せないよう、`default_acl` は使わない（設計 §2.5）
+  const acl = aclToColumns(
+    ownerObjectId === undefined ? {} : { [ownerObjectId]: { read: true } },
+  );
   const objectId = generateObjectId();
   const name = await hashedFileName(objectId, fileName);
 
