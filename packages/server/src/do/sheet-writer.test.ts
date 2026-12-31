@@ -20,6 +20,7 @@ import { SheetsApiError } from "../sheets/index.ts";
 import type { CellValue } from "../sheets/values.ts";
 import {
   getSheetWriter,
+  prepareDefaultSheets,
   type RowWrite,
   setSheetWriterDependencies,
   type SheetWriterDependencies,
@@ -743,5 +744,24 @@ describe("設定", () => {
       error: { code: 1 },
     });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ConfigError"));
+  });
+});
+
+describe("prepareDefaultSheets", () => {
+  it("同時に呼ばれても、カラムを重複させない", async () => {
+    const fake = fakeClient();
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+    });
+    expect(
+      await Promise.all([
+        prepareDefaultSheets(env, "sheet-prepare"),
+        prepareDefaultSheets(env, "sheet-prepare"),
+      ]),
+    ).toEqual([{ ok: true }, { ok: true }]);
+
+    const columns = fake.cells("_Users")[0]!;
+    expect(new Set(columns).size).toBe(columns.length);
+    expect(fake.client.addSheet).toHaveBeenCalledTimes(3);
   });
 });
