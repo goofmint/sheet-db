@@ -157,27 +157,27 @@ Google Picker に渡す値（必須）:
 - **S3 互換ストレージ**（既定）: `s3_endpoint`、`s3_bucket`、`s3_region` と、Secret の `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`（§3.3）。R2 では `s3_public_base_url` も必須で、`s3_region` は `auto` にする（設計 §7）。
 - **Google Drive**: `storage_provider` を `google_drive` にする。保存先のフォルダは、この後の画面で選ぶ。
 
-続けて、セットアップトークンを発行する。マスターキーは、シェルの履歴とプロセス一覧に残らないよう、`read` で入力して標準入力から渡す。
+続けて、セットアップトークンを発行する。Application ID とマスターキーは、シェルの履歴とプロセス一覧に残らないよう、`read` で 1 つずつ入力して標準入力から渡す（入力は画面に表示されない）。
 
 ```bash
+read -rs APPLICATION_ID
 read -rs MASTER_KEY
-printf 'X-Parse-Master-Key: %s\n' "$MASTER_KEY" |
+printf 'X-Parse-Application-Id: %s\nX-Parse-Master-Key: %s\n' "$APPLICATION_ID" "$MASTER_KEY" |
   curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
-    -H "X-Parse-Application-Id: <Application ID>" \
     -H @-
-unset MASTER_KEY
+unset APPLICATION_ID MASTER_KEY
 ```
 
 設定 `require_rest_api_key` を true にしている場合は、REST API キーも同じ方法で渡す。
 
 ```bash
+read -rs APPLICATION_ID
 read -rs MASTER_KEY
 read -rs REST_API_KEY
-printf 'X-Parse-Master-Key: %s\nX-Parse-REST-API-Key: %s\n' "$MASTER_KEY" "$REST_API_KEY" |
+printf 'X-Parse-Application-Id: %s\nX-Parse-Master-Key: %s\nX-Parse-REST-API-Key: %s\n' "$APPLICATION_ID" "$MASTER_KEY" "$REST_API_KEY" |
   curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
-    -H "X-Parse-Application-Id: <Application ID>" \
     -H @-
-unset MASTER_KEY REST_API_KEY
+unset APPLICATION_ID MASTER_KEY REST_API_KEY
 ```
 
 返された `token` を付けて `https://<ホスト名>/setup?token=<token>` をブラウザで開き、§2 の「Google 連携」の手順に従う。発行し直すと、以前のトークンは無効になる。
