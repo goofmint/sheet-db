@@ -9,12 +9,13 @@ import {
   createDatabase,
   deployWorker,
   putSecret,
+  writeSettings,
 } from "../wrangler/commands.ts";
 import { updateWranglerConfig } from "../wrangler/config-file.ts";
 import type { SetupStep } from "./step.ts";
 
 /**
- * D1 の作成・マイグレーション・Secret の登録・デプロイを行う。
+ * D1 の作成・マイグレーション・設定の書き込み・Secret の登録・デプロイを行う。
  * 途中で失敗しても再実行で続きから進めるよう、外部の状態が変わるたびに設定を保存する。
  */
 export const deployStep: SetupStep = {
@@ -41,6 +42,8 @@ export const deployStep: SetupStep = {
 
     prompter.info("D1 のマイグレーションを適用しています。");
     await applyMigrations(wrangler);
+    prompter.info("設定を D1 に書き込んでいます。");
+    await writeSettings(wrangler, config.settings);
 
     ensureGeneratedSecrets(ctx);
     for (const name of SECRET_NAMES) {
