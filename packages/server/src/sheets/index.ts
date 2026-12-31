@@ -21,11 +21,11 @@ export {
   ensureDefaultSheets,
   type EnsureDefaultSheetsOptions,
   isDefaultSheet,
-  skipUnnamedData,
 } from "./default-sheets.ts";
 export { SheetsApiError, type SheetsApiErrorReason } from "./errors.ts";
 export {
   readHeader,
+  readHeaders,
   readSheet,
   type SheetHeader,
   type SheetRow,
@@ -41,4 +41,5 @@ export {
   createSheet,
   type CreateSheetOptions,
   inferColumnsFromValues,
+  isValidSheetName,
 } from "./schema-writer.ts";

@@ -1,4 +1,5 @@
 import {
+  CACHE_TTL_SECONDS_RANGE,
   STORAGE_PROVIDERS,
   type ConfigKey,
   type ConfigValueTypes,
@@ -31,7 +32,9 @@ const acl = z
 const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   spreadsheet_id: text,
   google_refresh_token: text,
-  cache_ttl_seconds: integer,
+  cache_ttl_seconds: integer.pipe(
+    z.int().min(CACHE_TTL_SECONDS_RANGE.min).max(CACHE_TTL_SECONDS_RANGE.max),
+  ),
   allow_create_sheet_via_api: boolean,
   allow_add_column_via_api: boolean,
   default_acl: acl,
@@ -48,9 +51,16 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   public_url: text,
   verify_user_emails: boolean,
   google_drive_folder_id: text,
+  google_api_key: text,
+  google_project_number: z.string().regex(/^\d+$/),
   require_rest_api_key: boolean,
+  rate_limit_enabled: boolean,
   auth0_domain: text,
   auth0_client_id: text,
+  setup_token_hash: text,
+  setup_token_expires_at: integer,
+  setup_oauth_state_hash: text,
+  setup_completed_at: integer,
 };
 
 /** 保存用の文字列（暗号化前・復号後）を型付きの値に変換する。 */

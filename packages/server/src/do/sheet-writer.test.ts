@@ -20,6 +20,7 @@ import { SheetsApiError } from "../sheets/index.ts";
 import type { CellValue } from "../sheets/values.ts";
 import {
   getSheetWriter,
+  prepareDefaultSheets,
   type RowWrite,
   setSheetWriterDependencies,
   type SheetWriterDependencies,
@@ -92,6 +93,61 @@ afterEach(() => {
 });
 
 describe("createRow", () => {
+  it("原子操作を、値の無いフィールドに適用して書く", async () => {
+    const { posts } = setup();
+    const writer = await getSheetWriter(env);
+
+    const write = await writer.createRow(
+      "Posts",
+      {
+        email: { __op: "Delete" },
+        score: { __op: "Increment", amount: 2.5 },
+        tags: { __op: "Add", objects: ["x", "x"] },
+        labels: { __op: "AddUnique", objects: ["y", "y"] },
+        missing: { __op: "Delete" },
+      },
+      ALLOW,
+    );
+
+    expect(write.values).toMatchObject({
+      score: 2.5,
+      tags: ["x", "x"],
+      labels: ["y"],
+    });
+    expect(write.values).not.toHaveProperty("email");
+    expect(write.columns).toEqual([...COLUMNS, "labels"]);
+    expect(posts()[1]?.[6]).toBe('{"type":"array"}');
+    expect(posts()[5]?.slice(3)).toEqual(["", 2.5, '["x","x"]', '["y"]']);
+  });
+
+  it("Increment は既定値に足さず、Delete には既定値を適用する", async () => {
+    const target = posts();
+    target.cells[1]![4] = '{"type":"number","default":5}';
+    setup(target);
+    const writer = await getSheetWriter(env);
+    const create = async (score: unknown) =>
+      (await writer.createRow("Posts", { score }, DENY)).values.score;
+
+    expect(await create({ __op: "Increment", amount: 1 })).toBe(1);
+    expect(await create({ __op: "Delete" })).toBe(5);
+  });
+
+  it.each([
+    [105, { createdAt: { __op: "Delete" } }],
+    [105, { objectId: { __op: "Increment", amount: 1 } }],
+    [111, { email: { __op: "Increment", amount: 1 } }],
+    [111, { score: { __op: "Add", objects: [1] } }],
+    [119, { likes: { __op: "AddRelation", objects: [] } }],
+    [142, { score: { __op: "Increment", amount: 11 } }],
+  ])("不正な原子操作は %i で、何も書かない: %j", async (code, values) => {
+    const { posts: cells } = setup();
+    const writer = await getSheetWriter(env);
+    await expect(
+      writer.createRow("Posts", values, ALLOW),
+    ).rejects.toMatchObject({ code });
+    expect(cells()).toEqual(posts().cells);
+  });
+
   it("最終行の次に書き、読み直したときと同じ形式の行を返す", async () => {
     const { posts, client } = setup();
     const writer = await getSheetWriter(env);
@@ -242,6 +298,26 @@ describe("createRow", () => {
 
     expect(write.columns).toEqual([...COLUMNS, "_public_read"]);
     expect(posts()[5]?.[6]).toBe(true);
+  });
+
+  it("新しいフィールドと無い予約カラムを、1 回の書き込みで追加する", async () => {
+    const { client, posts } = setup();
+    const writer = await getSheetWriter(env);
+    const values = { views: 3, _public_read: true };
+
+    await expect(writer.createRow("Posts", values, DENY)).rejects.toMatchObject(
+      { code: 119 },
+    );
+    expect(client.updateValues).not.toHaveBeenCalled();
+    client.getSheetValues.mockClear();
+
+    const write = await writer.createRow("Posts", values, ALLOW);
+
+    expect(write.columns).toEqual([...COLUMNS, "views", "_public_read"]);
+    expect(posts()[5]?.slice(6)).toEqual([3, true]);
+    // 行の読み込みと使用範囲の読み込み、見出しの書き込みと行の書き込み
+    expect(client.getSheetValues).toHaveBeenCalledTimes(2);
+    expect(client.updateValues).toHaveBeenCalledTimes(2);
   });
 
   it("見出しだけのシートでは 3 行目に書く", async () => {
@@ -411,6 +487,40 @@ describe("updateRow", () => {
     expect(posts()[2]?.[4]).toBe(5);
   });
 
+  it("型の無いカラムでも、有限でない結果は max の違反より先に 111 にする", async () => {
+    const target = posts();
+    target.cells[1]![4] = '{"max":10}';
+    target.cells[2]![4] = 1e308;
+    setup(target);
+    const writer = await getSheetWriter(env);
+    const increment = (amount: number) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { score: { __op: "Increment", amount } },
+        DENY,
+      );
+
+    await expect(increment(1e308)).rejects.toMatchObject({ code: 111 });
+    await expect(increment(1)).rejects.toMatchObject({ code: 142 });
+  });
+
+  it("同時の配列の操作をどちらも反映する", async () => {
+    const { posts } = setup();
+    const writer = await getSheetWriter(env);
+    const addUnique = (objects: string[]) =>
+      writer.updateRow(
+        "Posts",
+        ID1,
+        { tags: { __op: "AddUnique", objects } },
+        DENY,
+      );
+
+    await Promise.all([addUnique(["x", "y"]), addUnique(["y", "z"])]);
+
+    expect(posts()[2]?.[5]).toBe('["x","y","z"]');
+  });
+
   it("値を消し、復号できないセルも空にする", async () => {
     const { posts } = setup();
     const writer = await getSheetWriter(env);
@@ -437,10 +547,12 @@ describe("updateRow", () => {
   it("見出しの無い列のデータを、新しいカラムで上書きしない", async () => {
     const target = posts();
     target.cells[2]?.push("memo");
-    const { posts: cells } = setup(target);
+    const { client, posts: cells } = setup(target);
     const writer = await getSheetWriter(env);
 
     const updated = await writer.updateRow("Posts", ID1, { views: 1 }, ALLOW);
+    // 行の読み込みと、追加位置を決める読み込み
+    expect(client.getSheetValues).toHaveBeenCalledTimes(2);
     await writer.createRow("Posts", { views: 2 }, ALLOW);
 
     expect(updated.columns).toEqual([...COLUMNS, "", "views"]);
@@ -632,5 +744,24 @@ describe("設定", () => {
       error: { code: 1 },
     });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("ConfigError"));
+  });
+});
+
+describe("prepareDefaultSheets", () => {
+  it("同時に呼ばれても、カラムを重複させない", async () => {
+    const fake = fakeClient();
+    setSheetWriterDependencies({
+      createClient: () => Promise.resolve(fake.client),
+    });
+    expect(
+      await Promise.all([
+        prepareDefaultSheets(env, "sheet-prepare"),
+        prepareDefaultSheets(env, "sheet-prepare"),
+      ]),
+    ).toEqual([{ ok: true }, { ok: true }]);
+
+    const columns = fake.cells("_Users")[0]!;
+    expect(new Set(columns).size).toBe(columns.length);
+    expect(fake.client.addSheet).toHaveBeenCalledTimes(3);
   });
 });

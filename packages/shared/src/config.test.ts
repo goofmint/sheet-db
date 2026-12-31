@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  CACHE_TTL_SECONDS_RANGE,
   CONFIG_DEFAULTS,
   CONFIG_KEYS,
   SECRET_NAMES,
@@ -32,9 +33,16 @@ describe("設定の定数", () => {
       "public_url",
       "verify_user_emails",
       "google_drive_folder_id",
+      "google_api_key",
+      "google_project_number",
       "require_rest_api_key",
+      "rate_limit_enabled",
       "auth0_domain",
       "auth0_client_id",
+      "setup_token_hash",
+      "setup_token_expires_at",
+      "setup_oauth_state_hash",
+      "setup_completed_at",
     ]);
   });
 
@@ -50,7 +58,14 @@ describe("設定の定数", () => {
       storage_provider: "s3",
       verify_user_emails: false,
       require_rest_api_key: false,
+      rate_limit_enabled: true,
     });
+  });
+
+  it("cache_ttl_seconds の範囲は設計 §8.3 と一致し、既定値を含む", () => {
+    expect(CACHE_TTL_SECONDS_RANGE).toEqual({ min: 60, max: 86400 });
+    expect(CONFIG_DEFAULTS.cache_ttl_seconds).toBeGreaterThanOrEqual(60);
+    expect(CONFIG_DEFAULTS.cache_ttl_seconds).toBeLessThanOrEqual(86400);
   });
 
   it("設計 §8.3 の Secret 名と §7 の保存先に一致する", () => {

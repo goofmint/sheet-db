@@ -52,7 +52,7 @@ sheet-db/
 │  ├ server/               Worker 本体（Hono）
 │  │  ├ src/
 │  │  │  ├ routes/         Parse 互換エンドポイント
-│  │  │  ├ middleware/     認証・CORS
+│  │  │  ├ middleware/     認証・CORS・レート制限
 │  │  │  ├ errors/         Parse 形式のエラー、例外の変換、OpenAPI のエラースキーマ
 │  │  │  ├ acl/            ACL 評価・ACL ⇔ カラム変換
 │  │  │  ├ cache/          D1 キャッシュ、SWR
@@ -115,10 +115,10 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - **シート名**: 英字で始まる英数字とアンダースコア、100 文字以内。既定シートの準備など内部の処理だけが、先頭に `_` を 1 つ付けられる。違反は 103。同名の判定は、Google スプレッドシートに合わせて大文字小文字を区別しない。表記だけが違うシートが既にあるときの作成も 103 とする。
 - **カラム名**: 英字で始まる英数字とアンダースコア。API から予約カラムや `_` 始まりのカラムは追加できず、105 とする。この制約は新しく追加するカラムだけに適用し、手作業で作られた既存のカラム名（日本語など）はそのまま使える。
 - **シートの作成**: 上表の順に予約カラムを置き、その右に作成時のフィールドを並べる。予約カラムの 2 行目には §2.1.1 の固定メタデータを書く。`allow_create_sheet_via_api` が false なら 141。作成時のフィールドはシート作成の一部とみなし、`allow_add_column_via_api` は適用しない。
-- **カラムの追加**: 見出しの右端に追加し、既存のカラムとデータ行は変更しない。`allow_add_column_via_api` が false なら 119。追加するカラムが無ければ、設定にかかわらず成功とする。
+- **カラムの追加**: シート全体（見出し・メタデータ・データ行）で使われている最も右の列の、さらに右に追加し、既存のカラムとデータ行は変更しない。見出しより右にあるデータが、追加したカラムの値として読まれるのを防ぐため。間の列は名前の無い列として残す。計算結果が空の数式も使われているとみなす。確認のため、追加するときだけシート全体の読み込みが 1 回増える。`allow_add_column_via_api` が false なら 119。追加するカラムが無ければ、設定にかかわらず成功とする。
 - **型の推定**: 値が `null` のフィールドは型を決められないため、2 行目に `{}` を書く。
 - **途中で失敗したとき**: カラム名とメタデータは 1 リクエストで書き、片方だけが残らないようにする。作成しようとした名前のシートが既にあれば、完全に空（数式も無い）の場合だけ作成の続きとして見出しを書く。見出しがあれば変更せずに使い、データだけがあって見出しが無ければ 142 とする。
-- **直列化**: 追加位置は直前に読んだ見出しから決めるため、書き込みの直列化（§5.3）の中で、キャッシュではなくシートから見出しを読み直して行う。
+- **直列化**: 追加位置は直前に読んだ見出しとシート全体の使用範囲から決めるため、書き込みの直列化（§5.3）の中で、キャッシュではなくシートから見出しを読み直して行う。
 
 ### 2.1.1 カラムメタデータ（2 行目）
 
@@ -153,7 +153,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 | `_users_*` `_groups_*`（各 3 カラム） | `{"type":"array","default":[]}` |
 
 - ACL カラムの `default` は値がまったく無いときの安全側の値。新規行の既定 ACL（§3.3）は、検証より前に ACL 層が値として設定する。
-- メタデータ行自体の読み書きは `/schemas` エンドポイント（マスターキー必須）から行える。
+- メタデータ行の内容は `/schemas` エンドポイント（マスターキー必須、§4.2）で読める。変更はシート上で行う。API からの変更は未対応。
 
 ### 2.2 値のエンコード
 
@@ -189,7 +189,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 既定シート（§2.3〜§2.5）の定義と準備は `packages/server/src/sheets/default-sheets.ts` に集約し、次の取り決めに従う。
 
 - **カラムの順序**: 新しく作るシートは §2.1 の順に予約カラムを置き、その右に各節の表の順で固有カラムを並べる。カラムは名前で識別するため、既存のシートの順序は問わない。
-- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを右端に追加する。見出しより右にもデータがあれば、そのデータが追加したカラムの値として読まれないよう、さらに右に追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
+- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを §2.1 の「カラムの追加」に従って追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
 - **見出しの無い既存のシート**: 完全に空なら見出しを書き、データだけがあれば 142 とする（§2.1）。
 - **API の設定との関係**: `allow_create_sheet_via_api` と `allow_add_column_via_api` は適用しない。
 - **途中で失敗したとき**: 処理済みのシートは戻さずにエラーを返す。再実行すると不足分だけを補完し、揃っていれば何も書き込まない。
@@ -361,7 +361,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）を置く。いずれも認証・ヘッダー不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）、セットアップ画面の `/setup`（§8.2、トークンで保護）を置く。いずれもヘッダーは不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
 
 ### 4.2 エンドポイント
 
@@ -386,12 +386,16 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET, PUT, DELETE | `/roles/:objectId` | グループ操作 |
 | POST | `/files/:fileName` | アップロード。`{"name","url"}` を返す（`name` はハッシュ化後のファイル名、`url` はストレージ直結） |
 | DELETE | `/files/:fileName` | 削除（マスターキー必須、Parse 準拠）。`:fileName` はハッシュ化後のファイル名 |
+| POST | `/_sheetdb/setup/token` | セットアップトークンの発行（マスターキー必須、§8.2） |
+| GET | `/_sheetdb/setup/status` | セットアップの状態（マスターキー必須、§8.2） |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
 | GET | `/health` | ヘルスチェック（ベースパス外） |
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
-| GET | `/schemas`, `/schemas/:className` | ヘッダー行から推定したスキーマ（マスターキー必須） |
+| GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
+| POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
+| GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
@@ -411,12 +415,11 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_` 始まりのキーは、マスターキー付きでも 105 とする（ACL カラムや `_password_hash` を直接書けないようにするため）。権限は `ACL` で指定し、省略時は §3.3 の既定 ACL を適用する。§4.1 の `_ApplicationId` などは、ルートに届く前に取り除かれるので該当しない。
 - マスターキー付きで指定された `objectId` は、形式（10 文字の英数字）が不正なら 142（文字列でなければ 111）、同じシートで使用済みなら 142 とする。
 - シートが無ければ、書き込みと同じ直列化の中で作成する（§5.3）。`allow_create_sheet_via_api` が false なら 141。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
-- `_` 始まりのクラス名は `_User`（`_Users` シート）と `_Role`（`_Groups` シート）だけを受け付ける。`_Users` のようなシート名での指定も 103 とする。
+- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
 
@@ -426,7 +429,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - クラス名（103）、セッション（209）、クエリパラメータと `where`（102）の順に調べてから、キャッシュを検索する。同じパラメータの重複は、これらより先に 111 とする。
 - 使えるクラス名は単体取得と同じ。存在しないクラスは、エラーにせず空の結果（`count=1` なら `count: 0`）とする。不正な `where` は、クラスが無くても 102 とする。
 - 読み取り権限の無い行は、`results` にも `count` にも含めない。
-- `_User` の検索では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
+- `_User` の検索（`/users`）では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
 - SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
 - `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
 
@@ -449,7 +452,6 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `ACL` を送ると 9 カラムすべてを置き換える。変更に必要なのは更新権限だけとする（Parse 準拠）。省略時と `null` では変更しない。
 - 成功すると 200 で `{ updatedAt }` を返す。原子操作（`__op`）を指定したフィールドは、適用後の値も返す（Parse 準拠）。`Delete` したフィールドは含めない。読み取り権限が無くても、この値は返す。
 - 本文が `{}` なら `updatedAt` だけを更新する。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 削除 `DELETE /classes/:className/:objectId` は次のように処理する。
 
@@ -457,7 +459,6 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - 調べる順序とエラーは単体取得と同じで、権限は `delete` で判定する。権限の不足は 101 とし、行の有無を明かさない。読み取り権限の有無は問わない。
 - ACL はキャッシュの行で判定し（§5.3）、行の有無は書き込みの直列化の中でシートを読んで確かめ直す。キャッシュに残っていてもシートで空欄になっていれば 101 とするため、同時の DELETE で成功するのは 1 件だけになる。
 - 行の空欄化とキャッシュからの削除は `SheetWriter` が行う（§5.3）。ルートはキャッシュを変更しない。
-- `_User` と `_Role` は、`/users` と `/roles` の処理に接続する（T3-10）まで 103 とする。
 
 グループの `/roles` は、`_Groups` シートに対して次のように処理する。
 
@@ -480,6 +481,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
 - 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
 - ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+
+削除 `DELETE /files/:fileName` は次のように処理する。処理の順序は §7 を参照。
+
+- 成功すると 200 で `{}` を返す。
+- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。`_Files` の行の ACL は使わない。
+- `:fileName` は `_Files` の `name` と完全に一致するものだけを対象とする。該当する行が無ければ、101 ではなく 153（HTTP 400、`File not found.`）とする。Parse Server がファイルの削除の失敗をすべて 153 で返すのに合わせる。削除済みのファイルの再削除も同じ。
+- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
+- JavaScript SDK の形式（`POST` + 本文の `_method: "DELETE"`、§4.1）も受け付ける。`X-Parse-Application-Id` ヘッダーを付けた POST は、本文がファイルの内容になるためアップロードとして扱う。
 
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
 
@@ -525,6 +534,17 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `transaction: true`: 119。シートへの複数の書き込みは、まとめて取り消せないため。
   - `requests` や要素の形式の誤り: §4.5 の入力検証と同じ 111 / 142。
 
+Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の将来のパスと衝突しないよう `/_sheetdb/` 以下に置く。
+
+- `POST /_sheetdb/cache/invalidate`: キャッシュを破棄し、`{"invalidated": ["<シート名>", ...]}` を返す。シートを手作業で編集し、TTL を待たずに反映したいときに使う。
+  - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。`Content-Type: application/json` を付けて本文を空にした場合も、不正な JSON として 142（HTTP 400）になる。
+  - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
+  - 行を削除し、`cache_sheets` は「未取得」（`fetched_at` が 0、§5.3）に戻す。期限切れにするのとは異なり、次の読み取りは古い内容を返さずにシートからの取得を待つ。
+  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
+  - 無効化の前に始まっていた取得は、行単位の更新と競合した場合（§5.3）と同じく期限切れとして保存し、次の読み取りで再取得する。判定のため `last_write_at` を無効化の 1 秒前まで進める。無効化の時刻としないのは、同じ秒に始まる取り直しまで期限切れにしないため。
+  - 既知の制約: 無効化と同じ秒に始まっていた取得と、初めてのシートの取得は、期限内として保存されることがある。同時に処理中の読み取りは、対象が見つからない応答や内部エラー（1）になることがある。いずれも、もう一度実行すれば解消する。
+- `GET /_sheetdb/cache/status`: `{"results": [{"sheetName", "fetchedAt", "expiresAt", "rowCount", "refreshing"}]}` をシート名の順に返す。期限切れのシートも含む。日時は ISO 8601 文字列、`rowCount` は最終行番号（§5.1 の `row_count`）、`refreshing` は再取得中か（開始から 2 分を過ぎたものは中断とみなし false）。
+
 API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエストのたびに生成する。
 
 - `/openapi.json` には実装済みのルートだけを載せる。パスはベースパスを含まず、`servers` に設定 `public_url` を入れる。未設定なら、同じホストのベースパス（`/parse`）とする。`/health` の `servers` は `/` とする。
@@ -534,7 +554,41 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 公開するのは API の仕様だけで、App ID やキー、スプレッドシートの内容は含めない。
 
 `/classes/_User`、`/classes/_Role` へのアクセスは `/users`、`/roles` と同じ処理にルーティングする。
+
+- `packages/server/src/parse-api.ts` で、ルートを選ぶ前にパスの `/classes/_User` と `/classes/_Role` を `/users` と `/roles` に読み替える。リダイレクトはしない。入力の検証、権限、応答、エラーは、すべて読み替えた先と同じになる。
+- `POST` の `Location` も、`<ベースパス>/users/<objectId>` と `<ベースパス>/roles/<objectId>` になる。`GET /classes/_User/me` は `/users/me` と同じ応答を返す。
+- `/users` と `/roles` の作成・更新でも、`objectId`、`createdAt`、`updatedAt`、`ACL` に原子操作（`__op`）を指定すると 105 とする（§4.4）。
+
+`/schemas` は、シートの 1 行目と 2 行目から Parse 形式のスキーマを作る。すべてマスターキー必須で、無ければシートを読まずに 403（119）とする。
+
+```json
+{
+  "className": "GameScore",
+  "fields": {
+    "objectId": {"type": "String"},
+    "createdAt": {"type": "Date"},
+    "updatedAt": {"type": "Date"},
+    "ACL": {"type": "ACL"},
+    "score": {"type": "Number", "required": true, "defaultValue": 0}
+  }
+}
+```
+
+- `GET /schemas` は `{"results": [...]}` をシートの並び順で、`GET /schemas/:className` は 1 件をそのまま返す。
+- **対象**: `_Users`（`_User` として）、`_Groups`（`_Role` として）と、§2.1 のシート名の制約を満たすシート。`_Files` などその他の `_` 始まりのシート、クラス名に使えない名前のシート、グラフだけのシートは一覧に含めない。
+- **フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL` は、シートの内容にかかわらず常に上の型で返す。ACL の 9 カラムや `_password_hash` など、`_` 始まりのカラムは返さない。`_Role` の `groups` カラムは、`/roles` と同じく `roles` として返す。
+- **型**: §2.1.1 の `type` を `String` / `Number` / `Boolean` / `Date` / `Array` / `Object` / `Pointer` / `File` / `GeoPoint` にする。メタデータに型の無いカラムでは `type` を省略する。参照先クラスはメタデータに無いため、`Pointer` に `targetClass` は付けない。
+- **制約**: `required` は true のときだけ、`defaultValue` は `null` 以外の `default` があるときだけ付ける。`unique`、`min`、`max`、`format` は Parse のスキーマに無いため返さない。`classLevelPermissions` も、権限を行単位の ACL だけで管理するため返さない。
+- **読み取り**: 2 行目は D1 にキャッシュしていないため、常にシートを読む。シート数によらず、一覧の取得とまとめ読み（`values:batchGet`、40 シートごとに 1 回）だけで済ませる。
+- **エラー**: 使えないクラス名は 103、シートの無いクラスは 101（404）。カラム名の重複やメタデータの不備は、シート名とカラム名を示して 142 とする。一覧では 1 シートでも不備があれば全体を 142 とし、部分的な結果は返さない。
+- **変更**: `/schemas/:className` への `POST` / `PUT` / `DELETE` は未対応で、119 とする。
+
 `/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
+
+- `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
+- HTTP ステータスは 400、メッセージは `<機能名> is not supported by SheetDB` とする。機能名は固定で、リクエストの内容は含めない。
+- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと下位のパス（`/push` を除く）も、実際には同じエラーで拒否する。
+- §4.1 のヘッダーの検証を先に行う。App ID やマスターキーが一致しなければ 403。
 
 ### 4.3 クエリ
 
@@ -558,7 +612,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - **フィールド**: `objectId` / `createdAt` / `updatedAt` は `cache_rows` の専用列、それ以外は `data` の JSON パスに対応させる。`a.b` はオブジェクトの中を指す（配列の添字や、配列の要素の中は指せない）。`_` 始まりの名前は、マスターキーの有無にかかわらず 102 とする。`_password_hash` を条件にすると、一致の有無から値を推測できるため。
 - **SQL**: 値はすべてバインドする。JSON パスは、引用を壊す文字（`"`、`\`、制御文字）を拒否したうえで SQL に埋め込む。D1 のバインド変数は 1 文あたり 100 個までなので、`$in` / `$nin` の値は型の種類ごとに 1 つの JSON 配列にまとめ、個数にかかわらずバインド変数を 1 つしか使わない。その種類の値が 1 個だけなら、等価比較と同じく `= ?` で渡す（`Pointer` は常に JSON 配列）。
 - **条件の数**: 演算子と論理演算子（とその分岐）を合わせて 50 個、バインドする値は 80 個までとし、超えたら 102 とする。D1 の式の深さ（100）とバインド変数の上限に、ACL などの条件を加えても収めるため。
-- **比較できる値**: 文字列・数値・真偽値・`null`・`Date`・`Pointer`。配列・オブジェクト・`File`・`GeoPoint` との等価比較は 102 とする。`$lt` などの大小比較は文字列・数値・`Date` だけを受け付ける。
+- **比較できる値**: 文字列・数値・真偽値・`null`・`Date`・`Pointer`。配列・オブジェクト・`File`・`GeoPoint` との等価比較は 102 とする。`$lt` などの大小比較は文字列・数値・`Date` だけを受け付ける。`File` は `{"photo.name": "<ハッシュ名>"}` のように `name` を指すか、`$exists` で絞り込む。
 - **型**: 型が違う値は一致しない（`1` と `"1"`、`1` と `true`）。大小比較も同じ型の値だけを対象にする。文字列は大文字小文字を区別し、コードポイント順で比べる。`createdAt` / `updatedAt` には `Date` と ISO 8601 文字列のどちらも使える。
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
@@ -605,7 +659,26 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 
 ### 4.4 原子操作
 
-`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。
+`Increment`、`Add`、`AddUnique`、`Remove`、`Delete` に対応。Durable Object 内で「最新行を読む → 演算 → 書き戻す」を直列に行う。`AddRelation` / `RemoveRelation` は未対応。演算は `packages/server/src/do/operations.ts` に集約する。
+
+| 操作 | 値がある場合 | 値が無い場合（作成時、空セル、無いカラム） |
+|---|---|---|
+| `{"__op":"Increment","amount":数値}` | `amount` を足す。数値でなければ 111 | `amount` |
+| `{"__op":"Add","objects":[…]}` | すべて末尾に加える。配列でなければ 111 | `objects` |
+| `{"__op":"AddUnique","objects":[…]}` | 等しい要素が無いものだけを末尾に加える。配列でなければ 111 | 重複を除いた `objects` |
+| `{"__op":"Remove","objects":[…]}` | 等しい要素をすべて除く。配列でなければ 111 | `[]` |
+| `{"__op":"Delete"}` | セルを空にする | 何もしない（無いカラムは追加しない） |
+
+- **検証**: 適用後の値を、通常の値と同じくメタデータで検証する。`string` のカラムへの `Increment` や、配列でないカラムへの配列の操作は、値が無くても 111。`min` / `max` / `unique` の違反と、`required` のカラムの `Delete` は 142。1 つでも誤りがあれば、他のフィールドも書かない。
+- **作成時**: `Increment` は `default` に足さず、`amount` を値とする。`Delete` は値の指定が無いものとして扱い、`default` があれば適用する。
+- **数値の精度**: `amount` は小数や負数でもよい。計算は IEEE 754 の倍精度で行い、丸めない（`0.1` に `0.2` を足すと `0.30000000000000004`）。整数が正確なのは ±(2^53 − 1) まで。金額などは最小単位の整数で持つ。結果が有限の数値でなければ、`type` の有無や `min` / `max` にかかわらず 111。
+- **要素の比較**: 保存形式に揃えた JSON の値で比べる。オブジェクトはキーの順序を無視し、配列は順序も比べる。`1` と `"1"` は区別する。`Pointer` は `className` と `objectId`、`Date` は UTC の日時で比べる。`AddUnique` は、既にある要素同士の重複は除かない。
+- **復号できないセル**: `Delete` は受け付け、ほかの操作は 111 とする。
+- **形式の誤り**: `amount` や `objects` の欠落と型の誤り、文字列でない `__op` は 111。
+- **入れ子**: 操作を指定できるのは最上位のフィールドだけとする。オブジェクトや配列の中、`objects` の要素に `__op` キーがあれば、データとして保存せずに 111 とする。値を使わずに無視する `createdAt` と `updatedAt` の中は調べない。
+- **予約フィールド**: `objectId`、`createdAt`、`updatedAt`、`ACL`、`_` 始まりのキーへの操作は 105。
+- **未対応の操作**: `AddRelation`、`RemoveRelation`、`Batch` などは 119（§4.5）。
+- 応答に含める値は §4.2 を参照。
 
 ### 4.5 エラーコード（抜粋）
 
@@ -622,10 +695,12 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 125 | メールアドレスの形式が不正 |
 | 129 / 130 | ファイルが上限サイズを超過 / ファイルの保存に失敗 |
 | 141 | 設定によりシート作成が禁止されている |
+| 153 | 削除するファイルが無い / ファイルの削除に失敗 |
 | 200 / 201 | username / password 未指定 |
 | 204 / 205 | email 未指定 / email に該当するユーザーなし |
 | 202 / 203 | username / email 重複 |
 | 206 / 209 | セッション未指定 / 無効 |
+| 155 | リクエスト数の上限超過（§4.6） |
 | 252 | 未対応の認証方式（§6.2） |
 
 #### HTTP ステータス
@@ -636,6 +711,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 |---|---|
 | 1 | 500 |
 | 101 | 404 |
+| 155 | 429 |
 | その他 | 400 |
 
 コードを変えずに HTTP ステータスだけを変える例外は次のとおり。
@@ -650,6 +726,27 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 - 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
 - 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する。
+
+### 4.6 レート制限
+
+Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
+
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。リポジトリの値は仮のもので、`sheetdb init` が Worker 名から決めた値に書き換える（§8.1.3）。`init` を使わずにデプロイする場合は手で変える。
+- `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
+- 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
+- セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
+- `CF-Connecting-IP` が無い環境（ローカルなど）では、IP アドレスで数えるリクエスト全体で 1 つのキーを共有する。
+- マスターキーのリクエストは対象外とする。
+- 適用範囲は、Parse 共通ミドルウェア（§4.1）を通過したすべてのリクエストと、ベースパス外のセットアップ画面（`/setup` と `/setup/*`。Google OAuth のコールバックを含む）。未定義のルートも含む。セットアップ画面はトークンの有効性によらず IP アドレスで数え、カウンターを API と共有し、超過時は 429 の HTML を返す。`/_sheetdb/setup/*` はマスターキー必須なので、正しいマスターキーが付いていれば数えない。App ID やキーの検証で拒否したリクエスト、CORS のプリフライト、ベースパス外の `/health`・`/docs`・`/openapi.json`、メールのリンク先（`/apps/:appId/*`）は数えない。
+- バッチ（`/batch`）は、本体と各要素をそれぞれ 1 リクエストとして、バッチの送信元と同じキーで数える。途中で上限に達したら、残りの要素の結果が 155 のエラーになる。
+- 上限を超えたら、ルートを実行せずに HTTP 429、`{"code":155,"error":"Too many requests"}` と `Retry-After: 60` を返す。ブラウザーから読めるよう、CORS で `Retry-After` を公開する。OpenAPI の 429 は、文書の生成時（`packages/server/src/openapi.ts`）に対象の全ルートへ足すため、ルートごとには書かない。
+- 設定 `rate_limit_enabled`（既定 true）を false にすると、デプロイせずに無効化できる。バインディングが無い環境（テストなど）でも何もしない。
+
+制約:
+
+- カウンターは Cloudflare の拠点ごとに独立し、結果整合で更新される。厳密な上限ではなく、過剰な利用を抑えるための目安とする。
+- IP アドレスで数えるリクエストは、同じ IP アドレスを共有するクライアント（NAT やモバイル回線など）で上限も共有する。
+- IP アドレスを変えながら送る分散した攻撃は防げない。対策が必要なら、Cloudflare の WAF（Rate Limiting Rules）を併用する。
 
 ## 5. キャッシュ
 
@@ -715,7 +812,7 @@ CREATE INDEX cache_rows_sheet_updated ON cache_rows (sheet_name, updated_at);
 3. あれば `cache_rows` から応答する。`expires_at` を過ぎていれば `ctx.waitUntil` で再取得をバックグラウンド実行する（`refresh_started_at` で多重実行を抑止）。
 4. 任意で Cron Trigger（例: 5 分おき）が期限間近のシートを先回りで更新し、リクエスト時の再取得を減らす（後述）。
 
-TTL は設定 `cache_ttl_seconds`（既定 1800）。
+TTL は設定 `cache_ttl_seconds`（既定 1800、範囲は §8.3）。取り込みのたびに読み出すため、変更は次の取り込みから反映され、保存済みの `expires_at` は変わらない。すぐに反映するにはキャッシュを無効化する（§4.2）。
 
 読み取りは `packages/server/src/cache/read.ts` に集約し、次の取り決めに従う。
 
@@ -755,8 +852,8 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。呼び出し側が `uniqueColumns` で指定したカラムは、メタデータに `unique` が無くても検査する（`_Groups.name` で使う）。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
-- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。値が無いカラムへの `Increment` は `amount`、`Add` / `AddUnique` / `Remove` は空の配列に適用する。型が合わない値や復号できないセルへの操作は 111、未対応の操作は 119。存在しないカラムへの `Delete` は何もしない。
-- **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
+- **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。操作ごとの結果とエラーは §4.4 を参照。
+- **カラムの追加**: 追加位置は §2.1 に従う。読み込みと書き込みを 1 回ずつで済ませるため、新しいフィールドと不足している予約カラムはまとめて追加する。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
 - **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
@@ -955,6 +1052,22 @@ CREATE TABLE email_tokens (
 - `s3`: S3 互換 API。Cloudflare R2（`https://<account>.r2.cloudflarestorage.com`）、AWS S3、MinIO などに同じコードで接続する。R2 専用バインディングは使わない。署名は `aws4fetch`。設定 `s3_endpoint` / `s3_bucket` / `s3_region`、Secret `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`。
 - `google_drive`: Drive API v3。セットアップで取得した Google リフレッシュトークンを流用する（スコープ `drive.file` はアプリが作成したファイルへのアクセスを含む）。設定 `google_drive_folder_id` のフォルダ配下に保存する。
 
+S3 互換プロバイダー（`s3`）の動作:
+
+- バケットはパス形式（`{s3_endpoint}/{s3_bucket}/{key}`）で指定する。仮想ホスト形式には対応しない。
+- 本文は Worker のメモリに溜めずに転送する。SigV4 のペイロードハッシュは `UNSIGNED-PAYLOAD` とし、`Content-Length` を付けるためストリームは `FixedLengthStream` に通す。`size` と実際の長さが違えば `size_mismatch` で中断し、ファイルは保存されない。`size` が 0 のストリームは、終端を確かめてから送る。
+- ストリームは読み直せないため、失敗しても自動では再試行しない。リダイレクトにも従わない。
+- `key` はハッシュ名の形式だけを受け付ける（`invalid_key`）。3xx / 4xx は `request_rejected`、429 / 5xx は `unavailable`、通信エラーは `network_error`。
+- 削除で 404 が返ったら、応答のコードが `NoSuchKey` の場合だけ成功とする。バケット名や接続先の誤りによる 404 は `request_rejected` にする。
+- 配信 URL は `s3_public_base_url` + `/` + キー。未設定なら `{s3_endpoint}/{s3_bucket}/{key}` とする（匿名で読める AWS S3 / MinIO のバケット向け）。
+- バケットの公開設定は行わない。匿名の読み取り（`s3:GetObject`）は、バケット側であらかじめ許可しておく。
+
+R2 の設定:
+
+- `s3_endpoint` は `https://<account>.r2.cloudflarestorage.com`（ダッシュボードが表示する URL の末尾のバケット名は含めない）、`s3_region` は `auto`。
+- `s3_public_base_url` は必須。R2 の S3 API は匿名で読めないため、バケットに接続したカスタムドメイン（または `r2.dev` の公開 URL）を指定する。未設定なら `not_configured` になる。
+- `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` には、対象バケットの「オブジェクトの読み取りと書き込み」だけを許可した R2 API トークンの値を使う。
+
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
@@ -963,7 +1076,25 @@ CREATE TABLE email_tokens (
   - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
 - 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
+  - 保存先は現在の `storage_provider` ではなく、行の `provider` で選び、`storageKey` のファイルを削除する。保存先を切り替えた後も、以前のファイルを削除するには元の保存先の設定と Secret を残しておく。
+  - ストレージ、`_Files` の順に消す。ストレージからの削除に失敗したら行を変更しない。行の空欄化に失敗したら、ファイルは消えて行だけが残る。`delete` は既に無いファイルも成功とするため、同じリクエストを再送すれば行を消せる。
+  - 行がキャッシュにだけ残り、シートに無ければ、キャッシュから除いて成功とする。
+- `File` 型のフィールドは参照だけを持つ（形式は §2.2）。アップロードの応答の `name` と `url` に `__type: "File"` を付けて保存し、保存した値をそのまま返す。
+  - 保存時に、`name` が `_Files` にあるかと、`url` が正しい配信 URL かは確かめない。`name` が無いか空、`url` が文字列でない値は 111 とする。
+  - フィールドの置き換えや `Delete` 操作、オブジェクトの削除をしても、ファイル本体と `_Files` の行は残す（Parse Server 準拠）。消すには `DELETE /files/:fileName` を使う。
+  - 逆に、`DELETE /files/:fileName` でファイルを消しても、それを指すフィールドは書き換えない。残った参照の `url` は配信されなくなるので、必要ならフィールドも更新する。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
+
+Google Drive プロバイダー（`google_drive`）の動作:
+
+- 必要な設定は `google_drive_folder_id` / `google_refresh_token` と、Secret `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`。アクセストークンは Sheets と共用する（§5.5）。
+- OAuth スコープは `drive.file` で足りる。セットアップの同意画面で要求し、保存先フォルダは Picker で選ばせる（§8.2）。`drive.file` ではアプリが作成したか、Picker で選ばれたものにしか触れないため、手で入力したフォルダ ID には保存できない。
+- `put` は再開可能アップロードを使う。(1) `{ name: key, parents: [フォルダ ID] }` でアップロード先を確保し、(2) 本文を 1 回の `PUT` でメモリに溜めずに転送し、(3) `{ role: "reader", type: "anyone" }` の権限を付与する。(3) に失敗したらファイルを削除してエラーを返す。
+- ファイル ID は Drive が割り当てるため、キーから配信 URL は組み立てられない。URL は `put` の戻り値を `_Files.url` に保存して使う。`publicUrl` の引数はこの保存先に限りファイル ID で、キーを渡すと `invalid_key` になる。
+- `_Files` にファイル ID の列は持たない。`delete(key)` はフォルダ内を名前（= キー）で検索して見つかったものをすべて完全に削除する（ゴミ箱のファイルも URL で開けるため対象に含める）。同じインスタンスで `put` したファイルは、検索に反映される前でも覚えている ID で削除する。見つからない場合と 404 は成功とする。
+- 本文の転送以外は §5.4 と同じ間隔で最大 3 回再試行し、401 はトークンを取り直して 1 回だけ再試行する。本文は読み直せないため、転送は再試行しない。転送の期限は 10 分とする。
+- 429 / 5xx / クォータ超過の 403 と、解釈できない応答は `unavailable`、その他の 3xx / 4xx は `request_rejected`、通信エラーは `network_error`、長さの不一致は `size_mismatch`。リフレッシュトークンの失効は `request_rejected`（`google_refresh_token`）。
+- 転送の応答を受け取れなかったときは、公開されていないファイルがフォルダに残ることがある。
 
 ## 8. セットアップ
 
@@ -971,12 +1102,12 @@ CREATE TABLE email_tokens (
 
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
-3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
-4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。
+3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。どちらもバケット / エンドポイント / リージョン / 配信 URL のベース / 鍵を入力。リージョンは R2 なら `auto` を既定にし、配信 URL は R2 では必須、他は省略可）、または Google Drive（保存先フォルダは Web 画面で選択）。
+4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。続けて、Google Picker に渡すブラウザ API キー（`google_api_key`。`setDeveloperKey` 用）とプロジェクト番号（`google_project_number`。`setAppId` 用で、スコープ `drive.file` では必須）を入力。どちらもブラウザに公開される値なので `settings` に保存し、API キーは HTTP リファラー（Worker のホストと `https://docs.google.com/*`）で制限するよう案内する。
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。
-8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
+8. D1 マイグレーション、`settings` の D1 `configs` への書き込み、`wrangler secret put`、`wrangler deploy` を実行（§8.1.3）。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
 
@@ -988,6 +1119,8 @@ CREATE TABLE email_tokens (
   "projectName": "My App",
   "workerName": "my-app",
   "customDomain": "api.example.com",
+  "d1DatabaseId": "11111111-2222-4333-8444-555555555555",
+  "endpoint": "https://api.example.com",
   "settings": {
     "storage_provider": "s3",
     "cache_ttl_seconds": 1800,
@@ -1003,10 +1136,12 @@ CREATE TABLE email_tokens (
 | `projectName` | ○ | プロジェクト名（1〜100 文字） |
 | `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
 | `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `d1DatabaseId` | - | 作成した D1 データベースの ID。あれば再実行時に作成せず、これを使う |
+| `endpoint` | - | デプロイ先のオリジン（`https://` とホスト名のみ） |
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
-- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`、`google_api_key`、`google_project_number`。
 - 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
 - このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
 
@@ -1015,19 +1150,81 @@ CREATE TABLE email_tokens (
 - `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
 - 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
 - 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
-- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。対話モードでは非表示で入力し、`--yes` では環境変数だけで受け取る（例: `SHEETDB_GOOGLE_CLIENT_SECRET`）。
+- 入力された Workers Secret の値は、Secret 名をキーにして `ctx.answers` に入れ（例: `ctx.answers.GOOGLE_CLIENT_SECRET`）、手順 8 で登録するまでメモリにだけ置く。`GOOGLE_CLIENT_ID` は秘匿情報ではないためフラグでも渡せるが、同じ方法で受け渡す。
+- 入力項目としての「R2 を使うか」（`--use-r2`）は案内と検証を切り替えるためだけのもので、保存しない。`--yes` で省略したら、エンドポイントのホスト名から判定する（エンドポイントも無ければ R2 とみなす）。
+- Google Drive を選んだら S3 の鍵は登録しない。既存の設定ファイルにある `s3_*` はそのまま残す。
+- 任意の文字列（`customDomain`、Auth0、メール、`public_url`、R2 以外の `s3_public_base_url`）は、空の回答で設定を消す。フラグでは空文字を渡す（環境変数の空文字は未指定とみなす）。
+- Auth0 はドメインと Client ID の両方を必要とし、ドメインを消したら Client ID も消す。`verify_user_emails` を true にするには `email_from` と `public_url` が必要（確認メールを送れないと、登録したユーザーがログインできなくなるため）。対話モードでは、どちらかが無ければ質問せず false にする。
+- 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
 
+#### 8.1.3 Cloudflare の自動設定
+
+wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
+
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
+   1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
+   3. `wrangler d1 migrations apply DB --remote`。
+   4. `settings` を D1 `configs` に反映する。SQL を一時ファイルに書き、`wrangler d1 execute DB --remote --yes --file <一時ファイル>` で実行して、成否によらず削除する。サーバー側に書き込み API は設けない。
+      - 値は §8.3 の保存形式の文字列にして upsert する。`created_at` は維持し、`updated_at` は現在時刻にする。
+      - 設定ファイルを正とし、`settings` に書けるキー（§8.1.1）のうちファイルに無いものは削除する。それ以外のキー（`spreadsheet_id`、`google_refresh_token`、`google_drive_folder_id`、`setup_*` など）には触れない。
+      - 再実行時も毎回書き込む。セットアップ画面が Picker 用の値を使うため、ブラウザを開く前に済ませる。
+   5. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   6. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   7. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
+
+- D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
+- Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
+- 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
+
 ### 8.2 Google の Web 画面
 
-1. `/setup` はセットアップトークンが有効な間だけ応答する。
+1. `/setup` はセットアップトークンが有効な間だけ応答する。それ以外は 410 の HTML を返す。
 2. Google OAuth 同意（スコープ: `https://www.googleapis.com/auth/drive.file`。Picker で選んだファイルにのみアクセスできる最小スコープ）。
 3. Google Picker でスプレッドシートを選択。
 4. リフレッシュトークンを AES-GCM で暗号化して D1 `configs` に保存。スプレッドシート ID も保存。
 5. Google Drive を選んだ場合は Picker で保存先フォルダを選択し、フォルダ ID を保存。
 6. `_Users` / `_Groups` / `_Files` が無ければヘッダー行とメタデータ行付きで作成。既にある場合は必須カラムのうち欠けているものをヘッダー行末尾に追加し、2 行目にメタデータを書き込む（既存の行は変更しない）。
 7. セットアップトークンを失効させ、完了を表示。
+
+#### セットアップトークンと状態の確認
+
+CLI は次の 2 つのエンドポイントを使う。どちらもベースパス配下にあり、マスターキー必須。
+
+- `POST /_sheetdb/setup/token`: `{"token", "expiresAt"}` を返す。トークンは 32 バイトの乱数の base64url で、有効期間は 30 分。D1 には SHA-256 だけを保存する。発行すると以前のトークンは無効になる。セットアップの完了後も、やり直すために発行できる。
+- `GET /_sheetdb/setup/status`: `{"state", "spreadsheetId"?, "completedAt"?}` を返す。`state` は `pending` か `completed`、`completedAt` は `completed` のときだけ返す。日時はどちらも ISO 8601 文字列。
+- `completed` は、`spreadsheet_id` と `setup_completed_at` があり、トークンが削除済みであること。トークンは完了時にだけ削除するため、再発行後に放置して期限が切れた場合は `pending` のままになる。このとき、保存済みの設定による API の動作には影響しない。
+- 画面（`/setup` 以下）はベースパスの外に置き、`Cache-Control: no-store` と `Referrer-Policy: no-referrer` を付ける。ページの表示ではトークンを消費しない。
+
+#### Google OAuth
+
+- `/setup/oauth/start?token=...` は `access_type=offline`、`prompt=consent` で同意画面へリダイレクトする。リダイレクト URI は `https://<worker>/setup/oauth/callback`（画面を開いたオリジン）で、Google Cloud の OAuth クライアント（ウェブ アプリケーション）に登録しておく。
+- `state` は 32 バイトの乱数で、セットアップトークンと組にした SHA-256 だけを D1 に保存する。1 回使うか、`/setup/oauth/start` を開き直すか、トークンを再発行すると無効になる。
+- セットアップトークンを持たないブラウザからのコールバック（CSRF）を拒否するため、セットアップトークンを `HttpOnly`、`SameSite=Lax`、`Path=/setup` の Cookie（https では `Secure`）に入れ、`state` と合わせて確かめる。同じトークンを持つ別のブラウザは区別しない（トークンがあれば、自分でログインをやり直せるため）。トークンそのものは Google に送らない。
+- 認可コードは 1 回しか使えないため、交換に失敗しても再試行せず、ログインのやり直しを案内する。スコープ `drive.file` が許可されていない場合や、リフレッシュトークンが返らない場合も保存しない。
+- リフレッシュトークンはログインに成功した時点で上書きする。キャッシュ済みのアクセストークンは、リフレッシュトークンが変わると使われなくなる（§5.5）。再セットアップで別の Google アカウントを使うと、シートを選び終えるまで API がエラーになりうる。
+
+#### Google Picker
+
+- `/setup/picker` は `https://apis.google.com/js/api.js` から Picker を読み込む。スプレッドシートを選んで保存した後、`storage_provider` が `google_drive` なら `?target=folder` でフォルダを選ばせる。
+- Picker に渡すアクセストークンは、画面を開くたびにリフレッシュトークンから取得し直し、D1 や Cookie には保存しない。セットアップトークンの Cookie を持つブラウザにだけ返す。スコープは `drive.file` なので、このトークンで触れるのは利用者が選んだファイルに限られる。
+- Picker には次の 2 つの設定を必ず渡す。どちらも必須で、未設定なら Picker の画面に不足しているキー名を表示し、Google には問い合わせない。
+  - `google_api_key`: `setDeveloperKey` に渡すブラウザ用 API キー。OAuth クライアントと同じプロジェクトで作る。ブラウザに公開されるため、Google Cloud で Google Picker API と HTTP リファラーに制限しておく。Picker は `docs.google.com` の iframe で動くため、リファラーには Worker のホスト（`https://<worker>/*`）と `https://docs.google.com/*` の両方を含める。
+  - `google_project_number`: `setAppId` に渡す Google Cloud のプロジェクト番号（数字列）。スコープ `drive.file` では、これが無いと選んだファイルへの権限がアプリに付かない。
+- Google Cloud のプロジェクトで Google Picker API、Google Sheets API、Google Drive API（Google Drive に保存する場合）を有効にしておく。
+- `POST /setup/select` はフォーム形式で `token` と、`spreadsheetId` か `folderId` のどちらか一方を受け取る。リフレッシュトークンで実際に開けること（フォルダはファイルを追加できること）を確かめてから保存する。スプレッドシートを保存したら、以前の内容を返さないよう D1 のキャッシュをすべて破棄する。
+- CSP で、スクリプトは nonce 付きのものと Google の配信元に、画面の埋め込みは Google に限る。`Referrer-Policy` はこの画面だけ `strict-origin` とする。
+
+#### 完了処理
+
+- 最後の選択を保存したら、続けて既定シートを用意する（`ensureDefaultSheets`）。カラムの追加位置が競合しないよう、書き込みと同じ Durable Object（§5.3）で、既定シートへの書き込みと直列化して実行する。書くものが無かった場合は、`_Users` の `objectId` の見出しに同じ値を書き、閲覧専用でないことを確かめる。この見出しを数式で入力していた場合、数式は残らず、同じ表示値の文字列に置き換わる。
+- 用意できたら D1 のキャッシュを破棄し、`setup_completed_at` の保存と、`setup_token_hash` / `setup_token_expires_at` / `setup_oauth_state_hash` の削除を不可分に行う。処理中にトークンが再発行されるか、別のスプレッドシートが選ばれた場合は完了とせず、トークンも消さない。
+- 途中で失敗したらトークンを残し、期限内なら選択からやり直せるようにする。用意済みのシートとカラムは変更しない。
+- 完了後にやり直すには、トークンを再発行する。完了するまで `state` は `pending` に戻る。
 
 ### 8.3 設定（D1 `configs`）
 
@@ -1044,7 +1241,7 @@ CREATE TABLE configs (
 |---|---|---|
 | `spreadsheet_id` | - | 対象スプレッドシート |
 | `google_refresh_token` | - | 暗号化済み |
-| `cache_ttl_seconds` | 1800 | キャッシュ TTL |
+| `cache_ttl_seconds` | 1800 | キャッシュ TTL。60〜86400（1 分〜1 日） |
 | `allow_create_sheet_via_api` | true | API からのシート作成 |
 | `allow_add_column_via_api` | true | API からのカラム追加 |
 | `default_acl` | `{"*":{"read":true,"write":true}}` | 既定 ACL（Parse Server 準拠） |
@@ -1057,8 +1254,14 @@ CREATE TABLE configs (
 | `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
+| `google_api_key` | - | Google Picker に渡すブラウザ用 API キー（必須、§8.2） |
+| `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
+| `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
+| `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
+| `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
+| `setup_completed_at` | - | 最後にセットアップを完了した日時（Unix 秒） |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
 
@@ -1077,6 +1280,7 @@ Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、
 
 - 既定値は行が無い場合だけ適用する。既定値の無いキーは未設定（`undefined`）になる。
 - 保存されている値が不正な場合は既定値で代用せず、エラーにする。
+- `cache_ttl_seconds` は範囲外の値も不正とする。短すぎると Sheets API のクォータ（§5.4）を使い切り、長すぎるとシートでの編集が反映されないため。範囲は `@sheetdb/shared` の `CACHE_TTL_SECONDS_RANGE` で定義する。
 - 必須の Secret は、それを使う機能が読み出す時点で検査する。空文字は未設定として扱う。
 
 #### 秘匿値の暗号化
@@ -1100,6 +1304,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 

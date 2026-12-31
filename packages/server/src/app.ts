@@ -13,6 +13,7 @@ import {
 import { createDocs } from "./routes/docs.ts";
 import { assertUnambiguousBasePath } from "./routes/batch.ts";
 import { health } from "./routes/health.ts";
+import { setupPages } from "./routes/setup-pages.ts";
 
 export interface AppOptions {
   /**
@@ -35,6 +36,7 @@ export function createApp({
   app.onError(handleError);
   app.notFound(handleNotFound);
   app.route("/", health);
+  app.route("/", setupPages);
   app.route("/", createDocs(parseApi, parseBasePath));
   mountParseApi(app, parseApi, parseBasePath);
   return app;

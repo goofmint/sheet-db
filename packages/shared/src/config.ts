@@ -34,9 +34,16 @@ export const CONFIG_KEYS = [
   "public_url",
   "verify_user_emails",
   "google_drive_folder_id",
+  "google_api_key",
+  "google_project_number",
   "require_rest_api_key",
+  "rate_limit_enabled",
   "auth0_domain",
   "auth0_client_id",
+  "setup_token_hash",
+  "setup_token_expires_at",
+  "setup_oauth_state_hash",
+  "setup_completed_at",
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
@@ -52,8 +59,12 @@ export const CONFIG_DEFAULTS = {
   storage_provider: "s3",
   verify_user_emails: false,
   require_rest_api_key: false,
+  rate_limit_enabled: true,
 } as const satisfies Partial<ConfigValueTypes>;
 export type ConfigKeyWithDefault = keyof typeof CONFIG_DEFAULTS;
+
+/** `cache_ttl_seconds` に設定できる範囲（設計 §8.3）。 */
+export const CACHE_TTL_SECONDS_RANGE = { min: 60, max: 86_400 } as const;
 
 /** 文字列以外の値を取る設定の型。 */
 interface NonStringConfigValues {
@@ -67,6 +78,9 @@ interface NonStringConfigValues {
   storage_provider: StorageProviderName;
   verify_user_emails: boolean;
   require_rest_api_key: boolean;
+  setup_token_expires_at: number;
+  setup_completed_at: number;
+  rate_limit_enabled: boolean;
 }
 
 /** 設定キーごとの（復号・デコード後の）値の型。 */

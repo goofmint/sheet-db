@@ -15,6 +15,8 @@ export interface Bindings extends SecretBindings {
   SHEET_WRITER: DurableObjectNamespace<SheetWriter>;
   /** Cloudflare Email Service の送信バインディング。無ければメールは配送されない */
   EMAIL?: SendEmail;
+  /** クライアントごとのレート制限（設計 §4.6）。無ければ制限しない */
+  RATE_LIMITER?: RateLimit;
 }
 
 /** Hono のジェネリクスに渡す環境型。 */

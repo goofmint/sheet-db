@@ -1,18 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createFakePrompter } from "../../test/fake-prompter.ts";
-import { runSteps, SETUP_STEPS, type SetupContext } from "./index.ts";
+import { setupContext } from "../../test/setup-context.ts";
+import { runSteps, SETUP_STEPS } from "./index.ts";
 import { suggestWorkerName } from "./project.ts";
-
-function context(overrides: Partial<SetupContext> = {}): SetupContext {
-  return {
-    interactive: true,
-    prompter: createFakePrompter([]).prompter,
-    answers: {},
-    config: { version: 1, settings: {}, secrets: [] },
-    saveConfig: () => Promise.resolve(),
-    ...overrides,
-  };
-}
 
 describe("SETUP_STEPS", () => {
   it("設計 §8.1 の順に並び、ID が重複しない", () => {
@@ -23,6 +13,7 @@ describe("SETUP_STEPS", () => {
       "storage",
       "google-oauth",
       "settings",
+      "deploy",
     ]);
   });
 });
@@ -42,11 +33,14 @@ describe("runSteps", () => {
       },
     });
     await expect(
-      runSteps([step("a"), step("b", true), step("c")], context()),
+      runSteps([step("a"), step("b", true), step("c")], await setupContext()),
     ).rejects.toThrow("b");
     expect(log).toEqual(["a:start", "a:end", "b:start"]);
   });
 });
+
+/** 質問だけを行うステップ。 */
+const QUESTION_STEPS = SETUP_STEPS.filter((step) => step.id !== "deploy");
 
 describe("各ステップの質問", () => {
   it("回答を検証して設定に反映し、不正な入力は聞き直す", async () => {
@@ -57,12 +51,23 @@ describe("各ステップの質問", () => {
       "my-worker",
       "",
       "google_drive",
+      "",
+      "client-id",
+      "with space",
+      "client-secret",
+      "key",
+      "1",
+      "",
       "-1",
       "60",
       false,
+      false,
+      "",
+      "",
+      "",
     ]);
-    const ctx = context({ prompter: fake.prompter });
-    await runSteps(SETUP_STEPS, ctx);
+    const ctx = await setupContext({ prompter: fake.prompter });
+    await runSteps(QUESTION_STEPS, ctx);
 
     expect(ctx.config).toEqual({
       version: 1,
@@ -72,29 +77,63 @@ describe("各ステップの質問", () => {
         storage_provider: "google_drive",
         cache_ttl_seconds: 60,
         allow_create_sheet_via_api: false,
+        google_api_key: "key",
+        google_project_number: "1",
+        allow_add_column_via_api: false,
+        verify_user_emails: false,
       },
       secrets: [],
     });
-    expect(fake.rejected).toHaveLength(3);
+    expect(fake.rejected).toHaveLength(5);
     expect(fake.queue).toEqual([]);
     expect(fake.questions[1]?.initialValue).toBe("my-app");
   });
 
   it("フラグや環境変数で渡された項目は質問しない", async () => {
-    const fake = createFakePrompter(["worker", "", "s3", true]);
+    const fake = createFakePrompter([
+      "worker",
+      "",
+      "google_drive",
+      "id",
+      "secret",
+      "key",
+      "1",
+      "",
+      true,
+      true,
+      "",
+      "",
+      "",
+    ]);
     await runSteps(
-      SETUP_STEPS,
-      context({
+      QUESTION_STEPS,
+      await setupContext({
         prompter: fake.prompter,
-        answers: { projectName: "App", cacheTtlSeconds: "10" },
+        answers: { projectName: "App", cacheTtlSeconds: "100" },
       }),
     );
-    expect(fake.questions).toHaveLength(4);
+    expect(fake.questions).toHaveLength(13);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
-    const fake = createFakePrompter(["App", "app", "", "s3", "5", true]);
-    const ctx = context({
+    const fake = createFakePrompter([
+      "App",
+      "app",
+      "",
+      "google_drive",
+      "id",
+      "secret",
+      "key",
+      "1",
+      "",
+      "75",
+      true,
+      true,
+      "",
+      "",
+      "",
+    ]);
+    const ctx = await setupContext({
       prompter: fake.prompter,
       config: {
         version: 1,
@@ -103,20 +142,29 @@ describe("各ステップの質問", () => {
         customDomain: "old.example.com",
         settings: {
           storage_provider: "google_drive",
-          cache_ttl_seconds: 5,
+          cache_ttl_seconds: 75,
           allow_create_sheet_via_api: false,
         },
         secrets: [],
       },
     });
-    await runSteps(SETUP_STEPS, ctx);
+    await runSteps(QUESTION_STEPS, ctx);
     expect(fake.questions.map((question) => question.initialValue)).toEqual([
       "Old",
       "old",
       "old.example.com",
       "google_drive",
-      "5",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "",
+      "75",
       false,
+      true,
+      "",
+      "",
+      "",
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");
   });
