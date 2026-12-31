@@ -1328,7 +1328,7 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
-  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。push / PR の CI では実行しない。実行方法は §9.1。
   - Google Sheets の結合テスト（`src/sheets/sheets.integration.test.ts`）は、環境変数 `TEST_SPREADSHEET_ID` / `TEST_GOOGLE_CLIENT_ID` / `TEST_GOOGLE_CLIENT_SECRET` / `TEST_GOOGLE_REFRESH_TOKEN` がすべて揃ったときだけ動く。
     - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、`packages/server` で `node scripts/get-test-credentials.mjs` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値を端末に 1 回だけ表示する。`drive.file` ではアプリが作ったファイルしか扱えないため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら実行し直し、4 つとも登録し直す。
     - ローカルでの実行: 4 つの環境変数を設定し、`pnpm --filter @sheetdb/server run test:integration:sheets` を実行する。
@@ -1336,6 +1336,117 @@ v1:<IV の Base64>:<暗号文の Base64>
     - テストは名前の末尾が `_it_<乱数>` のシートを作り、終了時に削除する。強制終了で残ったものは手で削除してよい。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
+
+### 9.1 S3 互換ストレージの結合テスト
+
+**MinIO（ローカル）**: コミュニティ版の MinIO はソースだけの配布になり、Docker Hub の `minio/minio` と `minio/mc` は取得できない（2026-12-31 時点）。公式のソースからイメージを作る。
+
+```bash
+docker build -t sheetdb-minio - <<'EOF'
+FROM golang:1.26 AS build
+ENV CGO_ENABLED=0
+RUN go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+RUN go install github.com/minio/mc@RELEASE.2025-08-13T08-35-41Z
+FROM alpine
+COPY --from=build /go/bin/ /usr/local/bin/
+EOF
+
+export S3_TEST_ENDPOINT=http://127.0.0.1:9000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
+
+docker run -d --rm --name sheetdb-minio -p 127.0.0.1:9000:9000 \
+  -e MINIO_ROOT_USER="$S3_TEST_ACCESS_KEY_ID" \
+  -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET_ACCESS_KEY" \
+  sheetdb-minio minio server /data
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec sheetdb-minio sh -c '
+  until mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 1; done
+  mc mb local/sheetdb-test && mc anonymous set download local/sheetdb-test'
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-minio
+```
+
+- `S3_TEST_PUBLIC_BASE_URL` は指定しない。配信 URL はパス形式の `{endpoint}/{bucket}/{key}` になる。
+- 長さの不一致を確かめるテストでは、成功しても workerd が `uncaught exception` を標準エラーに出す。
+- `S3_TEST_ENDPOINT` を外すとテストはスキップされる。通常のテストに戻るときは `unset S3_TEST_ENDPOINT` を実行する。
+
+**AWS S3（ローカルのエミュレーター）**: 実際の AWS アカウントは使わず、S3 API を実装した [CloudServer](https://github.com/scality/cloudserver) で確かめる。
+
+```bash
+export S3_TEST_ENDPOINT=http://127.0.0.1:8000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
+
+docker run -d --rm --name sheetdb-cloudserver --platform linux/amd64 \
+  -p 127.0.0.1:8000:8000 -e S3BACKEND=mem \
+  -e SCALITY_ACCESS_KEY_ID="$S3_TEST_ACCESS_KEY_ID" \
+  -e SCALITY_SECRET_ACCESS_KEY="$S3_TEST_SECRET_ACCESS_KEY" \
+  ghcr.io/scality/cloudserver:9.6.13
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec -i sheetdb-cloudserver node - <<'EOF'
+const { S3Client, CreateBucketCommand, PutBucketPolicyCommand } = require("@aws-sdk/client-s3");
+const s3 = new S3Client({
+  endpoint: "http://127.0.0.1:8000",
+  region: "us-east-1",
+  forcePathStyle: true,
+  maxAttempts: 10,
+  credentials: {
+    accessKeyId: process.env.SCALITY_ACCESS_KEY_ID,
+    secretAccessKey: process.env.SCALITY_SECRET_ACCESS_KEY,
+  },
+});
+const Bucket = "sheetdb-test";
+const Policy = JSON.stringify({
+  Version: "2012-10-17",
+  Statement: [
+    { Effect: "Allow", Principal: "*", Action: "s3:GetObject", Resource: `arn:aws:s3:::${Bucket}/*` },
+  ],
+});
+(async () => {
+  while (!(await fetch("http://127.0.0.1:8000").catch(() => null))) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await s3.send(new CreateBucketCommand({ Bucket }));
+  await s3.send(new PutBucketPolicyCommand({ Bucket, Policy }));
+})();
+EOF
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-cloudserver
+```
+
+- イメージは amd64 だけで配布されている。arm64 では Docker の amd64 エミュレーションを有効にするか、公式リポジトリの `Dockerfile` からビルドしたイメージを使い、`--platform` を外す。
+- CloudServer を選んだのは、署名の検証と、バケットポリシーによる匿名の読み取りの両方に対応しているため。ほかの候補では 5 件すべてを通せなかった（2026-12-31 に確認）。
+  - LocalStack: `2026.12.2` は認証トークンが無いと起動しない。トークンの要らない `4.14.0` は署名を検証せず、誤った鍵でも保存できてしまう。
+  - moto `5.2.7`: 署名の検証を有効にすると、匿名の GET が 500 になる。
+- エミュレーターでの成功は、実際の AWS S3 での動作を保証しない。
+
+**R2**: リポジトリのシークレットを登録し、ワークフロー `.github/workflows/s3-integration.yml` を手動で実行する。Actions の画面から実行するか、`gh workflow run s3-integration.yml -f target=r2` を使う。
+
+| シークレット | 値 |
+|---|---|
+| `R2_TEST_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com`（バケット名は含めない） |
+| `R2_TEST_BUCKET` | 匿名で読めるテスト専用のバケット |
+| `R2_TEST_REGION` | `auto` |
+| `R2_TEST_ACCESS_KEY_ID` | テスト専用バケットだけに「オブジェクトの読み取りと書き込み」を許可した R2 API トークンの値 |
+| `R2_TEST_SECRET_ACCESS_KEY` | 同上 |
+| `R2_TEST_PUBLIC_BASE_URL` | 配信 URL のベース（カスタムドメインか `r2.dev` の URL） |
+
+シークレットが 1 つでも空なら、テストの前に、足りない名前を表示して失敗する。
 
 ## 10. ログ
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { errorKindOf } from "../google/error-kind.ts";
 import {
   S3StorageProvider,
   StorageError,
@@ -201,25 +202,31 @@ describe("S3StorageProvider", () => {
   });
 
   it.each([
-    [307, "request_rejected"],
-    [403, "request_rejected"],
-    [429, "unavailable"],
-    [503, "unavailable"],
-  ])("HTTP %i は %s にし、応答の内容を含めない", async (status, code) => {
-    const { storage } = setup(() => new Response("raw-response", { status }));
+    [307, "request_rejected", "invalid_request"],
+    [403, "request_rejected", "auth"],
+    [429, "unavailable", "quota"],
+    [503, "unavailable", "unavailable"],
+  ])(
+    "HTTP %i は %s（%s）にし、応答の内容を含めない",
+    async (status, code, kind) => {
+      const { storage } = setup(() => new Response("raw-response", { status }));
 
-    for (const run of [
-      () => storage.put(KEY, bytes, options),
-      () => storage.delete(KEY),
-    ]) {
-      const error = await catchError(run());
-      expect(error).toBeInstanceOf(StorageError);
-      expect(error).toMatchObject({ code, status });
-      expect((error as Error).message).toMatch(new RegExp(` \\(${status}\\)$`));
-      expect((error as Error).message).not.toContain("raw-response");
-      expect((error as Error).cause).toBeUndefined();
-    }
-  });
+      for (const run of [
+        () => storage.put(KEY, bytes, options),
+        () => storage.delete(KEY),
+      ]) {
+        const error = await catchError(run());
+        expect(error).toBeInstanceOf(StorageError);
+        expect(error).toMatchObject({ code, status });
+        expect(errorKindOf(error)).toBe(kind);
+        expect((error as Error).message).toMatch(
+          new RegExp(` \\(${status}\\)$`),
+        );
+        expect((error as Error).message).not.toContain("raw-response");
+        expect((error as Error).cause).toBeUndefined();
+      }
+    },
+  );
 
   it("応答の本文を破棄できなくても、ステータスで結果を決める", async () => {
     const respond = (status: number) => () =>
@@ -255,6 +262,7 @@ describe("S3StorageProvider", () => {
     const error = await catchError(storage.put(KEY, streamOf(bytes), options));
 
     expect(error).toEqual(new StorageError("network_error"));
+    expect(errorKindOf(error)).toBe("network");
     expect((error as Error).cause).toBeUndefined();
   });
 
