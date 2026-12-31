@@ -43,7 +43,7 @@ export default mergeConfig(
           bindings: {
             TEST_MIGRATIONS: await readD1Migrations(`${root}/drizzle`),
             ...s3Test,
-            ...(sheetsTarget && { SHEETS_TEST: { ...sheetsTarget } }),
+            ...(sheetsTarget && { SHEETS_TEST: sheetsTarget }),
           },
         },
       })),
