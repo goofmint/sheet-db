@@ -3,6 +3,7 @@ import { cacheContextFromEnv, prefetchExpiringSheets } from "./cache/index.ts";
 // index.ts は送信用の cloudflare:email も読み込む。ここで使うのはトークンだけなので避ける
 import { purgeExpiredEmailTokens } from "./email/tokens.ts";
 import type { Bindings } from "./env.ts";
+import { loadLogLevel, logError, withLogContext } from "./log/index.ts";
 
 /**
  * Cron Trigger の処理（設計 §5.2）。キャッシュの先回り更新と、期限切れの
@@ -16,18 +17,18 @@ export async function scheduled(
   const ctx = cacheContextFromEnv(env, (promise) => {
     executionCtx.waitUntil(promise);
   });
-  const run = async (name: string, job: Promise<unknown>) => {
+  const run = async (name: string, job: () => Promise<unknown>) => {
     try {
-      await job;
+      await job();
     } catch (error) {
-      // メッセージは秘匿情報やシートの内容を含みうるため、種類だけを残す
-      const kind = error instanceof Error ? error.name : "unknown";
-      console.error(`定期処理に失敗しました: ${name} (${kind})`);
+      logError("scheduled_job_failed", error, { job: name });
     }
   };
-  await Promise.all([
-    run("キャッシュの先回り更新", prefetchExpiringSheets(ctx)),
-    run("期限切れセッションの削除", purgeExpiredSessions(ctx.db)),
-    run("期限切れメールトークンの削除", purgeExpiredEmailTokens(ctx.db)),
-  ]);
+  await withLogContext({ level: await loadLogLevel(env) }, () =>
+    Promise.all([
+      run("prefetch_caches", () => prefetchExpiringSheets(ctx)),
+      run("purge_sessions", () => purgeExpiredSessions(ctx.db)),
+      run("purge_email_tokens", () => purgeExpiredEmailTokens(ctx.db)),
+    ]),
+  );
 }

@@ -41,7 +41,7 @@ const uploadRoute = createRoute({
   summary: "ファイルのアップロード",
   security: [{ [SESSION_TOKEN_SECURITY]: [] }, { [MASTER_KEY_SECURITY]: [] }],
   description:
-    '有効なセッションかマスターキーが必要。本文はファイルの内容で、`Content-Type` がそのまま配信時の MIME タイプになる。JavaScript SDK が認証情報とともに JSON で送る Base64（`{"base64": "..."}`）も受け付ける。',
+    '有効なセッションかマスターキーが必要。本文はファイルの内容で、`Content-Type` がそのまま配信時の MIME タイプになる。JavaScript SDK が認証情報とともに JSON で送る Base64（`{"base64": "..."}`）も受け付ける。メタ情報（`GET /classes/_File`）を読めるのは、アップロードしたユーザーとマスターキーだけになる。',
   request: {
     params: z.object({
       fileName: z.string().openapi({
@@ -132,14 +132,15 @@ export const files = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 })
   .openapi(uploadRoute, async (c) => {
-    await requireSession(c);
+    const session = await requireSession(c);
     const { fileName } = c.req.valid("param");
     const db = createDb(c.env.DB);
     const config = await getAllConfig(db, c.env);
     const upload = await readUpload(c, config.max_file_size_bytes);
 
-    const uploaded = await uploadFile(db, c.env, config, {
+    const uploaded = await uploadFile(c.env, config, {
       fileName,
+      ownerObjectId: session?.userObjectId,
       ...upload,
     });
     c.header("Location", uploaded.url);

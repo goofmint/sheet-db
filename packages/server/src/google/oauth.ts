@@ -78,8 +78,9 @@ export async function exchangeAuthorizationCode({
   } catch {
     throw new GoogleAuthError("token_endpoint_unavailable");
   }
-  if (response.status === 429 || response.status >= 500) {
-    throw new GoogleAuthError("token_endpoint_unavailable");
+  const { status } = response;
+  if (status === 429 || status >= 500) {
+    throw new GoogleAuthError("token_endpoint_unavailable", undefined, status);
   }
   if (!response.ok) {
     const googleError = errorSchema.safeParse(body).data?.error;
@@ -88,6 +89,7 @@ export async function exchangeAuthorizationCode({
         ? "authorization_code_rejected"
         : "token_request_rejected",
       googleError,
+      status,
     );
   }
   const token = tokenSchema.safeParse(body);
