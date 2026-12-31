@@ -1280,8 +1280,61 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
-  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。push / PR の CI では実行しない。実行方法は §9.1。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
+
+### 9.1 S3 互換ストレージの結合テスト
+
+**MinIO（ローカル）**: コミュニティ版の MinIO はソースだけの配布になり、Docker Hub の `minio/minio` と `minio/mc` は取得できない（2026-12-31 時点）。公式のソースからイメージを作る。
+
+```bash
+docker build -t sheetdb-minio - <<'EOF'
+FROM golang:1.26 AS build
+ENV CGO_ENABLED=0
+RUN go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+RUN go install github.com/minio/mc@RELEASE.2025-08-13T08-35-41Z
+FROM alpine
+COPY --from=build /go/bin/ /usr/local/bin/
+EOF
+
+export S3_TEST_ENDPOINT=http://127.0.0.1:9000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+
+docker run -d --rm --name sheetdb-minio -p 127.0.0.1:9000:9000 \
+  -e MINIO_ROOT_USER="$S3_TEST_ACCESS_KEY_ID" \
+  -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET_ACCESS_KEY" \
+  sheetdb-minio minio server /data
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec sheetdb-minio sh -c '
+  until mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 1; done
+  mc mb local/sheetdb-test && mc anonymous set download local/sheetdb-test'
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-minio
+```
+
+- `S3_TEST_PUBLIC_BASE_URL` は指定しない。配信 URL はパス形式の `{endpoint}/{bucket}/{key}` になる。
+- 長さの不一致を確かめるテストでは、成功しても workerd が `uncaught exception` を標準エラーに出す。
+- `S3_TEST_ENDPOINT` を外すとテストはスキップされる。通常のテストに戻るときは `unset S3_TEST_ENDPOINT` を実行する。
+
+**R2 / AWS S3**: リポジトリのシークレットを登録し、ワークフロー `.github/workflows/s3-integration.yml` を手動で実行する。Actions の画面で `target` を選ぶか、`gh workflow run s3-integration.yml -f target=r2`（AWS S3 は `target=aws`）を使う。
+
+| R2 | AWS S3 | 値 |
+|---|---|---|
+| `R2_TEST_ENDPOINT` | `AWS_TEST_ENDPOINT` | バケット名を含めない S3 API の URL。R2 は `https://<account>.r2.cloudflarestorage.com`、AWS S3 は `https://s3.<region>.amazonaws.com` |
+| `R2_TEST_BUCKET` | `AWS_TEST_BUCKET` | 匿名で読めるテスト専用のバケット |
+| `R2_TEST_REGION` | `AWS_TEST_REGION` | R2 は `auto`、AWS S3 はバケットのリージョン |
+| `R2_TEST_ACCESS_KEY_ID` | `AWS_TEST_ACCESS_KEY_ID` | テスト専用バケットだけに、読み取り・書き込み・削除・一覧を許可した鍵 |
+| `R2_TEST_SECRET_ACCESS_KEY` | `AWS_TEST_SECRET_ACCESS_KEY` | 同上 |
+| `R2_TEST_PUBLIC_BASE_URL` | `AWS_TEST_PUBLIC_BASE_URL` | 配信 URL のベース。R2 はカスタムドメインか `r2.dev` の URL、AWS S3 は `https://s3.<region>.amazonaws.com/<bucket>` |
+
+選んだ接続先のシークレットが 1 つでも空なら、テストの前に、足りない名前を表示して失敗する。
 
 ## 10. 今後の拡張候補
 
