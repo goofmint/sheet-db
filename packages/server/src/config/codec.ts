@@ -52,6 +52,8 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   public_url: text,
   verify_user_emails: boolean,
   google_drive_folder_id: text,
+  google_api_key: text,
+  google_project_number: z.string().regex(/^\d+$/),
   require_rest_api_key: boolean,
   rate_limit_enabled: boolean,
   log_level: z.enum(LOG_LEVELS),
@@ -59,6 +61,7 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   auth0_client_id: text,
   setup_token_hash: text,
   setup_token_expires_at: integer,
+  setup_oauth_state_hash: text,
   setup_completed_at: integer,
 };
 

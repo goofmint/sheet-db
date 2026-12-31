@@ -4,7 +4,7 @@ import type { Bindings } from "../env.ts";
 import { ParseError } from "../errors/index.ts";
 import { currentLogContext, type LogContext } from "../log/index.ts";
 import type { CreateOptions, RowWrite, UpdateOptions } from "./rows.ts";
-import type { WriteOutcome } from "./sheet-writer.ts";
+import type { PrepareOutcome, WriteOutcome } from "./sheet-writer.ts";
 
 type Values = Readonly<Record<string, unknown>>;
 
@@ -42,6 +42,17 @@ interface SheetWriterRpc {
   deleteRow(
     ...args: [...Parameters<SheetWriterClient["deleteRow"]>, LogContext]
   ): Promise<WriteOutcome>;
+}
+
+/** 指定したスプレッドシートに既定シートを用意する。失敗も値で返す。 */
+export async function prepareDefaultSheets(
+  env: Bindings,
+  spreadsheetId: string,
+): Promise<PrepareOutcome> {
+  const stub = env.SHEET_WRITER.getByName(spreadsheetId) as unknown as {
+    prepareDefaultSheets(logContext: LogContext): Promise<PrepareOutcome>;
+  };
+  return stub.prepareDefaultSheets(currentLogContext());
 }
 
 /** 設定中のスプレッドシートを担当する `SheetWriter` を呼び出すクライアントを返す。 */

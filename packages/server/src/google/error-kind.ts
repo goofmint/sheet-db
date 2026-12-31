@@ -75,6 +75,8 @@ function authErrorKind({ code, status }: GoogleAuthError): ErrorKind {
     // 失効したトークンは 400 で届くため、ステータスでは分類しない
     case "refresh_token_revoked":
     case "token_request_rejected":
+    case "authorization_code_rejected":
+    case "scope_not_granted":
       return "auth";
     case "token_endpoint_unavailable":
       return status === undefined ? "network" : httpErrorKind(status);

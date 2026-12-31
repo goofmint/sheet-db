@@ -37,6 +37,7 @@
 - [x] T1-4 値のエンコード・デコードを実装する（string / number / boolean / Date / Pointer / File / GeoPoint / 配列 / オブジェクト。`type` 無しカラムの推定ルール。設計 §2.2）
 - [x] T1-5 シート読み込みを実装する（ヘッダー行 + メタデータ行 + データ行の取得、空欄行の除外、行番号の保持）
 - [x] T1-6 シート自動生成とカラム自動追加を実装する（予約カラムとメタデータ行の書き込み、`allow_create_sheet_via_api` / `allow_add_column_via_api` の判定。設計 §2.1）
+  - 追補 T1-6b（#127）: `addColumns` の追加位置を、見出しの右端からシート全体の使用範囲の右端に変更した。見出しの無い既存データが新しいカラムの値として読まれるのを防ぐ
 - [x] T1-7 既定シート `_Users` / `_Groups` / `_Files` の定義と「無ければ作成、あれば不足カラムを補完」処理を実装する（設計 §2.3〜§2.5 / §8.2）
 - [ ] T1-8 テスト用スプレッドシートを用意し、CI からシークレット経由で統合テストを実行できるようにする
 
@@ -103,7 +104,7 @@
 - [x] T7-4 `POST /files/:fileName` を実装する（ストリーム転送、`max_file_size_bytes`、ハッシュ化したキー、`_Files` への行追加（`name` / `originalName` / `url` / `provider`））
 - [x] T7-5 `DELETE /files/:fileName` をマスターキー必須で実装する（`:fileName` はハッシュ名。ストレージ削除 + `_Files` 行の空欄化）
 - [ ] T7-6 ファイル URL がストレージ直結で返り、Worker 経由の配信エンドポイントを持たないことを確認する。`_Files` のメタ情報取得と削除に ACL が効くことをテストする
-- [ ] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
+- [x] T7-7 `File` 型フィールドとして保存・取得できることを CRUD と結合してテストする
 - [ ] T7-8 S3 互換プロバイダーの結合テストを R2 / AWS S3 / MinIO に対して実行する（T7-2 の残り。接続先の用意が必要。実行方法は設計 §9）
 
 ## フェーズ 8: 付随 API とドキュメント
@@ -119,18 +120,19 @@
 CLI（`packages/cli`、設計 §8.1）:
 
 - [x] T9-1 CLI の骨組み（`npx sheetdb init`、対話プロンプト、`sheetdb.config.json` の保存）を作る
-- [ ] T9-2 Cloudflare ログイン確認と、D1 作成・マイグレーション・`wrangler secret put`・`wrangler deploy` の自動実行を実装する
-- [ ] T9-3 Google OAuth クライアント ID / シークレットの入力と作成手順の表示、Application ID / マスターキーの自動生成と表示を実装する
-- [ ] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する
-- [ ] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
+- [x] T9-2 Cloudflare ログイン確認と、D1 作成・マイグレーション・`wrangler secret put`・`wrangler deploy` の自動実行を実装する
+- [x] T9-3 Google OAuth クライアント ID / シークレットの入力と作成手順の表示を実装する（Application ID / マスターキーの自動生成と表示は、Secret を登録する T9-2 のデプロイのステップで行う）
+- [x] T9-4 ストレージ選択（S3 互換 / Google Drive）の入力を実装する。R2 選択時は `wrangler r2 bucket create` と S3 API トークン作成を案内する
+- [x] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
 - [ ] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
+- [x] T9-11 `sheetdb.config.json` の `settings` を、`deploy` ステップで D1 `configs` に書き込む
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
 - [x] T9-7 セットアップトークン検証付きの `/setup` ページを実装する（有効期間内のみ応答）
-- [ ] T9-8 Google OAuth（スコープ `drive.file`）のフローと、リフレッシュトークンの暗号化保存を実装する
-- [ ] T9-9 Google Picker によるスプレッドシート選択と、Google Drive 選択時のフォルダ選択を実装する
-- [ ] T9-10 既定シートの作成・不足カラム補完（T1-7）を呼び出し、完了後にセットアップトークンを失効させる
+- [x] T9-8 Google OAuth（スコープ `drive.file`）のフローと、リフレッシュトークンの暗号化保存を実装する
+- [x] T9-9 Google Picker によるスプレッドシート選択と、Google Drive 選択時のフォルダ選択を実装する
+- [x] T9-10 既定シートの作成・不足カラム補完（T1-7）を呼び出し、完了後にセットアップトークンを失効させる
 
 ## フェーズ 10: 運用と公開
 
@@ -152,4 +154,4 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 全フェーズ ─▶ 10
 ```
 
-フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6）はフェーズ 0 完了後すぐに着手できる。
+フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6、T9-11）はフェーズ 0 完了後すぐに着手できる。

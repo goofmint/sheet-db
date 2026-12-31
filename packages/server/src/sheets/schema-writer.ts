@@ -150,7 +150,8 @@ export async function createSheet(
 }
 
 /**
- * `header` に無いカラムを右端に追加し、追加後の見出しを返す。既にあるカラムは変更しない。
+ * `header` に無いカラムを、見出しとデータの右端に追加し、追加後の見出しを返す。
+ * 既にあるカラムは変更しない。見出しより右にデータがあれば、その列は名前の無い列として返す。
  * `header` は、直列化された書き込みの中で `readHeader` により読み直したものを渡す。
  * 古い見出しを渡すと、その後に追加されたカラムを上書きする。
  */
@@ -168,11 +169,32 @@ export async function addColumns(
   if (!allowAdd) {
     throw operationForbidden("Adding columns via API is disabled.");
   }
+  const base = await skipUnnamedData(client, header);
   await client.ensureGridSize(header.sheetName, {
     minRows: 2,
-    minCols: header.columns.length + names.length,
+    minCols: base.columns.length + names.length,
   });
-  return writeColumns(client, header, names, newColumns);
+  return writeColumns(client, base, names, newColumns);
+}
+
+/**
+ * 見出しより右にもデータがあれば、その列を名前の無い列として見出しに含める。
+ * 既存のセルが、追加したカラム（`objectId` など）の値として読まれるのを防ぐ。
+ */
+async function skipUnnamedData(
+  client: SheetsClient,
+  header: SheetHeader,
+): Promise<SheetHeader> {
+  // 計算結果が空文字の数式も、データのある列とみなす
+  const grid = await client.getSheetValues(header.sheetName, {
+    formulas: true,
+  });
+  const width = grid.reduce((max, row) => Math.max(max, row.length), 0);
+  const unnamed = Math.max(0, width - header.columns.length);
+  return {
+    ...header,
+    columns: [...header.columns, ...Array<string>(unnamed).fill("")],
+  };
 }
 
 /**

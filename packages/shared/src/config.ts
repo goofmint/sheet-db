@@ -38,6 +38,8 @@ export const CONFIG_KEYS = [
   "public_url",
   "verify_user_emails",
   "google_drive_folder_id",
+  "google_api_key",
+  "google_project_number",
   "require_rest_api_key",
   "rate_limit_enabled",
   "log_level",
@@ -45,6 +47,7 @@ export const CONFIG_KEYS = [
   "auth0_client_id",
   "setup_token_hash",
   "setup_token_expires_at",
+  "setup_oauth_state_hash",
   "setup_completed_at",
 ] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];

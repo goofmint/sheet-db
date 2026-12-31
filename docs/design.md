@@ -115,10 +115,10 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - **シート名**: 英字で始まる英数字とアンダースコア、100 文字以内。既定シートの準備など内部の処理だけが、先頭に `_` を 1 つ付けられる。違反は 103。同名の判定は、Google スプレッドシートに合わせて大文字小文字を区別しない。表記だけが違うシートが既にあるときの作成も 103 とする。
 - **カラム名**: 英字で始まる英数字とアンダースコア。API から予約カラムや `_` 始まりのカラムは追加できず、105 とする。この制約は新しく追加するカラムだけに適用し、手作業で作られた既存のカラム名（日本語など）はそのまま使える。
 - **シートの作成**: 上表の順に予約カラムを置き、その右に作成時のフィールドを並べる。予約カラムの 2 行目には §2.1.1 の固定メタデータを書く。`allow_create_sheet_via_api` が false なら 141。作成時のフィールドはシート作成の一部とみなし、`allow_add_column_via_api` は適用しない。
-- **カラムの追加**: 見出しの右端に追加し、既存のカラムとデータ行は変更しない。`allow_add_column_via_api` が false なら 119。追加するカラムが無ければ、設定にかかわらず成功とする。
+- **カラムの追加**: シート全体（見出し・メタデータ・データ行）で使われている最も右の列の、さらに右に追加し、既存のカラムとデータ行は変更しない。見出しより右にあるデータが、追加したカラムの値として読まれるのを防ぐため。間の列は名前の無い列として残す。計算結果が空の数式も使われているとみなす。確認のため、追加するときだけシート全体の読み込みが 1 回増える。`allow_add_column_via_api` が false なら 119。追加するカラムが無ければ、設定にかかわらず成功とする。
 - **型の推定**: 値が `null` のフィールドは型を決められないため、2 行目に `{}` を書く。
 - **途中で失敗したとき**: カラム名とメタデータは 1 リクエストで書き、片方だけが残らないようにする。作成しようとした名前のシートが既にあれば、完全に空（数式も無い）の場合だけ作成の続きとして見出しを書く。見出しがあれば変更せずに使い、データだけがあって見出しが無ければ 142 とする。
-- **直列化**: 追加位置は直前に読んだ見出しから決めるため、書き込みの直列化（§5.3）の中で、キャッシュではなくシートから見出しを読み直して行う。
+- **直列化**: 追加位置は直前に読んだ見出しとシート全体の使用範囲から決めるため、書き込みの直列化（§5.3）の中で、キャッシュではなくシートから見出しを読み直して行う。
 
 ### 2.1.1 カラムメタデータ（2 行目）
 
@@ -189,7 +189,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 既定シート（§2.3〜§2.5）の定義と準備は `packages/server/src/sheets/default-sheets.ts` に集約し、次の取り決めに従う。
 
 - **カラムの順序**: 新しく作るシートは §2.1 の順に予約カラムを置き、その右に各節の表の順で固有カラムを並べる。カラムは名前で識別するため、既存のシートの順序は問わない。
-- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを右端に追加する。見出しより右にもデータがあれば、そのデータが追加したカラムの値として読まれないよう、さらに右に追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
+- **不足カラムの補完**: 予約カラムと固有カラムのうち、見出しに無いものだけを §2.1 の「カラムの追加」に従って追加する。既存のカラムは、2 行目のメタデータが各節の表と違っていても変更しない。データ行も変更しないため、追加したカラムの値は空のままになる（`objectId` の無い行は §2.1 の「識別できない行」になる）。
 - **見出しの無い既存のシート**: 完全に空なら見出しを書き、データだけがあれば 142 とする（§2.1）。
 - **API の設定との関係**: `allow_create_sheet_via_api` と `allow_add_column_via_api` は適用しない。
 - **途中で失敗したとき**: 処理済みのシートは戻さずにエラーを返す。再実行すると不足分だけを補完し、揃っていれば何も書き込まない。
@@ -612,7 +612,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - **フィールド**: `objectId` / `createdAt` / `updatedAt` は `cache_rows` の専用列、それ以外は `data` の JSON パスに対応させる。`a.b` はオブジェクトの中を指す（配列の添字や、配列の要素の中は指せない）。`_` 始まりの名前は、マスターキーの有無にかかわらず 102 とする。`_password_hash` を条件にすると、一致の有無から値を推測できるため。
 - **SQL**: 値はすべてバインドする。JSON パスは、引用を壊す文字（`"`、`\`、制御文字）を拒否したうえで SQL に埋め込む。D1 のバインド変数は 1 文あたり 100 個までなので、`$in` / `$nin` の値は型の種類ごとに 1 つの JSON 配列にまとめ、個数にかかわらずバインド変数を 1 つしか使わない。その種類の値が 1 個だけなら、等価比較と同じく `= ?` で渡す（`Pointer` は常に JSON 配列）。
 - **条件の数**: 演算子と論理演算子（とその分岐）を合わせて 50 個、バインドする値は 80 個までとし、超えたら 102 とする。D1 の式の深さ（100）とバインド変数の上限に、ACL などの条件を加えても収めるため。
-- **比較できる値**: 文字列・数値・真偽値・`null`・`Date`・`Pointer`。配列・オブジェクト・`File`・`GeoPoint` との等価比較は 102 とする。`$lt` などの大小比較は文字列・数値・`Date` だけを受け付ける。
+- **比較できる値**: 文字列・数値・真偽値・`null`・`Date`・`Pointer`。配列・オブジェクト・`File`・`GeoPoint` との等価比較は 102 とする。`$lt` などの大小比較は文字列・数値・`Date` だけを受け付ける。`File` は `{"photo.name": "<ハッシュ名>"}` のように `name` を指すか、`$exists` で絞り込む。
 - **型**: 型が違う値は一致しない（`1` と `"1"`、`1` と `true`）。大小比較も同じ型の値だけを対象にする。文字列は大文字小文字を区別し、コードポイント順で比べる。`createdAt` / `updatedAt` には `Date` と ISO 8601 文字列のどちらも使える。
 - **配列のフィールド**: 要素のどれかが条件を満たせば一致とする。`$ne` / `$nin` はどの要素も一致しないこと、`$all` は指定した値をすべて含むことを表す。空の `$in` / `$all` は何にも一致しない。
 - **値なし**: 値の無いフィールドは `null` と等しい。そのため `$ne` / `$nin` は（`null` を指定したときを除き）値の無い行にも一致する。`$exists` はキーの有無で判定する。
@@ -731,7 +731,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）で、クライアントごとのリクエスト数を制限する。D1 や Durable Object にはカウンターを持たない。
 
-- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。
+- 上限は 60 秒あたり 600 リクエスト。`wrangler.toml` の `[[ratelimits]]` に静的に書き、変更にはデプロイが必要になる。`namespace_id` は Cloudflare アカウント内で一意な整数とし、同じ値を使う Worker とはカウンターを共有する。リポジトリの値は仮のもので、`sheetdb init` が Worker 名から決めた値に書き換える（§8.1.3）。`init` を使わずにデプロイする場合は手で変える。
 - `period` はバインディングから読み取れないため、`Retry-After` に使う秒数はコードの定数（`RATE_LIMIT_PERIOD_SECONDS`）に持つ。`period` を変えるときは両方を変更する。
 - 制限の単位（キー）は、有効なセッションがあれば `s:<セッショントークン>`、それ以外は `ip:<CF-Connecting-IP>`。トークンが無い、無効、期限切れのリクエストはすべて IP アドレスで数える。未検証のトークンをキーにすると、値を毎回変えるだけで `/login` の総当たりなどの制限を避けられるため。本文の `_SessionToken` も同じ扱いとする（§4.1）。
 - セッションの検証は D1 の `sessions` を 1 回読む。有効な結果は `c.var.session` に保持し、ルートでの検証では読み直さない。無効なトークンはここでは拒否せず、セッションを使うルートが従来どおり 209 を返す。
@@ -853,7 +853,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **`unique`**: 値の無い行同士は重複とみなさない。オブジェクトはキーの順序を無視して比較する。違反は 142（`<カラム名> must be unique.`）とし、Parse の 137 は使わない。呼び出し側が `uniqueColumns` で指定したカラムは、メタデータに `unique` が無くても検査する（`_Groups.name` で使う）。
 - **`required`**: 空文字は空セルになり、読み直すと値が無くなる。`required` のカラムに書く値が空セルになるなら 142 とする。
 - **原子操作**: Parse の `{"__op": ...}` 形式のまま渡す。操作ごとの結果とエラーは §4.4 を参照。
-- **カラムの追加**: 見出しより右に見出しの無いデータがあれば、その列を避けて追加する。確認のため、追加するときだけ読み込みが 1 回増える。
+- **カラムの追加**: 追加位置は §2.1 に従う。読み込みと書き込みを 1 回ずつで済ませるため、新しいフィールドと不足している予約カラムはまとめて追加する。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
 - **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す（`cache_write_failed`、§10）。
@@ -1079,6 +1079,10 @@ R2 の設定:
   - 保存先は現在の `storage_provider` ではなく、行の `provider` で選び、`storageKey` のファイルを削除する。保存先を切り替えた後も、以前のファイルを削除するには元の保存先の設定と Secret を残しておく。
   - ストレージ、`_Files` の順に消す。ストレージからの削除に失敗したら行を変更しない。行の空欄化に失敗したら、ファイルは消えて行だけが残る。`delete` は既に無いファイルも成功とするため、同じリクエストを再送すれば行を消せる。
   - 行がキャッシュにだけ残り、シートに無ければ、キャッシュから除いて成功とする。
+- `File` 型のフィールドは参照だけを持つ（形式は §2.2）。アップロードの応答の `name` と `url` に `__type: "File"` を付けて保存し、保存した値をそのまま返す。
+  - 保存時に、`name` が `_Files` にあるかと、`url` が正しい配信 URL かは確かめない。`name` が無いか空、`url` が文字列でない値は 111 とする。
+  - フィールドの置き換えや `Delete` 操作、オブジェクトの削除をしても、ファイル本体と `_Files` の行は残す（Parse Server 準拠）。消すには `DELETE /files/:fileName` を使う。
+  - 逆に、`DELETE /files/:fileName` でファイルを消しても、それを指すフィールドは書き換えない。残った参照の `url` は配信されなくなるので、必要ならフィールドも更新する。
 - 上限サイズは設定 `max_file_size_bytes`（既定 50 MB）。
 
 Google Drive プロバイダー（`google_drive`）の動作:
@@ -1098,12 +1102,12 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
-3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。他は エンドポイント / リージョン / バケット / 鍵を入力）、または Google Drive（保存先フォルダは Web 画面で選択）。
-4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。
+3. D1 データベースを作成。ファイルストレージを選択: S3 互換（R2 を選んだ場合は `wrangler r2 bucket create` と R2 の S3 API トークン作成を案内。どちらもバケット / エンドポイント / リージョン / 配信 URL のベース / 鍵を入力。リージョンは R2 なら `auto` を既定にし、配信 URL は R2 では必須、他は省略可）、または Google Drive（保存先フォルダは Web 画面で選択）。
+4. Google Cloud の OAuth クライアント ID / シークレットを入力（作成手順を画面に表示）。種類は「ウェブ アプリケーション」、リダイレクト URI は `https://<host>/setup/oauth/callback`。続けて、Google Picker に渡すブラウザ API キー（`google_api_key`。`setDeveloperKey` 用）とプロジェクト番号（`google_project_number`。`setAppId` 用で、スコープ `drive.file` では必須）を入力。どちらもブラウザに公開される値なので `settings` に保存し、API キーは HTTP リファラー（Worker のホストと `https://docs.google.com/*`）で制限するよう案内する。
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。
-8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
+8. D1 マイグレーション、`settings` の D1 `configs` への書き込み、`wrangler secret put`、`wrangler deploy` を実行（§8.1.3）。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
 
@@ -1115,6 +1119,8 @@ Google Drive プロバイダー（`google_drive`）の動作:
   "projectName": "My App",
   "workerName": "my-app",
   "customDomain": "api.example.com",
+  "d1DatabaseId": "11111111-2222-4333-8444-555555555555",
+  "endpoint": "https://api.example.com",
   "settings": {
     "storage_provider": "s3",
     "cache_ttl_seconds": 1800,
@@ -1130,10 +1136,12 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `projectName` | ○ | プロジェクト名（1〜100 文字） |
 | `workerName` | ○ | Worker 名。英小文字・数字・ハイフンの 1〜63 文字 |
 | `customDomain` | - | カスタムドメイン（ホスト名のみ） |
+| `d1DatabaseId` | - | 作成した D1 データベースの ID。あれば再実行時に作成せず、これを使う |
+| `endpoint` | - | デプロイ先のオリジン（`https://` とホスト名のみ） |
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
-- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`、`google_api_key`、`google_project_number`。
 - 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
 - このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
 
@@ -1142,9 +1150,36 @@ Google Drive プロバイダー（`google_drive`）の動作:
 - `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
 - 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
 - 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
-- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。
+- 秘匿情報は、履歴やプロセス一覧に残るためフラグでは受け付けない。対話モードでは非表示で入力し、`--yes` では環境変数だけで受け取る（例: `SHEETDB_GOOGLE_CLIENT_SECRET`）。
+- 入力された Workers Secret の値は、Secret 名をキーにして `ctx.answers` に入れ（例: `ctx.answers.GOOGLE_CLIENT_SECRET`）、手順 8 で登録するまでメモリにだけ置く。`GOOGLE_CLIENT_ID` は秘匿情報ではないためフラグでも渡せるが、同じ方法で受け渡す。
+- 入力項目としての「R2 を使うか」（`--use-r2`）は案内と検証を切り替えるためだけのもので、保存しない。`--yes` で省略したら、エンドポイントのホスト名から判定する（エンドポイントも無ければ R2 とみなす）。
+- Google Drive を選んだら S3 の鍵は登録しない。既存の設定ファイルにある `s3_*` はそのまま残す。
+- 任意の文字列（`customDomain`、Auth0、メール、`public_url`、R2 以外の `s3_public_base_url`）は、空の回答で設定を消す。フラグでは空文字を渡す（環境変数の空文字は未指定とみなす）。
+- Auth0 はドメインと Client ID の両方を必要とし、ドメインを消したら Client ID も消す。`verify_user_emails` を true にするには `email_from` と `public_url` が必要（確認メールを送れないと、登録したユーザーがログインできなくなるため）。対話モードでは、どちらかが無ければ質問せず false にする。
+- 設定ファイルの `secrets` には、登録が済んでから名前だけを追加する。`secrets` に名前がある Secret は入力を省略でき、その場合 `ctx.answers` には入らず、登録済みの値を変更しない。Worker 名を変えたら、Secret は Worker ごとに登録するものなので `secrets` を空に戻す。
 - 終了コードは成功 0、エラー 1、利用者による中断 130。
 - 処理は `SetupStep { id, run(ctx) }` の配列（`packages/cli/src/steps/index.ts` の `SETUP_STEPS`）として順に実行する。
+
+#### 8.1.3 Cloudflare の自動設定
+
+wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
+
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
+   1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
+   2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
+   3. `wrangler d1 migrations apply DB --remote`。
+   4. `settings` を D1 `configs` に反映する。SQL を一時ファイルに書き、`wrangler d1 execute DB --remote --yes --file <一時ファイル>` で実行して、成否によらず削除する。サーバー側に書き込み API は設けない。
+      - 値は §8.3 の保存形式の文字列にして upsert する。`created_at` は維持し、`updated_at` は現在時刻にする。
+      - 設定ファイルを正とし、`settings` に書けるキー（§8.1.1）のうちファイルに無いものは削除する。それ以外のキー（`spreadsheet_id`、`google_refresh_token`、`google_drive_folder_id`、`setup_*` など）には触れない。
+      - 再実行時も毎回書き込む。セットアップ画面が Picker 用の値を使うため、ブラウザを開く前に済ませる。
+   5. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   6. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   7. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
+
+- D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
+- Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
+- 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
 
 ### 8.2 Google の Web 画面
 
@@ -1164,6 +1199,32 @@ CLI は次の 2 つのエンドポイントを使う。どちらもベースパ�
 - `GET /_sheetdb/setup/status`: `{"state", "spreadsheetId"?, "completedAt"?}` を返す。`state` は `pending` か `completed`、`completedAt` は `completed` のときだけ返す。日時はどちらも ISO 8601 文字列。
 - `completed` は、`spreadsheet_id` と `setup_completed_at` があり、トークンが削除済みであること。トークンは完了時にだけ削除するため、再発行後に放置して期限が切れた場合は `pending` のままになる。このとき、保存済みの設定による API の動作には影響しない。
 - 画面（`/setup` 以下）はベースパスの外に置き、`Cache-Control: no-store` と `Referrer-Policy: no-referrer` を付ける。ページの表示ではトークンを消費しない。
+
+#### Google OAuth
+
+- `/setup/oauth/start?token=...` は `access_type=offline`、`prompt=consent` で同意画面へリダイレクトする。リダイレクト URI は `https://<worker>/setup/oauth/callback`（画面を開いたオリジン）で、Google Cloud の OAuth クライアント（ウェブ アプリケーション）に登録しておく。
+- `state` は 32 バイトの乱数で、セットアップトークンと組にした SHA-256 だけを D1 に保存する。1 回使うか、`/setup/oauth/start` を開き直すか、トークンを再発行すると無効になる。
+- セットアップトークンを持たないブラウザからのコールバック（CSRF）を拒否するため、セットアップトークンを `HttpOnly`、`SameSite=Lax`、`Path=/setup` の Cookie（https では `Secure`）に入れ、`state` と合わせて確かめる。同じトークンを持つ別のブラウザは区別しない（トークンがあれば、自分でログインをやり直せるため）。トークンそのものは Google に送らない。
+- 認可コードは 1 回しか使えないため、交換に失敗しても再試行せず、ログインのやり直しを案内する。スコープ `drive.file` が許可されていない場合や、リフレッシュトークンが返らない場合も保存しない。
+- リフレッシュトークンはログインに成功した時点で上書きする。キャッシュ済みのアクセストークンは、リフレッシュトークンが変わると使われなくなる（§5.5）。再セットアップで別の Google アカウントを使うと、シートを選び終えるまで API がエラーになりうる。
+
+#### Google Picker
+
+- `/setup/picker` は `https://apis.google.com/js/api.js` から Picker を読み込む。スプレッドシートを選んで保存した後、`storage_provider` が `google_drive` なら `?target=folder` でフォルダを選ばせる。
+- Picker に渡すアクセストークンは、画面を開くたびにリフレッシュトークンから取得し直し、D1 や Cookie には保存しない。セットアップトークンの Cookie を持つブラウザにだけ返す。スコープは `drive.file` なので、このトークンで触れるのは利用者が選んだファイルに限られる。
+- Picker には次の 2 つの設定を必ず渡す。どちらも必須で、未設定なら Picker の画面に不足しているキー名を表示し、Google には問い合わせない。
+  - `google_api_key`: `setDeveloperKey` に渡すブラウザ用 API キー。OAuth クライアントと同じプロジェクトで作る。ブラウザに公開されるため、Google Cloud で Google Picker API と HTTP リファラーに制限しておく。Picker は `docs.google.com` の iframe で動くため、リファラーには Worker のホスト（`https://<worker>/*`）と `https://docs.google.com/*` の両方を含める。
+  - `google_project_number`: `setAppId` に渡す Google Cloud のプロジェクト番号（数字列）。スコープ `drive.file` では、これが無いと選んだファイルへの権限がアプリに付かない。
+- Google Cloud のプロジェクトで Google Picker API、Google Sheets API、Google Drive API（Google Drive に保存する場合）を有効にしておく。
+- `POST /setup/select` はフォーム形式で `token` と、`spreadsheetId` か `folderId` のどちらか一方を受け取る。リフレッシュトークンで実際に開けること（フォルダはファイルを追加できること）を確かめてから保存する。スプレッドシートを保存したら、以前の内容を返さないよう D1 のキャッシュをすべて破棄する。
+- CSP で、スクリプトは nonce 付きのものと Google の配信元に、画面の埋め込みは Google に限る。`Referrer-Policy` はこの画面だけ `strict-origin` とする。
+
+#### 完了処理
+
+- 最後の選択を保存したら、続けて既定シートを用意する（`ensureDefaultSheets`）。カラムの追加位置が競合しないよう、書き込みと同じ Durable Object（§5.3）で、既定シートへの書き込みと直列化して実行する。書くものが無かった場合は、`_Users` の `objectId` の見出しに同じ値を書き、閲覧専用でないことを確かめる。この見出しを数式で入力していた場合、数式は残らず、同じ表示値の文字列に置き換わる。
+- 用意できたら D1 のキャッシュを破棄し、`setup_completed_at` の保存と、`setup_token_hash` / `setup_token_expires_at` / `setup_oauth_state_hash` の削除を不可分に行う。処理中にトークンが再発行されるか、別のスプレッドシートが選ばれた場合は完了とせず、トークンも消さない。
+- 途中で失敗したらトークンを残し、期限内なら選択からやり直せるようにする。用意済みのシートとカラムは変更しない。
+- 完了後にやり直すには、トークンを再発行する。完了するまで `state` は `pending` に戻る。
 
 ### 8.3 設定（D1 `configs`）
 
@@ -1193,11 +1254,14 @@ CREATE TABLE configs (
 | `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
+| `google_api_key` | - | Google Picker に渡すブラウザ用 API キー（必須、§8.2） |
+| `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `log_level` | `info` | 出力するログの最低レベル。`debug` / `info` / `warn` / `error`（§10）。CLI では尋ねず、D1 を直接書き換えて変更する |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
+| `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
 | `setup_completed_at` | - | 最後にセットアップを完了した日時（Unix 秒） |
 
 Secrets（Workers Secret）: `APPLICATION_ID`、`MASTER_KEY`、`REST_API_KEY`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`CONFIG_ENCRYPTION_KEY`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`。
@@ -1302,7 +1366,7 @@ v1:<IV の Base64>:<暗号文の Base64>
 
 | `errorKind` | 条件 | 主な原因 |
 |---|---|---|
-| `auth` | 401、クォータ以外の 403、リフレッシュトークンやクライアント情報の拒否（`invalid_grant` など） | 認可の失効、権限の不足 |
+| `auth` | 401、クォータ以外の 403、リフレッシュトークン・認可コード・クライアント情報の拒否（`invalid_grant` など） | 認可の失効、権限の不足 |
 | `not_found` | 404、一覧に指定した名前のシートが無い | スプレッドシートやシートの削除 |
 | `quota` | 429、`rateLimitExceeded` / `userRateLimitExceeded` / `quotaExceeded` などを理由とする 403 | クォータの超過 |
 | `invalid_request` | 400 とその他の 3xx / 4xx | 範囲の誤り。値の読み取りでは、シートが無い場合も Google が 400 を返すためここに入る |
