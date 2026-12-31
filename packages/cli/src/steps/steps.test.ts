@@ -57,9 +57,14 @@ describe("各ステップの質問", () => {
       "client-secret",
       "key",
       "1",
+      "",
       "-1",
       "60",
       false,
+      false,
+      "",
+      "",
+      "",
     ]);
     const ctx = await setupContext({ prompter: fake.prompter });
     await runSteps(QUESTION_STEPS, ctx);
@@ -74,6 +79,8 @@ describe("各ステップの質問", () => {
         allow_create_sheet_via_api: false,
         google_api_key: "key",
         google_project_number: "1",
+        allow_add_column_via_api: false,
+        verify_user_emails: false,
       },
       secrets: [],
     });
@@ -86,12 +93,17 @@ describe("各ステップの質問", () => {
     const fake = createFakePrompter([
       "worker",
       "",
-      "s3",
+      "google_drive",
       "id",
       "secret",
       "key",
       "1",
+      "",
       true,
+      true,
+      "",
+      "",
+      "",
     ]);
     await runSteps(
       QUESTION_STEPS,
@@ -100,7 +112,7 @@ describe("各ステップの質問", () => {
         answers: { projectName: "App", cacheTtlSeconds: "100" },
       }),
     );
-    expect(fake.questions).toHaveLength(8);
+    expect(fake.questions).toHaveLength(13);
   });
 
   it("既存の値を初期値にし、カスタムドメインは空にすると消える", async () => {
@@ -108,13 +120,18 @@ describe("各ステップの質問", () => {
       "App",
       "app",
       "",
-      "s3",
+      "google_drive",
       "id",
       "secret",
       "key",
       "1",
+      "",
       "75",
       true,
+      true,
+      "",
+      "",
+      "",
     ]);
     const ctx = await setupContext({
       prompter: fake.prompter,
@@ -141,8 +158,13 @@ describe("各ステップの質問", () => {
       undefined,
       undefined,
       undefined,
+      "",
       "75",
       false,
+      true,
+      "",
+      "",
+      "",
     ]);
     expect(ctx.config).not.toHaveProperty("customDomain");
   });
