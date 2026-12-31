@@ -1,12 +1,27 @@
 import { env as testEnv } from "cloudflare:workers";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  type FakeSheet,
+  fakeClient,
+  sheet,
+} from "../../test/fake-sheets-client.ts";
 import { createApp } from "../app.ts";
 import { getCachedSheet } from "../cache/index.ts";
 import { getConfig, setConfig, updateConfigs } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { cacheSheets, configs } from "../db/schema.ts";
+import { setSheetWriterDependencies } from "../do/index.ts";
 import type { Bindings } from "../env.ts";
 import { issueSetupToken } from "../setup/index.ts";
+import { SheetsApiError } from "../sheets/index.ts";
 
 const APP_ID = crypto.randomUUID();
 const MASTER_KEY = crypto.randomUUID();
@@ -436,8 +451,20 @@ describe("Google OAuth", () => {
     let pickerEnv: Bindings;
     let cookie: string;
     let token: string;
+    let fake: ReturnType<typeof fakeClient>;
+
+    const useSheets = (sheets?: Record<string, FakeSheet>) => {
+      fake = fakeClient(sheets);
+      setSheetWriterDependencies({
+        createClient: () => Promise.resolve(fake.client),
+      });
+    };
+    afterEach(() => {
+      setSheetWriterDependencies();
+    });
 
     beforeEach(async () => {
+      useSheets();
       pickerEnv = {
         ...oauthEnv,
         GOOGLE_CLIENT_ID: CLIENT_ID,
@@ -655,6 +682,142 @@ describe("Google OAuth", () => {
       } finally {
         log.mockRestore();
       }
+    });
+
+    const status = async () => (await call("GET", "status")).json();
+
+    it("既定シートを作成し、トークンを失効させて完了する", async () => {
+      reply({ "/v4/spreadsheets/sheet-1": meta });
+      const res = await select({ spreadsheetId: "sheet-1" });
+
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("セットアップが完了しました");
+      expect(res.headers.get("set-cookie")).toMatch(
+        /^sheetdb_setup=;.*Max-Age=0/,
+      );
+      for (const name of ["_Users", "_Groups", "_Files"]) {
+        expect(fake.cells(name)[0]).toContain("objectId");
+      }
+      expect(await status()).toMatchObject({
+        state: "completed",
+        spreadsheetId: "sheet-1",
+      });
+      const keys = (await db.select().from(configs)).map(({ key }) => key);
+      expect(keys.filter((key) => key.startsWith("setup_"))).toEqual([
+        "setup_completed_at",
+      ]);
+      expect((await open(`/setup?token=${token}`)).status).toBe(410);
+      expect((await openPicker()).status).toBe(410);
+    });
+
+    it("完了後も、再発行したトークンでやり直せる", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      await select({ spreadsheetId: "sheet-1" });
+
+      ({ token } = await issue());
+      expect(await status()).toEqual({
+        state: "pending",
+        spreadsheetId: "sheet-1",
+      });
+      expect((await select({ spreadsheetId: "sheet-2" })).status).toBe(200);
+      expect(await status()).toMatchObject({
+        state: "completed",
+        spreadsheetId: "sheet-2",
+      });
+    });
+
+    it.each([
+      ["permission_denied", 400, "選択したファイルを使えません"],
+      ["server_error", 500, "既定シートを準備できませんでした"],
+    ] as const)(
+      "シートの準備が %s で失敗したら、完了とせずやり直せる",
+      async (reason, code, title) => {
+        const log = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => undefined);
+        try {
+          reply({ "/v4/spreadsheets/": meta });
+          fake.client.getSpreadsheetMeta.mockRejectedValueOnce(
+            new SheetsApiError(reason),
+          );
+          const res = await select({ spreadsheetId: "sheet-1" });
+          expect(res.status).toBe(code);
+          expect(await res.text()).toContain(title);
+          expect(await status()).toMatchObject({ state: "pending" });
+
+          expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(200);
+          expect(await status()).toMatchObject({ state: "completed" });
+        } finally {
+          log.mockRestore();
+        }
+      },
+    );
+
+    it("既存のシートの内容が原因なら、理由を表示する", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      useSheets({ _Users: sheet([["objectId", "objectId"], []]) });
+      const res = await select({ spreadsheetId: "sheet-1" });
+
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(
+        "スプレッドシートの内容を確認してください",
+      );
+      expect(await status()).toMatchObject({ state: "pending" });
+    });
+
+    it("処理中にトークンが再発行されたら、新しいトークンを残す", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      let reissued = "";
+      const original = fake.client.getSpreadsheetMeta.getMockImplementation()!;
+      fake.client.getSpreadsheetMeta.mockImplementationOnce(async () => {
+        reissued = (await issueSetupToken(db, env)).token;
+        return original();
+      });
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(410);
+      expect(await status()).toMatchObject({ state: "pending" });
+      expect((await open(`/setup?token=${reissued}`)).status).toBe(200);
+    });
+
+    it("準備中に別のスプレッドシートが選ばれたら、完了しない", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      const original = fake.client.getSpreadsheetMeta.getMockImplementation()!;
+      fake.client.getSpreadsheetMeta.mockImplementationOnce(async () => {
+        await setConfig(db, pickerEnv, "spreadsheet_id", "sheet-2");
+        return original();
+      });
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(410);
+      expect(await status()).toEqual({
+        state: "pending",
+        spreadsheetId: "sheet-2",
+      });
+      expect((await open(`/setup?token=${token}`)).status).toBe(200);
+    });
+
+    it("準備済みでも閲覧専用なら、選び直しを案内する", async () => {
+      reply({ "/v4/spreadsheets/": meta });
+      await select({ spreadsheetId: "sheet-1" });
+      ({ token } = await issue());
+      const before = structuredClone(fake.cells("_Users"));
+      fake.client.updateValues.mockRejectedValueOnce(
+        new SheetsApiError("permission_denied", 403),
+      );
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(400);
+      expect(await status()).toMatchObject({ state: "pending" });
+
+      expect((await select({ spreadsheetId: "sheet-1" })).status).toBe(200);
+      expect(fake.cells("_Users")).toEqual(before);
+    });
+
+    it("スプレッドシートを選ぶ前にフォルダを送っても、完了しない", async () => {
+      reply({ "/drive/v3/files/folder-1": folder });
+      const res = await select({ folderId: "folder-1" });
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(
+        "/setup/picker?target=spreadsheet",
+      );
     });
 
     it("不正な入力は、Google に問い合わせずに拒否する", async () => {

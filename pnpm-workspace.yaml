@@ -8,7 +8,9 @@ catalog:
   "@vitest/coverage-v8": ^4.1.0
   vitest: ^4.1.0
 
-# 実行バイナリは optionalDependencies で入るため、postinstall は実行しない
+# postinstall は実行しない。esbuild と workerd の実行バイナリは optionalDependencies で入り、
+# core-js-pure（parse の依存）は寄付の案内を表示するだけ
 allowBuilds:
+  core-js-pure: false
   esbuild: false
   workerd: false
