@@ -109,7 +109,7 @@ export async function warmSheetCaches(
       await ensureSheetCache({ ...ctx, waitUntil }, sheetName);
       await Promise.all(pending);
     } catch (error) {
-      logRefreshFailure(error);
+      logRefreshFailure(error, sheetName);
     }
   }
 }

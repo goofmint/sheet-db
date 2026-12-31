@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigError, setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { configs } from "../db/schema.ts";
+import { errorKindOf } from "./error-kind.ts";
 import {
   createGoogleTokenProvider,
   getGoogleTokenProviderFromEnv,
@@ -17,6 +18,17 @@ const credentials = {
 
 const tokenResponse = (accessToken: string, expiresIn = 3600) =>
   Response.json({ access_token: accessToken, expires_in: expiresIn });
+
+/** 本文の途中で通信が切れる応答。 */
+const brokenBody = (status: number) =>
+  new Response(
+    new ReadableStream({
+      pull(controller) {
+        controller.error(new TypeError("dummy"));
+      },
+    }),
+    { status },
+  );
 
 type Reply = Response | Error | Promise<Response>;
 
@@ -201,8 +213,22 @@ describe("createGoogleTokenProvider", () => {
     const error = await catchAuthError(provider.getAccessToken());
 
     expect(error.code).toBe("token_endpoint_unavailable");
+    expect(errorKindOf(error)).toBe("unavailable");
     expect(fetchFn).toHaveBeenCalledTimes(4);
     expect(sleep).toHaveBeenCalledTimes(3);
+  });
+
+  it("失敗の応答の本文が途切れても、ステータスで分類する", async () => {
+    const { provider } = setup(
+      ...Array.from({ length: 4 }, () => brokenBody(503)),
+    );
+
+    const error = await catchAuthError(provider.getAccessToken());
+
+    expect(error).toMatchObject({
+      code: "token_endpoint_unavailable",
+      status: 503,
+    });
   });
 
   it.each([

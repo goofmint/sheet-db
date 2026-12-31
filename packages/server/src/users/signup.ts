@@ -6,12 +6,8 @@ import { getConfig } from "../config/index.ts";
 import { getSheetWriter } from "../do/index.ts";
 import { sendVerificationEmail } from "../email/templates.ts";
 import type { Bindings } from "../env.ts";
-import {
-  emailTaken,
-  logInternalError,
-  ParseError,
-  usernameTaken,
-} from "../errors/index.ts";
+import { emailTaken, ParseError, usernameTaken } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import { generateObjectId } from "../parse/index.ts";
 import { findUser, USERS_SHEET } from "./index.ts";
 
@@ -121,7 +117,9 @@ export async function signUp(
     // 行は作成済みなので、送信に失敗してもサインアップは成功とする
     ctx.waitUntil(
       sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
-        logInternalError,
+        (error: unknown) => {
+          logError("email_send_failed", error);
+        },
       ),
     );
   }

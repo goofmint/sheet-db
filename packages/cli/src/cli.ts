@@ -3,6 +3,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { init } from "./commands/init.ts";
 import { DEFAULT_CONFIG_FILE } from "./config/io.ts";
 import { CliError } from "./errors.ts";
+import type { Host } from "./host.ts";
 import {
   ANSWER_IDS,
   ANSWER_OPTIONS,
@@ -22,6 +23,7 @@ export interface CliEnvironment {
   stderr: (line: string) => void;
   createPrompter: () => Prompter;
   createWrangler: () => Wrangler;
+  host: Host;
 }
 
 export function helpText(): string {
@@ -43,6 +45,7 @@ export function helpText(): string {
 init のオプション:
   -y, --yes
       質問せずに実行する（CI 向け）。未指定の項目は現在の値か既定値になる。
+      ブラウザでの Google 連携は行わない。
       カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあれば置き換える
   --config <パス>
       設定ファイルのパス（既定: ${DEFAULT_CONFIG_FILE}）
@@ -112,6 +115,7 @@ async function dispatch(
       ? environment.createPrompter()
       : createSilentPrompter(environment.stdout),
     wrangler: environment.createWrangler(),
+    host: environment.host,
   });
 }
 

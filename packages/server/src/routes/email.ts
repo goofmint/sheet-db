@@ -10,9 +10,9 @@ import {
   emailNotFound,
   errorResponse,
   handleValidation,
-  logInternalError,
   operationForbidden,
 } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { findUser } from "../users/index.ts";
 
@@ -84,7 +84,9 @@ export const email = new OpenAPIHono<ParseEnv>({
         sendPasswordResetEmail(ctx.db, c.env, {
           userObjectId: user.objectId,
           email: address,
-        }).catch(logInternalError),
+        }).catch((error: unknown) => {
+          logError("email_send_failed", error);
+        }),
       );
     } else if (c.var.parse.isMaster) {
       throw emailNotFound();
@@ -106,7 +108,9 @@ export const email = new OpenAPIHono<ParseEnv>({
         sendVerificationEmail(ctx.db, c.env, {
           userObjectId: user.objectId,
           email: address,
-        }).catch(logInternalError),
+        }).catch((error: unknown) => {
+          logError("email_send_failed", error);
+        }),
       );
     }
     return c.json({}, 200);

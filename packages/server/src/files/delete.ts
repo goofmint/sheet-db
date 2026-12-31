@@ -16,11 +16,8 @@ import {
 import { cacheRows } from "../db/schema.ts";
 import { getSheetWriter } from "../do/index.ts";
 import type { Bindings } from "../env.ts";
-import {
-  fileDeleteError,
-  logInternalError,
-  ParseError,
-} from "../errors/index.ts";
+import { fileDeleteError, ParseError } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import { isHashedFileName } from "../storage/index.ts";
 import { getFileStorage } from "./storage.ts";
 import { FILES_SHEET } from "./upload.ts";
@@ -69,7 +66,7 @@ export async function deleteFile(
       await deleteCacheRow(ctx.db, FILES_SHEET, row.objectId);
       return;
     }
-    logInternalError(error);
+    logError("file_delete_failed", error);
     throw fileDeleteError();
   }
 }

@@ -12,6 +12,7 @@ import {
   getSheetRowsFromCache,
   REFRESH_TIMEOUT_SECONDS,
 } from "./read.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const db = createDb(env.DB);
 const NOW = Date.parse("2026-12-28T00:00:00Z") / 1000;
@@ -179,8 +180,13 @@ describe("prefetchExpiringSheets", () => {
       await db.run(sql`DROP TRIGGER reject_a`);
     }
 
-    expect(log.mock.calls).toEqual([
-      ["キャッシュの再取得に失敗しました (CacheStoreError)"],
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_refresh_failed",
+        sheetName: "A",
+        errorName: "CacheStoreError",
+      },
     ]);
     log.mockRestore();
   });

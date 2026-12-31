@@ -1,5 +1,6 @@
 import type { ResolvedConfig } from "@sheetdb/shared";
 import type { Bindings } from "../env.ts";
+import { log } from "../log/index.ts";
 import { CloudflareEmailProvider } from "./cloudflare.ts";
 import { EmailDisabledError } from "./errors.ts";
 import { emailAddressSchema } from "./mime.ts";
@@ -17,9 +18,7 @@ export function createEmailProviderFromEnv(
   config: Pick<ResolvedConfig, "email_from" | "app_name">,
 ): EmailProvider {
   if (!env.EMAIL) {
-    console.warn(
-      "EMAIL バインディングが無いため、メールは配送されません（NoopEmailProvider）",
-    );
+    log("warn", "email_delivery_disabled");
     return new NoopEmailProvider();
   }
   const address = emailAddressSchema.safeParse(config.email_from);
