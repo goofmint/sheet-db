@@ -1329,6 +1329,11 @@ v1:<IV の Base64>:<暗号文の Base64>
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
   - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
+  - Google Sheets の結合テスト（`src/sheets/sheets.integration.test.ts`）は、環境変数 `TEST_SPREADSHEET_ID` / `TEST_GOOGLE_CLIENT_ID` / `TEST_GOOGLE_CLIENT_SECRET` / `TEST_GOOGLE_REFRESH_TOKEN` がすべて揃ったときだけ動く。
+    - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、`packages/server` で `node scripts/get-test-credentials.mjs` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値を端末に 1 回だけ表示する。`drive.file` ではアプリが作ったファイルしか扱えないため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら実行し直し、4 つとも登録し直す。
+    - ローカルでの実行: 4 つの環境変数を設定し、`pnpm --filter @sheetdb/server run test:integration:sheets` を実行する。
+    - CI での実行: 同じ名前で GitHub Actions のシークレットに登録すると、`.github/workflows/integration.yml` が main への push と手動実行で動かす。プルリクエストでは動かさない。4 つとも未登録なら省略し、一部だけなら失敗させる。
+    - テストは名前の末尾が `_it_<乱数>` のシートを作り、終了時に削除する。強制終了で残ったものは手で削除してよい。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 

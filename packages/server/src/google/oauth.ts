@@ -12,6 +12,8 @@ export interface AuthorizationUrlOptions {
   clientId: string;
   redirectUri: string;
   state: string;
+  /** PKCE（S256）の code_challenge。省略すると PKCE を使わない。 */
+  codeChallenge?: string;
 }
 
 /** 同意画面の URL を作る。毎回リフレッシュトークンを受け取れるよう、必ず同意を求める。 */
@@ -19,6 +21,7 @@ export function buildAuthorizationUrl({
   clientId,
   redirectUri,
   state,
+  codeChallenge,
 }: AuthorizationUrlOptions): string {
   const url = new URL(AUTHORIZATION_ENDPOINT);
   url.search = new URLSearchParams({
@@ -29,6 +32,10 @@ export function buildAuthorizationUrl({
     access_type: "offline",
     prompt: "consent",
     state,
+    ...(codeChallenge !== undefined && {
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+    }),
   }).toString();
   return url.href;
 }
@@ -46,6 +53,8 @@ export interface ExchangeCodeOptions {
   code: string;
   /** 同意画面に渡したものと同じ値 */
   redirectUri: string;
+  /** 同意画面に `codeChallenge` を渡したときの、元の code_verifier */
+  codeVerifier?: string;
   fetch?: typeof fetch;
 }
 
@@ -58,6 +67,7 @@ export async function exchangeAuthorizationCode({
   clientSecret,
   code,
   redirectUri,
+  codeVerifier,
   fetch: fetchFn = fetch,
 }: ExchangeCodeOptions): Promise<string> {
   let response: Response;
@@ -71,6 +81,7 @@ export async function exchangeAuthorizationCode({
         client_secret: clientSecret,
         code,
         redirect_uri: redirectUri,
+        ...(codeVerifier !== undefined && { code_verifier: codeVerifier }),
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

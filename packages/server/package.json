@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "test:integration:sheets": "vitest run src/sheets/sheets.integration.test.ts --coverage.enabled=false",
     "test:e2e": "vitest run --coverage.enabled=false src/parse-sdk.e2e.test.ts"
   },
   "dependencies": {
