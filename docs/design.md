@@ -1141,7 +1141,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
-- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`。
+- `settings` に書けるキーは `storage_provider`、`s3_endpoint`、`s3_bucket`、`s3_region`、`s3_public_base_url`、`cache_ttl_seconds`、`allow_create_sheet_via_api`、`allow_add_column_via_api`、`auth0_domain`、`auth0_client_id`、`email_from`、`app_name`、`public_url`、`verify_user_emails`、`google_api_key`、`google_project_number`。
 - 未知のキーは拒否する。URL は認証情報・クエリ・フラグメントを含むものを拒否する。検証エラーに入力値は表示しない。
 - このファイルがあることはセットアップの完了を意味しない。外部リソースを作るステップは、途中で失敗しても再実行できるよう、その時点の設定を保存してよい。
 
@@ -1204,6 +1204,17 @@ CLI は次の 2 つのエンドポイントを使う。どちらもベースパ�
 - 認可コードは 1 回しか使えないため、交換に失敗しても再試行せず、ログインのやり直しを案内する。スコープ `drive.file` が許可されていない場合や、リフレッシュトークンが返らない場合も保存しない。
 - リフレッシュトークンはログインに成功した時点で上書きする。キャッシュ済みのアクセストークンは、リフレッシュトークンが変わると使われなくなる（§5.5）。再セットアップで別の Google アカウントを使うと、シートを選び終えるまで API がエラーになりうる。
 
+#### Google Picker
+
+- `/setup/picker` は `https://apis.google.com/js/api.js` から Picker を読み込む。スプレッドシートを選んで保存した後、`storage_provider` が `google_drive` なら `?target=folder` でフォルダを選ばせる。
+- Picker に渡すアクセストークンは、画面を開くたびにリフレッシュトークンから取得し直し、D1 や Cookie には保存しない。セットアップトークンの Cookie を持つブラウザにだけ返す。スコープは `drive.file` なので、このトークンで触れるのは利用者が選んだファイルに限られる。
+- Picker には次の 2 つの設定を必ず渡す。どちらも必須で、未設定なら Picker の画面に不足しているキー名を表示し、Google には問い合わせない。
+  - `google_api_key`: `setDeveloperKey` に渡すブラウザ用 API キー。OAuth クライアントと同じプロジェクトで作る。ブラウザに公開されるため、Google Cloud で Google Picker API と HTTP リファラーに制限しておく。Picker は `docs.google.com` の iframe で動くため、リファラーには Worker のホスト（`https://<worker>/*`）と `https://docs.google.com/*` の両方を含める。
+  - `google_project_number`: `setAppId` に渡す Google Cloud のプロジェクト番号（数字列）。スコープ `drive.file` では、これが無いと選んだファイルへの権限がアプリに付かない。
+- Google Cloud のプロジェクトで Google Picker API、Google Sheets API、Google Drive API（Google Drive に保存する場合）を有効にしておく。
+- `POST /setup/select` はフォーム形式で `token` と、`spreadsheetId` か `folderId` のどちらか一方を受け取る。リフレッシュトークンで実際に開けること（フォルダはファイルを追加できること）を確かめてから保存する。スプレッドシートを保存したら、以前の内容を返さないよう D1 のキャッシュをすべて破棄する。
+- CSP で、スクリプトは nonce 付きのものと Google の配信元に、画面の埋め込みは Google に限る。`Referrer-Policy` はこの画面だけ `strict-origin` とする。
+
 ### 8.3 設定（D1 `configs`）
 
 ```sql
@@ -1232,6 +1243,8 @@ CREATE TABLE configs (
 | `email_from` / `app_name` / `public_url` | - | メール送信元、メール本文のアプリ名、リンクのベース URL |
 | `verify_user_emails` | false | サインアップ時にメール確認を要求するか |
 | `google_drive_folder_id` | - | Drive 保存先フォルダ |
+| `google_api_key` | - | Google Picker に渡すブラウザ用 API キー（必須、§8.2） |
+| `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |

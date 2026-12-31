@@ -2,7 +2,13 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { html } from "hono/html";
-import { getSecret, setConfig } from "../config/index.ts";
+import { invalidateSheetCache } from "../cache/index.ts";
+import {
+  getConfig,
+  getConfigs,
+  getSecret,
+  setConfig,
+} from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import type { AppEnv } from "../env.ts";
 import {
@@ -13,15 +19,24 @@ import {
 import {
   buildAuthorizationUrl,
   exchangeAuthorizationCode,
+  getGoogleTokenProviderFromEnv,
   GoogleAuthError,
+  type GoogleTokenProvider,
 } from "../google/index.ts";
 import {
   consumeOAuthState,
   issueOAuthState,
   isValidSetupToken,
+  isWritableFolder,
+  pickerContentSecurityPolicy,
+  pickerPage,
+  type PickerTarget,
   SETUP_TOKEN_TTL_SECONDS,
 } from "../setup/index.ts";
 import { rateLimitByIp } from "../middleware/rate-limit.ts";
+import { createSheetsClient, SheetsApiError } from "../sheets/index.ts";
+import { cryptoRandomBytes } from "../parse/index.ts";
+import { toBase64 } from "../encoding/base64.ts";
 import { messagePage, page, setPageHeaders } from "../utils/html-page.ts";
 
 const invalidTokenPage = () =>
@@ -103,9 +118,62 @@ const oauthCallbackRoute = createRoute({
     }),
   },
   responses: {
-    200: htmlResponse("リフレッシュトークンを保存した"),
+    303: { description: "スプレッドシートの選択画面へのリダイレクト" },
     400: htmlResponse("ログインのやり直しが必要"),
     502: htmlResponse("Google から認可を得られない"),
+    ...commonResponses,
+  },
+});
+
+const pickerRoute = createRoute({
+  method: "get",
+  path: "/setup/picker",
+  summary: "スプレッドシートまたは保存先フォルダの選択画面",
+  description: "Google へのログインの後に開く。トークンは Cookie で受け取る。",
+  request: {
+    query: z.object({
+      target: z.enum(["spreadsheet", "folder"]).default("spreadsheet"),
+    }),
+  },
+  responses: {
+    200: htmlResponse("Google Picker を開く画面"),
+    400: htmlResponse("Google へのログインが必要"),
+    ...commonResponses,
+  },
+});
+
+// Google のファイル ID に使われる文字だけを受け付ける
+const FileIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/);
+
+const selectRoute = createRoute({
+  method: "post",
+  path: "/setup/select",
+  summary: "選択したスプレッドシートまたは保存先フォルダの保存",
+  description: "`spreadsheetId` と `folderId` のどちらか一方を送る。",
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/x-www-form-urlencoded": {
+          schema: z
+            .object({
+              token: z.string().optional(),
+              spreadsheetId: FileIdSchema.optional(),
+              folderId: FileIdSchema.optional(),
+            })
+            .refine(
+              ({ spreadsheetId, folderId }) =>
+                (spreadsheetId === undefined) !== (folderId === undefined),
+              "spreadsheetId or folderId is required",
+            ),
+        },
+      },
+    },
+  },
+  responses: {
+    200: htmlResponse("保存した"),
+    303: { description: "保存先フォルダの選択画面へのリダイレクト" },
+    400: htmlResponse("選択したファイルを使えない"),
     ...commonResponses,
   },
 });
@@ -125,6 +193,55 @@ const RETRYABLE_AUTH_ERRORS: Partial<Record<GoogleAuthError["code"], string>> =
     token_endpoint_unavailable:
       "Google に接続できませんでした。しばらくしてからお試しください。",
   };
+
+/** 選んだファイルを使えないときに、選び直してもらう失敗。 */
+const UNUSABLE_SPREADSHEET = new Set<SheetsApiError["reason"]>([
+  "permission_denied",
+  "not_found",
+  "invalid_request",
+]);
+
+const pickerUrl = (target: PickerTarget) => `/setup/picker?target=${target}`;
+
+const unusableFilePage = (target: PickerTarget) =>
+  page(
+    "選択したファイルを使えません",
+    html`<p>
+        編集できるファイルか確認してください。繰り返し失敗する場合は、OAuth
+        クライアントと同じ Google Cloud プロジェクトで Google Picker API、Google
+        Sheets API、Google Drive API が有効か確認してください。
+      </p>
+      <p><a href="${pickerUrl(target)}">もう一度選ぶ</a></p>`,
+  );
+
+/** Picker に必ず渡す設定（設計 §8.2）。 */
+const missingPickerConfigPage = (keys: readonly string[]) =>
+  messagePage(
+    "Google Picker の設定が不足しています",
+    `設定 ${keys.join(", ")} がありません。CLI で設定してから、このページを再読み込みしてください。`,
+  );
+
+/** スプレッドシートを読めるか。Google の障害など、選び直しで解決しない失敗は投げる。 */
+async function canOpenSpreadsheet(
+  tokenProvider: GoogleTokenProvider,
+  spreadsheetId: string,
+): Promise<boolean> {
+  try {
+    await createSheetsClient({
+      spreadsheetId,
+      tokenProvider,
+    }).getSpreadsheetMeta();
+    return true;
+  } catch (error) {
+    if (
+      error instanceof SheetsApiError &&
+      UNUSABLE_SPREADSHEET.has(error.reason)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
 
 /** Google Cloud のクライアントに登録しておくリダイレクト URI。 */
 const redirectUriOf = (c: Context<AppEnv>) =>
@@ -220,12 +337,89 @@ setupPages
       if (!message) throw cause;
       return c.html(retryLoginPage(message, token), 502);
     }
-    // TODO(T9-9): スプレッドシートの選択画面へリダイレクトする
+    return c.redirect(pickerUrl("spreadsheet"), 303);
+  })
+  .openapi(pickerRoute, async (c) => {
+    const token = getCookie(c, TOKEN_COOKIE) ?? "";
+    if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
+    const db = createDb(c.env.DB);
+    const {
+      google_refresh_token: refreshToken,
+      google_api_key: developerKey,
+      google_project_number: appId,
+    } = await getConfigs(db, c.env, [
+      "google_refresh_token",
+      "google_api_key",
+      "google_project_number",
+    ]);
+    if (developerKey === undefined || appId === undefined) {
+      const missing = [
+        ...(developerKey === undefined ? ["google_api_key"] : []),
+        ...(appId === undefined ? ["google_project_number"] : []),
+      ];
+      return c.html(missingPickerConfigPage(missing), 500);
+    }
+    const loginAgain = () =>
+      c.html(retryLoginPage("Google にログインしてください。", token), 400);
+    if (refreshToken === undefined) return loginAgain();
+
+    let accessToken: string;
+    try {
+      const provider = await getGoogleTokenProviderFromEnv(db, c.env);
+      // 選んでいる間に期限が切れないよう、取得済みのトークンは使わない
+      provider.invalidate();
+      accessToken = await provider.getAccessToken();
+    } catch (error) {
+      if (
+        error instanceof GoogleAuthError &&
+        error.code === "refresh_token_revoked"
+      ) {
+        return loginAgain();
+      }
+      throw error;
+    }
+    const nonce = toBase64(cryptoRandomBytes(16));
+    c.header("Content-Security-Policy", pickerContentSecurityPolicy(nonce));
+    // Google が呼び出し元を確かめられるよう、オリジンだけを送る。この URL にトークンは無い
+    c.header("Referrer-Policy", "strict-origin");
     return c.html(
-      messagePage(
-        "Google にログインしました",
-        "スプレッドシートの選択はまだ利用できません。",
-      ),
+      pickerPage({
+        target: c.req.valid("query").target,
+        token,
+        accessToken,
+        appId,
+        developerKey,
+        nonce,
+      }),
+      200,
+    );
+  })
+  .openapi(selectRoute, async (c) => {
+    const { token = "", spreadsheetId, folderId } = c.req.valid("form");
+    if (!(await isValid(c, token))) return c.html(invalidTokenPage(), 410);
+    const db = createDb(c.env.DB);
+    const tokenProvider = await getGoogleTokenProviderFromEnv(db, c.env);
+
+    if (spreadsheetId !== undefined) {
+      if (!(await canOpenSpreadsheet(tokenProvider, spreadsheetId))) {
+        return c.html(unusableFilePage("spreadsheet"), 400);
+      }
+      await setConfig(db, c.env, "spreadsheet_id", spreadsheetId);
+      // 以前のスプレッドシートの内容を返さないようにする
+      await invalidateSheetCache(db);
+      const storage = await getConfig(db, c.env, "storage_provider");
+      if (storage === "google_drive") {
+        return c.redirect(pickerUrl("folder"), 303);
+      }
+    } else if (folderId !== undefined) {
+      if (!(await isWritableFolder(tokenProvider, folderId))) {
+        return c.html(unusableFilePage("folder"), 400);
+      }
+      await setConfig(db, c.env, "google_drive_folder_id", folderId);
+    }
+    // TODO(T9-10): 既定シートを作成し、セットアップを完了する
+    return c.html(
+      messagePage("選択を保存しました", "既定シートの作成はまだ行われません。"),
       200,
     );
   });
