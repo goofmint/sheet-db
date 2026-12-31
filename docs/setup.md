@@ -173,13 +173,13 @@ pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
 
 ### 5.1 セットアップトークンを発行する
 
-マスターキーが履歴に残らないよう、`read` で入力する。
+マスターキーがシェルの履歴やプロセスの一覧に残らないよう、`read` で入力し、標準入力から `curl` に渡す。
 
 ```bash
 read -rs MASTER_KEY
-curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
-  -H "X-Parse-Application-Id: <Application ID>" \
-  -H "X-Parse-Master-Key: $MASTER_KEY"
+printf 'header = "X-Parse-Master-Key: %s"\n' "$MASTER_KEY" |
+  curl -K - -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
+    -H "X-Parse-Application-Id: <Application ID>"
 unset MASTER_KEY
 ```
 
