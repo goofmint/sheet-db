@@ -146,7 +146,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
 ## フェーズ 11（第 2 フェーズ候補）
 
-初期リリースには含めない（要件 §9、設計 §10）。論点と完了条件は各 Issue に記載する。
+初期リリースには含めない（要件 §9、設計 §11）。論点と完了条件は各 Issue に記載する。
 
 - [ ] Cloud Code 相当（保存・削除のフックと Cloud Functions）: [#190](https://github.com/goofmint/sheet-db/issues/190)
 - [ ] LiveQuery 相当（Durable Objects + WebSocket）: [#191](https://github.com/goofmint/sheet-db/issues/191)
