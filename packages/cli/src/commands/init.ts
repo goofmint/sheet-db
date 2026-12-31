@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { DEFAULT_CONFIG_FILE, readConfig, writeConfig } from "../config/io.ts";
 import { createDraft } from "../config/schema.ts";
 import { CancelledError, CliError } from "../errors.ts";
+import type { Host } from "../host.ts";
 import type { Answers } from "../options.ts";
 import type { Prompter } from "../prompts/prompter.ts";
 import { runSteps, SETUP_STEPS, type SetupStep } from "../steps/index.ts";
@@ -17,6 +18,7 @@ export interface InitOptions {
   answers: Answers;
   prompter: Prompter;
   wrangler: Wrangler;
+  host: Host;
   steps?: readonly SetupStep[];
 }
 
@@ -59,11 +61,10 @@ export async function init(options: InitOptions): Promise<void> {
     answers: { ...answers },
     config,
     wrangler: options.wrangler,
+    host: options.host,
     saveConfig,
   });
   await saveConfig();
 
-  prompter.outro(
-    `設定を ${path} に保存しました。Google 連携はまだ行われていません。`,
-  );
+  prompter.outro(`設定を ${path} に保存しました。`);
 }

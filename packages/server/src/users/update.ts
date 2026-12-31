@@ -6,7 +6,7 @@ import { sendVerificationEmail } from "../email/templates.ts";
 // index.ts は送信用の cloudflare:email も読み込むため、必要なモジュールだけを読み込む
 import { revokeUserEmailTokens } from "../email/tokens.ts";
 import type { Bindings } from "../env.ts";
-import { logInternalError } from "../errors/index.ts";
+import { logError } from "../log/index.ts";
 import { USERS_SHEET, type UserValues } from "./index.ts";
 import { toTakenError } from "./signup.ts";
 
@@ -94,7 +94,9 @@ export async function updateUser(
     // 行は更新済みなので、送信に失敗しても更新は成功とする
     ctx.waitUntil(
       sendVerificationEmail(db, env, { userObjectId: objectId, email }).catch(
-        logInternalError,
+        (error: unknown) => {
+          logError("email_send_failed", error);
+        },
       ),
     );
   }

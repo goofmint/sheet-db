@@ -2,6 +2,10 @@
 export const STORAGE_PROVIDERS = ["s3", "google_drive"] as const;
 export type StorageProviderName = (typeof STORAGE_PROVIDERS)[number];
 
+/** ログの重要度。低い順（設計 §10）。 */
+export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
 /** Parse 形式 ACL の 1 主体分。`update` / `delete` は SheetDB 拡張（設計 §3.1）。 */
 export interface ParseAclEntry {
   readonly read?: boolean;
@@ -38,6 +42,7 @@ export const CONFIG_KEYS = [
   "google_project_number",
   "require_rest_api_key",
   "rate_limit_enabled",
+  "log_level",
   "auth0_domain",
   "auth0_client_id",
   "setup_token_hash",
@@ -60,6 +65,7 @@ export const CONFIG_DEFAULTS = {
   verify_user_emails: false,
   require_rest_api_key: false,
   rate_limit_enabled: true,
+  log_level: "info",
 } as const satisfies Partial<ConfigValueTypes>;
 export type ConfigKeyWithDefault = keyof typeof CONFIG_DEFAULTS;
 
@@ -81,6 +87,7 @@ interface NonStringConfigValues {
   setup_token_expires_at: number;
   setup_completed_at: number;
   rate_limit_enabled: boolean;
+  log_level: LogLevel;
 }
 
 /** 設定キーごとの（復号・デコード後の）値の型。 */

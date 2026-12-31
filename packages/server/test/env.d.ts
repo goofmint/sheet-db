@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import type { D1Migration } from "cloudflare:test";
 import type { Bindings } from "../src/env.ts";
+import type { SheetsTestTarget } from "./sheets-test-target.ts";
 
 declare global {
   namespace Cloudflare {
@@ -16,6 +17,8 @@ declare global {
         secretAccessKey: string;
         publicBaseUrl?: string;
       };
+      /** Google Sheets との結合テストの接続先。環境変数が揃っていなければ undefined */
+      SHEETS_TEST?: SheetsTestTarget;
     }
   }
 }

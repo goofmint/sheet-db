@@ -1,8 +1,8 @@
 import type { z } from "@hono/zod-openapi";
 import { PARSE_ERROR_CODES, parseErrorBody } from "@sheetdb/shared";
 import type { Context, ErrorHandler, NotFoundHandler } from "hono";
-import { ConfigError } from "../config/index.ts";
 import { GoogleAuthError } from "../google/index.ts";
+import { type LogEvent, type LogFields, logError } from "../log/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
 import { StorageError } from "../storage/errors.ts";
 import { fromZodError, toParseError } from "./convert.ts";
@@ -13,20 +13,17 @@ function respond(c: Context, { code, message, status }: ParseError) {
   return c.json(parseErrorBody(code, message), status);
 }
 
-/**
- * 内部エラーの原因をログに残す。任意の例外のメッセージには秘匿情報が
- * 入りうるため、含めないと定めている型以外は例外名だけを出力する。
- */
-export function logInternalError(error: unknown): void {
-  const safe =
-    error instanceof ConfigError ||
-    error instanceof GoogleAuthError ||
-    error instanceof SheetsApiError ||
-    error instanceof StorageError;
-  const name = error instanceof Error ? error.name : typeof error;
-  console.error(
-    `Internal server error: ${name}${safe ? `: ${error.message}` : ""}`,
-  );
+/** 例外の種類に応じたイベント名を返す。 */
+function eventOf(error: unknown): LogEvent {
+  if (error instanceof SheetsApiError) return "sheets_api_error";
+  if (error instanceof GoogleAuthError) return "google_auth_error";
+  if (error instanceof StorageError) return "storage_error";
+  return "internal_error";
+}
+
+/** 内部エラー（コード 1）として応答する例外の原因をログに残す。 */
+export function logInternalError(error: unknown, fields?: LogFields): void {
+  logError(eventOf(error), error, fields);
 }
 
 /** 投げられた例外を Parse 形式のレスポンスにする。 */

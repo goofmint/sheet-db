@@ -23,6 +23,7 @@ import {
   REFRESH_TIMEOUT_SECONDS,
 } from "./read.ts";
 import { deleteCacheRow, upsertCacheRow } from "./row.ts";
+import { logsOf } from "../../test/logs.ts";
 
 const db = createDb(env.DB);
 const START = Date.parse("2026-12-28T00:00:00Z") / 1000;
@@ -258,9 +259,18 @@ describe("期限切れのとき", () => {
 
     await t.reader.getSheet("Todo");
     await t.settle();
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      "キャッシュの再取得に失敗しました (SheetsApiError: rate_limited)",
-    );
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_refresh_failed",
+        sheetName: "Todo",
+        errorName: "SheetsApiError",
+        errorKind: "quota",
+        errorCode: "rate_limited",
+        status: 429,
+        message: expect.any(String) as string,
+      },
+    ]);
 
     t.advance(REFRESH_TIMEOUT_SECONDS - 1);
     expect(await ensureSheetCache(t.ctx, "Todo")).toMatchObject({
@@ -282,7 +292,7 @@ describe("期限切れのとき", () => {
 
   it.each([
     [new Error("secret"), "Error"],
-    ["secret", "unknown"],
+    ["secret", "string"],
   ])("想定外の失敗 %s は内容をログに出さない", async (thrown, kind) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const t = await expired();
@@ -291,9 +301,14 @@ describe("期限切れのとき", () => {
     await t.reader.getSheet("Todo");
     await t.settle();
 
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      `キャッシュの再取得に失敗しました (${kind})`,
-    );
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_refresh_failed",
+        sheetName: "Todo",
+        errorName: kind,
+      },
+    ]);
   });
 
   it("再取得の読み込み中に行が更新されたら置き換えず、次の読み取りで取得し直す", async () => {
@@ -482,8 +497,13 @@ describe("他の要求と競合したとき", () => {
 
     expect(titlesOf((await reader.getSheet("Todo"))?.rows)).toEqual(["a", "b"]);
     expect(t.pending).toEqual([]);
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      "キャッシュの再取得に失敗しました (CacheStoreError)",
-    );
+    expect(logsOf(log)).toEqual([
+      {
+        level: "error",
+        event: "cache_refresh_failed",
+        sheetName: "Todo",
+        errorName: "CacheStoreError",
+      },
+    ]);
   });
 });

@@ -4,6 +4,7 @@ import {
 } from "@cloudflare/vitest-pool-workers";
 import { defineConfig, mergeConfig } from "vitest/config";
 import shared from "../../vitest.shared.ts";
+import { sheetsTestFromEnv } from "./test/sheets-test-target.ts";
 
 const root = import.meta.dirname;
 
@@ -24,6 +25,9 @@ const s3Test: Record<string, Record<string, string>> = env.S3_TEST_ENDPOINT
     }
   : {};
 
+/** 結合テスト（src/sheets/sheets.integration.test.ts）の接続先。揃っていなければ実行しない */
+const sheetsTarget = sheetsTestFromEnv(env);
+
 export default mergeConfig(
   shared,
   defineConfig({
@@ -39,14 +43,20 @@ export default mergeConfig(
           bindings: {
             TEST_MIGRATIONS: await readD1Migrations(`${root}/drizzle`),
             ...s3Test,
+            ...(sheetsTarget && { SHEETS_TEST: sheetsTarget }),
           },
         },
       })),
     ],
     test: {
+      include: ["{scripts,test}/**/*.test.ts"],
       setupFiles: ["./test/apply-migrations.ts"],
       // Workers ランタイムでは v8 カバレッジを取得できない
-      coverage: { provider: "istanbul" },
+      coverage: {
+        provider: "istanbul",
+        include: ["scripts/**/*.ts"],
+        exclude: ["scripts/**/*.test.ts"],
+      },
     },
   }),
 );
