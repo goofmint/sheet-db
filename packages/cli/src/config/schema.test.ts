@@ -55,6 +55,7 @@ describe("configSchema", () => {
     ["長すぎる TTL", { settings: { cache_ttl_seconds: 86_401 } }],
     ["小数の TTL", { settings: { cache_ttl_seconds: 1.5 } }],
     ["http(s) 以外の URL", { settings: { public_url: "ftp://example.com" } }],
+    ["NUL を含む文字列", { settings: { s3_region: "a\0b" } }],
     ["URL でない文字列", { settings: { public_url: "example" } }],
     [
       "認証情報付きの URL",

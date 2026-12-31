@@ -56,7 +56,12 @@ export const cacheTtlSecondsSchema = z
   .min(TTL_MIN, CACHE_TTL_MESSAGE)
   .max(TTL_MAX, CACHE_TTL_MESSAGE);
 
-export const textSchema = z.string().trim().min(1, "空文字は指定できません");
+/** NUL は SQLite の文字列リテラルで表せず、D1 に書き込めないため拒否する。 */
+export const textSchema = z
+  .string()
+  .trim()
+  .min(1, "空文字は指定できません")
+  .refine((value) => !value.includes("\0"), "NUL 文字は指定できません");
 
 /** 認証情報やトークンが紛れ込まないよう、認証情報・クエリ・フラグメント付きの URL は拒否する。 */
 export const urlSchema = textSchema.refine((value) => {
@@ -107,9 +112,6 @@ export const googleProjectNumberSchema = z
     "プロジェクト番号は数字だけで入力してください（プロジェクト ID ではありません）",
   );
 
-/** サーバー側の対応（T9-7〜T9-10）で `ConfigKey` に加わる設定。 */
-type PickerConfigKey = "google_api_key" | "google_project_number";
-
 /**
  * D1 `configs` に入れる値のうち、CLI が扱う秘匿でないもの（キー名は設計 §8.3 と同じ）。
  * 省略したキーにはサーバー側の既定値が使われる。
@@ -131,7 +133,7 @@ export const settingsSchema = z.strictObject({
   verify_user_emails: z.boolean().optional(),
   google_api_key: googleApiKeySchema.optional(),
   google_project_number: googleProjectNumberSchema.optional(),
-} satisfies Partial<Record<ConfigKey | PickerConfigKey, z.ZodType>>);
+} satisfies Partial<Record<ConfigKey, z.ZodType>>);
 
 /** デプロイ先のオリジン。パスは含めない。 */
 const endpointSchema = z.string().refine((value) => {

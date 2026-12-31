@@ -1,7 +1,11 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { SecretName } from "@sheetdb/shared";
 import { z } from "zod";
-import { databaseIdSchema } from "../config/schema.ts";
+import { databaseIdSchema, type SheetDbConfig } from "../config/schema.ts";
+import { buildSettingsSql } from "../config/settings-sql.ts";
 import { CliError } from "../errors.ts";
 import type { Wrangler, WranglerResult } from "./runner.ts";
 
@@ -107,6 +111,35 @@ export async function applyMigrations(wrangler: Wrangler): Promise<void> {
   ]);
   if (result.exitCode !== 0) {
     throw commandError("D1 のマイグレーションに失敗しました。", result);
+  }
+}
+
+/**
+ * 設定ファイルの `settings` をリモートの D1 `configs` に反映する。
+ * SQL は一時ファイルで渡し、終わったら削除する。
+ */
+export async function writeSettings(
+  wrangler: Wrangler,
+  settings: SheetDbConfig["settings"],
+): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "sheetdb-settings-"));
+  try {
+    const path = join(directory, "settings.sql");
+    await writeFile(path, buildSettingsSql(settings), { mode: 0o600 });
+    const result = await wrangler.run([
+      "d1",
+      "execute",
+      "DB",
+      "--remote",
+      "--yes",
+      "--file",
+      path,
+    ]);
+    if (result.exitCode !== 0) {
+      throw commandError("設定を D1 に書き込めません。", result);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 

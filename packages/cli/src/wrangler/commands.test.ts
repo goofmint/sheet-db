@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createFakeWrangler,
@@ -10,6 +12,7 @@ import {
   deployWorker,
   getAccounts,
   putSecret,
+  writeSettings,
 } from "./commands.ts";
 import type { WranglerResult } from "./runner.ts";
 
@@ -97,6 +100,31 @@ describe("applyMigrations", () => {
     await expect(applyMigrations(fake.wrangler)).rejects.toThrow(
       "マイグレーション",
     );
+  });
+});
+
+describe("writeSettings", () => {
+  it.each([
+    ["成功", 0],
+    ["失敗", 1],
+  ])("SQL を一時ファイルで渡し、%s しても削除する", async (_, exitCode) => {
+    let path = "";
+    let sql = "";
+    const { wrangler, calls } = await createFakeWrangler((args) => {
+      path = args.at(-1) ?? "";
+      sql = readFileSync(path, "utf8");
+      return { exitCode };
+    });
+    const written = writeSettings(wrangler, { app_name: "dummy-name" });
+    if (exitCode === 0) {
+      await written;
+    } else {
+      await expect(written).rejects.toThrow("設定を D1 に書き込めません");
+    }
+    expect(sql).toContain("dummy-name");
+    expect(JSON.stringify(calls)).not.toContain("dummy-name");
+    expect(path).not.toBe("");
+    expect(existsSync(dirname(path))).toBe(false);
   });
 });
 
