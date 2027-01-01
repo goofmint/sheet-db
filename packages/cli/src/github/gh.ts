@@ -18,11 +18,14 @@ export interface GitHubRemote {
   repository: string;
 }
 
-/** `gh` がインストールされ、github.com にログイン済みかを返す。 */
+/**
+ * `gh` がインストールされ、github.com にログイン済みかを返す。
+ * 使っていないアカウントの失効で失敗しないよう `--active`（gh 2.57 以降）を付ける。
+ */
 export async function isGhReady(host: Host, cwd: string): Promise<boolean> {
   const result = await host.run(
     "gh",
-    ["auth", "status", "--hostname", GITHUB_HOST],
+    ["auth", "status", "--active", "--hostname", GITHUB_HOST],
     { cwd },
   );
   return result?.exitCode === 0;

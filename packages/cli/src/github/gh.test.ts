@@ -17,7 +17,7 @@ describe("isGhReady", () => {
     expect(await isGhReady(host, "/work")).toBe(true);
     expect(commands).toEqual([
       {
-        command: "gh auth status --hostname github.com",
+        command: "gh auth status --active --hostname github.com",
         options: { cwd: "/work" },
       },
     ]);

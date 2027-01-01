@@ -10,7 +10,7 @@ import { githubActionsStep } from "./github-actions.ts";
 
 const TOKEN = "dummy-token";
 const ACCOUNT_ID = "account-1";
-const AUTH = "gh auth status --hostname github.com";
+const AUTH = "gh auth status --active --hostname github.com";
 const SET_ACCOUNT =
   "gh secret set CLOUDFLARE_ACCOUNT_ID --repo github.com/me/app";
 const SET_TOKEN = "gh secret set CLOUDFLARE_API_TOKEN --repo github.com/me/app";

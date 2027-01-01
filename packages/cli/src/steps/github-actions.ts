@@ -148,7 +148,7 @@ export const githubActionsStep: SetupStep = {
     if (!(await isGhReady(host, cwd))) {
       prompter.info(
         manualGuide(
-          "GitHub CLI（gh）が無いか、ログインしていないため、GitHub Actions の secrets は登録していません。gh をインストールし、gh auth login でログインしてください。",
+          "GitHub CLI（gh 2.57 以降）が無いか、ログインしていないため、GitHub Actions の secrets は登録していません。gh をインストールし、gh auth login でログインしてください。",
           first?.repository,
         ),
       );

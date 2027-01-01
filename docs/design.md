@@ -1224,7 +1224,7 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 
 最後の `github-actions` ステップが、自動デプロイのワークフローに必要な `CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を、リポジトリの Actions secrets に登録する。任意のステップで、デプロイと Google 連携は済んでいるため、登録できなくても `init` は失敗させない。
 
-1. `git remote -v` の push 先から github.com のリポジトリを探し、`gh auth status --hostname github.com` でログインを確認する。`gh` が無い、未ログイン、GitHub の remote が無い場合は、手で登録するコマンド（値は含めない）を表示して終わる。
+1. `git remote -v` の push 先から github.com のリポジトリを探し、`gh auth status --active --hostname github.com` でログインを確認する。`gh` が無い、未ログイン、GitHub の remote が無い場合は、手で登録するコマンド（値は含めない）を表示して終わる。
 2. 対象のリポジトリ名を示し、登録するかを尋ねる（既定は「いいえ」）。複数のリポジトリがあれば選んでもらう（初期値は `origin`）。
 3. API トークンの作成 URL と必要な権限を表示し、トークンを非表示で入力してもらう。空の入力なら登録をやめる。
 4. `GET https://api.cloudflare.com/client/v4/user/tokens/verify` で有効性を確認する。有効でなければ理由を表示して入力し直してもらう。確認できるのはトークンが有効なことだけで、権限が足りるかは確認しない。
