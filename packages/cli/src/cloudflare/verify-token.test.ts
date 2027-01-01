@@ -7,7 +7,10 @@ import {
 } from "../../test/fake-host.ts";
 import { verifyApiToken } from "./verify-token.ts";
 
-const TOKEN = "dummy-token";
+const TOKEN = "cfut_dummy";
+const USER_URL = "https://api.cloudflare.com/client/v4/user/tokens/verify";
+const ACCOUNT_URL =
+  "https://api.cloudflare.com/client/v4/accounts/account-1/tokens/verify";
 
 describe("verifyApiToken", () => {
   it("有効なら undefined を返し、リダイレクトには従わない", async () => {
@@ -17,7 +20,7 @@ describe("verifyApiToken", () => {
     expect(await verifyApiToken(host, "account-1", TOKEN)).toBeUndefined();
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
-      url: "https://api.cloudflare.com/client/v4/user/tokens/verify",
+      url: USER_URL,
       init: {
         method: "GET",
         headers: { Authorization: `Bearer ${TOKEN}` },
@@ -33,9 +36,33 @@ describe("verifyApiToken", () => {
     expect(
       await verifyApiToken(host, "account-1", "cfat_dummy"),
     ).toBeUndefined();
-    expect(requests.map(({ url }) => url)).toEqual([
-      "https://api.cloudflare.com/client/v4/accounts/account-1/tokens/verify",
+    expect(requests.map(({ url }) => url)).toEqual([ACCOUNT_URL]);
+  });
+
+  it("接頭辞の無い旧形式は、ユーザー、アカウントの順に確認する", async () => {
+    const active = () => json({ success: true, result: { status: "active" } });
+    const rejected = (message: string) =>
+      json({ success: false, errors: [{ code: 1000, message }] }, 401);
+
+    const user = createFakeHost([active()]);
+    expect(
+      await verifyApiToken(user.host, "account-1", "dummy"),
+    ).toBeUndefined();
+    expect(user.requests.map(({ url }) => url)).toEqual([USER_URL]);
+
+    const account = createFakeHost([rejected("user"), active()]);
+    expect(
+      await verifyApiToken(account.host, "account-1", "dummy"),
+    ).toBeUndefined();
+    expect(account.requests.map(({ url }) => url)).toEqual([
+      USER_URL,
+      ACCOUNT_URL,
     ]);
+
+    const neither = createFakeHost([rejected("first"), rejected("second")]);
+    expect(await verifyApiToken(neither.host, "account-1", "dummy")).toContain(
+      "first",
+    );
   });
 
   it.each<[string, Reply, string]>([

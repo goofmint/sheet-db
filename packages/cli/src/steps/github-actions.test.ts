@@ -8,7 +8,7 @@ import { CancelledError } from "../errors.ts";
 import type { Answers } from "../options.ts";
 import { githubActionsStep } from "./github-actions.ts";
 
-const TOKEN = "dummy-token";
+const TOKEN = "cfut_dummy-token";
 const ACCOUNT_ID = "account-1";
 const AUTH = "gh auth status --active --hostname github.com";
 const SET_ACCOUNT =
@@ -130,7 +130,7 @@ describe("githubActionsStep", () => {
 
   it("無効なトークンは理由を示して登録せず、入力し直せる", async () => {
     const t = await setup({
-      inputs: [true, "a b", "dummy-bad", TOKEN],
+      inputs: [true, "a b", "cfut_dummy-bad", TOKEN],
       replies: [invalid(), active()],
     });
     await githubActionsStep.run(t.ctx);
@@ -139,13 +139,13 @@ describe("githubActionsStep", () => {
     expect(t.output()).not.toContain("dummy-");
     expect(
       t.commands.flatMap(({ options }) => options.input ?? []),
-    ).not.toContain("dummy-bad");
+    ).not.toContain("cfut_dummy-bad");
     expect(t.ctx.config.githubActionsSecrets).toBe(true);
   });
 
   it("空の入力なら登録せずに続ける", async () => {
     const t = await setup({
-      inputs: [true, "dummy-bad", ""],
+      inputs: [true, "cfut_dummy-bad", ""],
       replies: [invalid()],
     });
     await githubActionsStep.run(t.ctx);
@@ -180,9 +180,17 @@ describe("githubActionsStep", () => {
   });
 
   it.each([
-    ["gh が無い", { results: { [AUTH]: undefined } }, "--repo me/app"],
+    [
+      "gh が無い",
+      { results: { [AUTH]: undefined } },
+      "--repo github.com/me/app",
+    ],
     ["未ログイン", { results: { [AUTH]: { exitCode: 1 } } }, "gh auth login"],
-    ["GitHub の remote が無い", { remotes: "" }, "--repo <owner>/<repo>"],
+    [
+      "GitHub の remote が無い",
+      { remotes: "" },
+      "--repo github.com/<owner>/<repo>",
+    ],
   ])(
     "%s なら、手で登録する方法を示して続ける",
     async (_, options, expected) => {
@@ -207,7 +215,7 @@ describe("githubActionsStep", () => {
     await githubActionsStep.run(t.ctx);
     expect(t.executed()).toContain(SET_ACCOUNT);
     expect(t.output()).toContain("HTTP 403 ***");
-    expect(t.output()).toContain("--repo me/app");
+    expect(t.output()).toContain("--repo github.com/me/app");
     expect(t.saved).toEqual([{ version: 1, settings: {}, secrets: [] }]);
   });
 

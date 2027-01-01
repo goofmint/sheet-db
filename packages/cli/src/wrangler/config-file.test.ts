@@ -102,6 +102,7 @@ describe("findAccountId", () => {
     ['"account_id" = "x"', "x"],
     ["account_id='y' # 本番", "y"],
     ['account_id = ""', undefined],
+    ['account_id = "\\u0030a"', undefined],
     ['# account_id = "x"', undefined],
     ['name = "a"\n[vars]\naccount_id = "x"', undefined],
   ])("%j → %s", (toml, expected) => {

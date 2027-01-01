@@ -90,6 +90,6 @@ export async function setActionsSecret(
 /** 手で登録するときのコマンド。値は含めず、`gh` の入力欄に貼り付けてもらう。 */
 export function manualCommands(repository = "<owner>/<repo>"): string {
   return ACTIONS_SECRETS.map(
-    (name) => `  gh secret set ${name} --repo ${repository}`,
+    (name) => `  gh secret set ${name} --repo ${GITHUB_HOST}/${repository}`,
   ).join("\n");
 }

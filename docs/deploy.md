@@ -110,8 +110,8 @@ node packages/cli/dist/index.js init --github-actions-secrets true
 `gh` を使えない場合や手で登録する場合は、次のコマンドを実行して入力欄に値を貼り付けるか、GitHub のリポジトリの「Settings」→「Secrets and variables」→「Actions」で登録する。
 
 ```bash
-gh secret set CLOUDFLARE_API_TOKEN --repo <owner>/<repo>
-gh secret set CLOUDFLARE_ACCOUNT_ID --repo <owner>/<repo>
+gh secret set CLOUDFLARE_API_TOKEN --repo github.com/<owner>/<repo>
+gh secret set CLOUDFLARE_ACCOUNT_ID --repo github.com/<owner>/<repo>
 ```
 
 ## 3. 手動でデプロイする

@@ -104,7 +104,7 @@ describe("setActionsSecret", () => {
 
 it("manualCommands はリポジトリが分からなければ書き方だけを示す", () => {
   expect(manualCommands("me/app")).toContain(
-    "gh secret set CLOUDFLARE_API_TOKEN --repo me/app",
+    "gh secret set CLOUDFLARE_API_TOKEN --repo github.com/me/app",
   );
-  expect(manualCommands()).toContain("--repo <owner>/<repo>");
+  expect(manualCommands()).toContain("--repo github.com/<owner>/<repo>");
 });
