@@ -112,7 +112,8 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 
 シートとカラムの追加は `packages/server/src/sheets/schema-writer.ts` に集約し、次の取り決めに従う。
 
-- **シート名**: 英字で始まる英数字とアンダースコア、100 文字以内。既定シートの準備など内部の処理だけが、先頭に `_` を 1 つ付けられる。違反は 103。同名の判定は、Google スプレッドシートに合わせて大文字小文字を区別しない。表記だけが違うシートが既にあるときの作成も 103 とする。
+- **シート名**: 英字で始まる英数字とアンダースコア、100 文字以内。既定シートの準備など内部の処理だけが、先頭に `_` を 1 つ付けられる。違反は 103。同名の判定は、Google スプレッドシートに合わせて大文字小文字を区別しない。表記だけが違うシートが既にあるときの作成も、`allow_create_sheet_via_api` にかかわらず 103 とする。
+- **表記だけが違うシートの読み書き**: クラス名は大文字小文字を区別し、`Todo` シートを `todo` クラスとしては扱わない（検索は空の結果、1 件の取得・更新・削除は 101）。Sheets API はシートの追加では表記だけの違いを重複として拒否する（400 `INVALID_ARGUMENT`）一方、値の読み書きでは区別せずに成功する。そのままでは `todo` への保存が `Todo` シートに書き込まれ、キャッシュも別々になる。このため `SheetsClient.getSheetValues()` は、応答の `range` が示す正式なシート名を要求した名前と比べ、違えばシートが無いときと同じ `invalid_request` とする。追加のリクエストは要らず、行の書き込みとキャッシュの取得は必ずこの読み込みから始まるため、他の操作では確かめない。
 - **カラム名**: 英字で始まる英数字とアンダースコア。API から予約カラムや `_` 始まりのカラムは追加できず、105 とする。この制約は新しく追加するカラムだけに適用し、手作業で作られた既存のカラム名（日本語など）はそのまま使える。
 - **シートの作成**: 上表の順に予約カラムを置き、その右に作成時のフィールドを並べる。予約カラムの 2 行目には §2.1.1 の固定メタデータを書く。`allow_create_sheet_via_api` が false なら 141。作成時のフィールドはシート作成の一部とみなし、`allow_add_column_via_api` は適用しない。
 - **カラムの追加**: シート全体（見出し・メタデータ・データ行）で使われている最も右の列の、さらに右に追加し、既存のカラムとデータ行は変更しない。見出しより右にあるデータが、追加したカラムの値として読まれるのを防ぐため。間の列は名前の無い列として残す。計算結果が空の数式も使われているとみなす。確認のため、追加するときだけシート全体の読み込みが 1 回増える。`allow_add_column_via_api` が false なら 119。追加するカラムが無ければ、設定にかかわらず成功とする。
@@ -863,7 +864,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 2. Durable Object（スプレッドシート単位）へ処理を委譲し、同一シートへの書き込みを直列化する。
 3. 作成: シートの最終行番号（空欄行を含む）+ 1 の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
 4. 更新: 対象 `row_number` の該当セルのみ `values.batchUpdate`。新規カラムがあればヘッダー行を先に拡張。
-5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。
+5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。更新も同じ。キャッシュにだけ残っていてシート自体が無い場合も 101 とする。
 6. Sheets API 成功後、`cache_rows` の該当行を即時反映して応答する。全体の再取得はしない。
 
 行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。
@@ -879,7 +880,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
 - **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す（`cache_write_failed`、§10）。
-- **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。書けない値が含まれていれば、シートも作らない。見出しもデータも無いシートは作成の途中で失敗したものとみなし、同じように見出しから作る。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
+- **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。表記だけが違うシートがあれば、作成せずに 103 とする（§2.1）。書けない値が含まれていれば、シートも作らない。見出しもデータも無いシートは作成の途中で失敗したものとみなし、同じように見出しから作る。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
 - ACL の評価は行わない。
 
 キャッシュへの反映は `packages/server/src/cache/row.ts` に集約し、次の取り決めに従う。
@@ -1360,9 +1361,9 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
   - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。push / PR の CI では実行しない。実行方法は §9.1。
   - Google Sheets の結合テスト（`src/sheets/sheets.integration.test.ts`）は、環境変数 `TEST_SPREADSHEET_ID` / `TEST_GOOGLE_CLIENT_ID` / `TEST_GOOGLE_CLIENT_SECRET` / `TEST_GOOGLE_REFRESH_TOKEN` がすべて揃ったときだけ動く。
-    - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、`packages/server` で `node scripts/get-test-credentials.mjs` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値を端末に 1 回だけ表示する。`drive.file` ではアプリが作ったファイルしか扱えないため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら実行し直し、4 つとも登録し直す。
+    - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、GitHub CLI（`gh`）にログインしてから、`packages/server` で `node scripts/get-test-credentials.mjs --register` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値をカレントリポジトリの GitHub Actions のシークレットに登録する。値は表示しない。`gh` が無い、ログインしていない、GitHub の remote が無い場合は、認可を始める前に終了コード 1 で止まる。`--run` も付けると、登録後に `integration.yml` を実行し、その URL を表示する。`--register` を付けなければ登録せず、4 つの値を端末に 1 回だけ表示する（ローカルで実行するとき用）。`drive.file` ではアプリが作ったファイルしか扱えず、ほかのスプレッドシートの ID では 404 になるため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら `--register` を付けて実行し直す（4 つとも登録し直される）。
     - ローカルでの実行: 4 つの環境変数を設定し、`pnpm --filter @sheetdb/server run test:integration:sheets` を実行する。
-    - CI での実行: 同じ名前で GitHub Actions のシークレットに登録すると、`.github/workflows/integration.yml` が main への push と手動実行で動かす。プルリクエストでは動かさない。4 つとも未登録なら省略し、一部だけなら失敗させる。
+    - CI での実行: 上の `--register` で GitHub Actions のシークレットに登録すると、`.github/workflows/integration.yml` が main への push と手動実行で動かす。プルリクエストでは動かさない。4 つとも未登録なら省略し、一部だけなら失敗させる。
     - テストは名前の末尾が `_it_<乱数>` のシートを作り、終了時に削除する。強制終了で残ったものは手で削除してよい。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
   - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。

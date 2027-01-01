@@ -4,6 +4,7 @@ export {
   letterToColumnIndex,
   quoteSheetName,
   rangeRef,
+  sheetNameOfRange,
 } from "./a1.ts";
 export {
   createSheetsClient,
@@ -38,6 +39,7 @@ export {
   type AddColumnsOptions,
   assertColumnName,
   assertSheetName,
+  classNameConflict,
   createSheet,
   type CreateSheetOptions,
   inferColumnsFromValues,

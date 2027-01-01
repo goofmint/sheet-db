@@ -18,6 +18,7 @@ import {
 import {
   addColumns,
   cellRef,
+  classNameConflict,
   createSheet,
   inferColumnsFromValues,
   quoteSheetName,
@@ -149,7 +150,7 @@ export async function updateRow(
   options: UpdateOptions,
 ): Promise<RowWrite> {
   assertOperationTargets(changes);
-  const snapshot = await readSheet(client, sheetName);
+  const snapshot = await readExistingSheet(client, sheetName);
   const row = findRow(snapshot, objectId);
   const matches = Object.entries(options.expected ?? {}).every(
     ([column, value]) => row.values[column] === value,
@@ -209,7 +210,7 @@ export async function clearRow(
   sheetName: string,
   objectId: string,
 ): Promise<RowWrite> {
-  const snapshot = await readSheet(client, sheetName);
+  const snapshot = await readExistingSheet(client, sheetName);
   const { rowNumber } = findRow(snapshot, objectId);
   // カラム名の無い列に値が残ると空欄行にならないため、列を限定しない
   await client.clearValues(
@@ -226,11 +227,15 @@ export async function clearRow(
   };
 }
 
-/** シートが無ければ undefined。通常の書き込みでは、存在の確認にリクエストを使わない。 */
-async function readSheetIfExists(
+/**
+ * シートを読む。シートが無ければ、あるシートの名前を `whenMissing` に渡した結果を返す。
+ * 通常の書き込みでは、存在の確認にリクエストを使わない。
+ */
+async function readSheetOr<T>(
   client: SheetsClient,
   sheetName: string,
-): Promise<SheetSnapshot | undefined> {
+  whenMissing: (titles: string[]) => T,
+): Promise<SheetSnapshot | T> {
   try {
     return await readSheet(client, sheetName);
   } catch (error) {
@@ -241,11 +246,36 @@ async function readSheetIfExists(
     ) {
       throw error;
     }
-    const { sheets } = await client.getSpreadsheetMeta();
-    const name = sheetName.toLowerCase();
-    if (sheets.some(({ title }) => title.toLowerCase() === name)) throw error;
-    return undefined;
+    const titles = (await client.getSpreadsheetMeta()).sheets.map(
+      ({ title }) => title,
+    );
+    if (titles.includes(sheetName)) throw error;
+    return whenMissing(titles);
   }
+}
+
+/** 作成用。シートが無ければ undefined、表記だけが違うシートがあれば 103。 */
+function readSheetIfExists(
+  client: SheetsClient,
+  sheetName: string,
+): Promise<SheetSnapshot | undefined> {
+  return readSheetOr(client, sheetName, (titles) => {
+    const name = sheetName.toLowerCase();
+    if (titles.some((title) => title.toLowerCase() === name)) {
+      throw classNameConflict();
+    }
+    return undefined;
+  });
+}
+
+/** 更新と削除用。キャッシュにだけ残っているシートなら、行が無いときと同じ 101。 */
+function readExistingSheet(
+  client: SheetsClient,
+  sheetName: string,
+): Promise<SheetSnapshot> {
+  return readSheetOr(client, sheetName, () => {
+    throw objectNotFound();
+  });
 }
 
 /** 見出しもデータも無いシートか。`rowCount` は見出しの 2 行を含む。 */

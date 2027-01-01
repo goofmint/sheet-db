@@ -40,6 +40,7 @@
   - 追補 T1-6b（#127）: `addColumns` の追加位置を、見出しの右端からシート全体の使用範囲の右端に変更した。見出しの無い既存データが新しいカラムの値として読まれるのを防ぐ
 - [x] T1-7 既定シート `_Users` / `_Groups` / `_Files` の定義と「無ければ作成、あれば不足カラムを補完」処理を実装する（設計 §2.3〜§2.5 / §8.2）
 - [x] T1-8 テスト用スプレッドシートを用意し、CI からシークレット経由で統合テストを実行できるようにする
+- [x] T1-9 テスト用の認証情報を取得するスクリプトから GitHub Actions のシークレットを直接登録できるようにする（`--register` / `--run`。設計 §9）
 
 ## フェーズ 2: キャッシュ層
 
@@ -61,6 +62,7 @@
 - [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [x] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
+- [x] T3-13 表記だけが違うクラス名への保存が 103 を返すことを保証する（設計 §2.1）
 
 ## フェーズ 4: ACL
 
@@ -144,6 +146,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 - [x] T10-3 README とセットアップガイド、Parse SDK からの移行ガイドを書く（`sheetdb.dev` のドキュメント原稿を兼ねる）
 - [x] T10-4 デプロイ手順（`docs/deploy.md`）と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する
 - [x] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す
+- [x] T10-6 GitHub Actions から Cloudflare Workers へ自動デプロイする（`.github/workflows/deploy.yml`、手順は `docs/deploy.md` §12）
 
 ## フェーズ 11（第 2 フェーズ候補）
 

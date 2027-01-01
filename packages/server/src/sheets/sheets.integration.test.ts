@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { suffixedSheetsClient } from "../../test/suffixed-sheets-client.ts";
 import { clearRow, insertRow, updateRow } from "../do/rows.ts";
@@ -10,6 +11,7 @@ import {
   createSheetsClient,
   DEFAULT_SHEETS,
   ensureDefaultSheets,
+  quoteSheetName,
   readHeader,
   readSheet,
 } from "./index.ts";
@@ -186,6 +188,37 @@ describe.skipIf(!target)(
 
       const again = await ensureDefaultSheets(suffixed);
       expect(again.flatMap(({ addedColumns }) => addedColumns)).toEqual([]);
+    });
+
+    it("表記だけが違うシートを別のシートとして扱い、作成は 103 にする", async () => {
+      // 後片付けの対象から外れないよう、末尾は変えない
+      const variant = `post${suffix}`;
+      const before = await client.getSheetValues(sheetName);
+
+      // Google は範囲のシート名の大文字小文字を区別せず、別の表記でも読める
+      expect(await client.getValues(`${quoteSheetName(variant)}!1:2`)).toEqual(
+        before.slice(0, 2),
+      );
+      await expect(client.getSheetValues(variant)).rejects.toMatchObject({
+        reason: "invalid_request",
+      });
+      await expect(client.addSheet(variant)).rejects.toMatchObject({
+        reason: "invalid_request",
+        status: 400,
+        googleReason: "INVALID_ARGUMENT",
+      });
+      await expect(
+        insertRow(
+          client,
+          variant,
+          { title: "a" },
+          { allowAddColumn: true, allowCreateSheet: true },
+        ),
+      ).rejects.toMatchObject({ code: PARSE_ERROR_CODES.InvalidClassName });
+
+      expect(await client.getSheetValues(sheetName)).toEqual(before);
+      const { sheets } = await client.getSpreadsheetMeta();
+      expect(sheets.map(({ title }) => title)).not.toContain(variant);
     });
   },
 );

@@ -5,6 +5,7 @@ import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
   findAccountId,
+  readDatabaseId,
   rateLimitNamespaceId,
   readWranglerConfig,
   replaceDatabaseId,
@@ -57,6 +58,7 @@ describe("書き換えられない形式の値", () => {
 
   it.each([
     ["database_id", `${database}"""${ZERO}"""`],
+    ["database_id", `${database}"""${ZERO}""" # database_id = "${ZERO}"`],
     ["namespace_id", `${database}"${ZERO}"\n${limiter}"""1001"""`],
     ["database_id", '[[d1_databases]]\nbinding = "DB"'],
     [
@@ -93,6 +95,29 @@ describe("引用符付きのキー", () => {
     expect(await readFile(path, "utf8")).toBe(
       toml(DATABASE_ID, rateLimitNamespaceId("my-app")),
     );
+  });
+});
+
+describe("readDatabaseId", () => {
+  it.each(['"', "'"])("%s で囲まれた DB の database_id を返す", (q) => {
+    const toml = [
+      "[[d1_databases]]",
+      'binding = "OTHER"',
+      `database_id = "${ZERO}"`,
+      "[[d1_databases]]",
+      'binding = "DB"',
+      `database_id=${q}${DATABASE_ID}${q} # comment`,
+    ].join("\r\n");
+    expect(readDatabaseId(toml)).toBe(DATABASE_ID);
+  });
+
+  it("コメント内の代入を値として読まない", () => {
+    const toml = `[[d1_databases]]\nbinding = "DB"\ndatabase_id = """${ZERO}""" # database_id = "${DATABASE_ID}"`;
+    expect(() => readDatabaseId(toml)).toThrow("database_id");
+  });
+
+  it("D1 の設定が無ければ undefined を返す", () => {
+    expect(readDatabaseId("")).toBeUndefined();
   });
 });
 
@@ -143,10 +168,12 @@ describe("updateWranglerConfig", () => {
     );
     const path = join(await tempDir(), "wrangler.toml");
     await writeFile(path, original);
-    await updateWranglerConfig(path, options);
+    // init 済みの wrangler.toml とも値が重ならない Worker 名にする
+    const workerName = "config-file-test";
+    await updateWranglerConfig(path, { ...options, workerName });
     const updated = await readFile(path, "utf8");
     expect(updated).toContain(
-      `name = "RATE_LIMITER"\nnamespace_id = "${rateLimitNamespaceId("my-app")}"\n`,
+      `name = "RATE_LIMITER"\nnamespace_id = "${rateLimitNamespaceId(workerName)}"\n`,
     );
     const changed = updated
       .split("\n")

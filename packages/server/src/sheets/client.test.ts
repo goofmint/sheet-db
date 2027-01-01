@@ -140,6 +140,19 @@ describe("値の読み書き", () => {
     expect(sent().url).toBe(`${BASE}/values/'_Users'`);
   });
 
+  it.each(["Posts!A1:Z1000", "'Posts'!A1:Z1000"])(
+    "getSheetValues は、読んだ範囲 %s と大文字小文字だけが違う名前を拒否する",
+    async (range) => {
+      const reply = () => ok({ range, values: [["objectId"]] });
+      const { client, fetchFn } = setup(reply(), reply());
+
+      expect(await client.getSheetValues("Posts")).toEqual([["objectId"]]);
+      const error = await catchError(client.getSheetValues("posts"));
+      expect(error.reason).toBe("invalid_request");
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([
     [undefined, "UNFORMATTED_VALUE"],
     [{ formulas: true }, "FORMULA"],

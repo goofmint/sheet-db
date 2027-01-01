@@ -59,8 +59,16 @@ async function respondAsSheetsApi(
     });
   }
   try {
+    // 実際の API と同じく、大文字小文字を区別せずに読み、範囲には正式なシート名を返す
     const name = decodeURIComponent(range).replaceAll("'", "");
-    return Response.json({ values: await client.getSheetValues(name) });
+    const { sheets } = await client.getSpreadsheetMeta();
+    const title =
+      sheets.find((s) => s.title.toLowerCase() === name.toLowerCase())?.title ??
+      name;
+    return Response.json({
+      range: `'${title}'!A1:Z1000`,
+      values: await client.getSheetValues(title),
+    });
   } catch (error) {
     if (!(error instanceof SheetsApiError)) throw error;
     return Response.json({ error: {} }, { status: error.status ?? 500 });

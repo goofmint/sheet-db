@@ -599,6 +599,26 @@ describe("updateRow", () => {
   });
 });
 
+describe("シートを読めないときの更新と削除", () => {
+  it.each([
+    ["posts", 101],
+    ["Missing", 101],
+    ["Posts", 1],
+  ])("%s は %i にする", async (name, code) => {
+    const { client } = setup();
+    vi.spyOn(console, "error").mockReturnValue();
+    client.getSheetValues.mockRejectedValue(
+      new SheetsApiError("invalid_request", 400),
+    );
+    const writer = await getSheetWriter(env);
+
+    await expect(writer.updateRow(name, ID1, {}, DENY)).rejects.toMatchObject({
+      code,
+    });
+    await expect(writer.deleteRow(name, ID1)).rejects.toMatchObject({ code });
+  });
+});
+
 describe("updateRow の expected", () => {
   it("値が一致する行だけを更新し、違えば書かずに 101", async () => {
     const { client } = setup();

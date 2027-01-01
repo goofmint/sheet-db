@@ -5,6 +5,7 @@ import {
   letterToColumnIndex,
   quoteSheetName,
   rangeRef,
+  sheetNameOfRange,
 } from "./index.ts";
 
 describe("列番号と列名の変換", () => {
@@ -62,5 +63,15 @@ describe("セルと範囲の参照", () => {
 
   it("quoteSheetName は常に囲む", () => {
     expect(quoteSheetName("_Users")).toBe("'_Users'");
+  });
+
+  it.each([
+    ["Posts!A1:Z1000", "Posts"],
+    ["'Posts_1'!A1:Z1000", "Posts_1"],
+    ["'It''s!'!A1", "It's!"],
+    ["'Posts'", "Posts"],
+    ["A1:B2", undefined],
+  ])("sheetNameOfRange は %s からシート名を取り出す", (range, expected) => {
+    expect(sheetNameOfRange(range)).toBe(expected);
   });
 });
