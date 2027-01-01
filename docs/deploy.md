@@ -83,6 +83,29 @@ API を使うには、続けてブラウザで Google 連携を行う（設計 �
 
 トークンの有効期間は 30 分。無効か期限切れの場合、`/setup` は 410 を返す。期限が切れたときや連携をやり直すときも、同じ方法でトークンを発行し直す。
 
+### GitHub Actions の secrets を登録する（任意）
+
+GitHub Actions から自動でデプロイする（§12）には、リポジトリの Actions secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が要る。対話モードの CLI は、最後にこの 2 つを登録するかを尋ねる（設計 §8.1.5）。自動デプロイを使わないなら「いいえ」でよい。
+
+条件は、[GitHub CLI](https://cli.github.com/)（`gh` 2.57 以降）にログイン済み（`gh auth login`）で、コマンドを実行したディレクトリの git リポジトリに GitHub の remote があること。登録先は自分のリポジトリかフォークになるよう、表示される名前を確かめる。
+
+「はい」と答えたら、§12 の「API トークンを作る」に従ってトークンを作り、入力欄に貼り付ける。ユーザー所有のトークン（[My Profile の API Tokens](https://dash.cloudflare.com/profile/api-tokens)）でも、アカウント所有のトークンでもよい。
+
+CLI はトークンが有効なことを確かめてから登録する。権限が足りるかは確かめない。トークンは画面にも `sheetdb.config.json` にも残らない。
+
+登録済みなら、次の実行からは尋ねない。トークンを交換するときなど、登録し直すには次のように実行する。
+
+```bash
+node packages/cli/dist/index.js init --github-actions-secrets true
+```
+
+`gh` を使えない場合や手で登録する場合は、次のコマンドを実行して入力欄に値を貼り付けるか、GitHub のリポジトリの「Settings」→「Secrets and variables」→「Actions」で登録する。
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN --repo github.com/<owner>/<repo>
+gh secret set CLOUDFLARE_ACCOUNT_ID --repo github.com/<owner>/<repo>
+```
+
 ## 3. 手動でデプロイする
 
 CLI を使わない場合の手順。CLI と同じ構成になる。
@@ -466,7 +489,7 @@ lint、型検査、テストは CI（`ci.yml`）が別に行う。デプロイ�
 
 2. 次の「API トークンを作る」に従って、API トークンを作る。
 
-3. GitHub リポジトリの「Settings」→「Secrets and variables」→「Actions」→「Secrets」で、次の 2 つを登録する。ほかに登録する値は無い。
+3. GitHub リポジトリの「Settings」→「Secrets and variables」→「Actions」→「Secrets」で、次の 2 つを登録する。ほかに登録する値は無い。`sheetdb init` の最後に登録することもでき（§2 の「GitHub Actions の secrets を登録する」）、済んでいればこの手順は要らない。
 
    | 名前 | 値 |
    |---|---|

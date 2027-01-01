@@ -130,6 +130,7 @@ CLI（`packages/cli`、設計 §8.1）:
 - [x] T9-5 任意設定（Auth0、キャッシュ TTL、シート作成可否、メール送信元 / `public_url` / `verify_user_emails`、`s3_public_base_url` など）の入力を実装する
 - [x] T9-6 ワンタイムのセットアップトークンを発行してブラウザを開き、完了をポーリングし、結果（エンドポイント / Application ID / マスターキー）を表示する
 - [x] T9-11 `sheetdb.config.json` の `settings` を、`deploy` ステップで D1 `configs` に書き込む
+- [x] T9-12 `init` の最後に、自動デプロイ用の secrets（`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`）を `gh` で GitHub Actions に登録できるようにする（任意。設計 §8.1.5）
 
 Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
@@ -173,4 +174,4 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 フェーズ 0〜9 ─▶ 10 ─▶ 11（初期リリース後）
 ```
 
-フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6、T9-11）はフェーズ 0 完了後すぐに着手できる。
+フェーズ 6 と 7 はフェーズ 3 の完了後に並行して進められる。フェーズ 9 の CLI 部分（T9-1〜T9-6、T9-11、T9-12）はフェーズ 0 完了後すぐに着手できる。

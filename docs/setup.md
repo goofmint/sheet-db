@@ -119,6 +119,7 @@ node packages/cli/dist/index.js init
 6. Worker をデプロイする。
 7. ブラウザで Google 連携の画面を開き、完了を最大 30 分待つ（§4）。
 8. エンドポイント、Application ID、マスターキーを表示する。
+9. 任意で、自動デプロイ用の secrets を GitHub Actions に登録する（[デプロイガイド](deploy.md) §2、§12）。
 
 **Application ID とマスターキーは、後から読み出せない。** 表示されたら、その場でパスワードマネージャーなどに保管する。マスターキーは ACL を無視できるため、クライアントアプリには入れない。
 

@@ -1,5 +1,6 @@
 import { cloudflareAccountStep } from "./cloudflare-account.ts";
 import { deployStep } from "./deploy.ts";
+import { githubActionsStep } from "./github-actions.ts";
 import { googleOAuthStep } from "./google-oauth.ts";
 import { projectStep } from "./project.ts";
 import { setupBrowserStep } from "./setup-browser.ts";
@@ -18,4 +19,5 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   settingsStep,
   deployStep,
   setupBrowserStep,
+  githubActionsStep,
 ];

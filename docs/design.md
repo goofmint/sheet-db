@@ -1134,6 +1134,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 8. D1 マイグレーション、`settings` の D1 `configs` への書き込み、`wrangler secret put`、`wrangler deploy` を実行（§8.1.3）。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
+11. 任意: 自動デプロイ用の secrets を GitHub Actions に登録する（§8.1.5）。
 
 #### 8.1.1 設定ファイル（`sheetdb.config.json`）
 
@@ -1145,6 +1146,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
   "customDomain": "api.example.com",
   "d1DatabaseId": "11111111-2222-4333-8444-555555555555",
   "endpoint": "https://api.example.com",
+  "githubActionsSecrets": true,
   "settings": {
     "storage_provider": "s3",
     "cache_ttl_seconds": 1800,
@@ -1162,6 +1164,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 | `customDomain` | - | カスタムドメイン（ホスト名のみ） |
 | `d1DatabaseId` | - | 作成した D1 データベースの ID。あれば再実行時に作成せず、これを使う |
 | `endpoint` | - | デプロイ先のオリジン（`https://` とホスト名のみ） |
+| `githubActionsSecrets` | - | 自動デプロイ用の secrets を GitHub Actions に登録したら `true`（§8.1.5）。値は入れない |
 | `settings` | ○ | D1 `configs` に入れる秘匿でない値。キー名は §8.3 と同じで、すべて省略可 |
 | `secrets` | ○ | 登録済みの Workers Secret の**名前**。値は入れない。1 件も無ければ空配列 |
 
@@ -1188,7 +1191,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
 
-1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。使うアカウントは `wrangler.toml` の `account_id`、環境変数 `CLOUDFLARE_ACCOUNT_ID`、ログイン中の唯一のアカウントの順に決める。`account_id` が 1 行の単純な文字列でなければ、ほかの値を使わずエラーにする。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
 2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
    2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
@@ -1217,6 +1220,20 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 - マスターキーがほかのホストに渡らないよう、リダイレクトには従わない。
 - 登録済みの Secret は読み出せないため、再実行時は Google 連携を行うかを確認し、行う場合だけ Application ID とマスターキーを入力してもらう。
 - `--yes` では画面を操作する人がいないため、このステップはトークンを発行せず、エンドポイント URL と、対話モードで実行する案内だけを表示する。
+
+#### 8.1.5 GitHub Actions の secrets の登録
+
+最後の `github-actions` ステップが、自動デプロイのワークフローに必要な `CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を、リポジトリの Actions secrets に登録する。任意のステップで、デプロイと Google 連携は済んでいるため、登録できなくても `init` は失敗させない。
+
+1. `git remote -v` の push 先から github.com のリポジトリを探し、`gh auth status --active --hostname github.com` でログインを確認する。`gh` が無い、未ログイン、GitHub の remote が無い場合は、手で登録するコマンド（値は含めない）を表示して終わる。
+2. 対象のリポジトリ名を示し、登録するかを尋ねる（既定は「いいえ」）。複数のリポジトリがあれば選んでもらう（初期値は `origin`）。
+3. API トークンの作成 URL と必要な権限を表示し、トークンを非表示で入力してもらう。空の入力なら登録をやめる。
+4. `GET https://api.cloudflare.com/client/v4/user/tokens/verify` で有効性を確認する。アカウント所有のトークン（接頭辞 `cfat_`）はこの API では確認できないため、`/accounts/<アカウント ID>/tokens/verify` を使う。接頭辞が無い旧形式は所有者を見分けられないため、前者で確認できなければ後者でも確認する。有効でなければ理由を表示して入力し直してもらう。確認できるのはトークンが有効なことだけで、権限が足りるかは確認しない。
+5. `gh secret set <名前> --repo github.com/<owner>/<repo>` で 2 つを登録する。値は標準入力で渡し、ログ、エラーメッセージ、設定ファイルに残さない。アカウント ID は、デプロイに使ったもの（§8.1.3）を使う。
+6. 両方を登録できたら `githubActionsSecrets` を `true` にして保存する。途中で失敗したら `true` にせず、理由と手で登録するコマンドを表示する。
+
+- `githubActionsSecrets` が `true` なら、再実行時は尋ねない。`--github-actions-secrets true`（`SHEETDB_GITHUB_ACTIONS_SECRETS`）を付けると、登録済みでも登録し直す。`false` を付けると尋ねない。
+- `--yes` ではこのステップを行わない。
 
 ### 8.2 Google の Web 画面
 

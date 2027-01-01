@@ -149,6 +149,8 @@ export const configSchema = z.strictObject({
   customDomain: customDomainSchema.optional(),
   d1DatabaseId: databaseIdSchema.optional(),
   endpoint: endpointSchema.optional(),
+  /** 自動デプロイ用の secrets を GitHub Actions に登録済みか。値は決して入れない。 */
+  githubActionsSecrets: z.boolean().optional(),
   settings: settingsSchema,
   /** 登録済みの Workers Secret の名前。値は決して入れない。 */
   secrets: z
@@ -165,7 +167,12 @@ export type SheetDbConfig = z.output<typeof configSchema>;
 export type ConfigDraft = Partial<
   Pick<
     SheetDbConfig,
-    "projectName" | "workerName" | "customDomain" | "d1DatabaseId" | "endpoint"
+    | "projectName"
+    | "workerName"
+    | "customDomain"
+    | "d1DatabaseId"
+    | "endpoint"
+    | "githubActionsSecrets"
   >
 > &
   Pick<SheetDbConfig, "version" | "settings" | "secrets">;

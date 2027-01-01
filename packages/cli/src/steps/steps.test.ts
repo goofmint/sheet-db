@@ -15,6 +15,7 @@ describe("SETUP_STEPS", () => {
       "settings",
       "deploy",
       "setup-browser",
+      "github-actions",
     ]);
   });
 });
@@ -42,7 +43,7 @@ describe("runSteps", () => {
 
 /** 質問だけを行うステップ。 */
 const QUESTION_STEPS = SETUP_STEPS.filter(
-  (step) => !["deploy", "setup-browser"].includes(step.id),
+  (step) => !["deploy", "setup-browser", "github-actions"].includes(step.id),
 );
 
 describe("各ステップの質問", () => {

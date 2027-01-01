@@ -9,6 +9,7 @@ export async function setupContext(
 ): Promise<SetupContext> {
   return {
     interactive: true,
+    cwd: "/",
     prompter: createFakePrompter([]).prompter,
     answers: {},
     config: { version: 1, settings: {}, secrets: [] },

@@ -8,6 +8,8 @@ import type { Wrangler } from "../wrangler/runner.ts";
 export interface SetupContext {
   /** false なら `--yes` による非対話モード。質問してはならない。 */
   readonly interactive: boolean;
+  /** コマンドを実行した場所。 */
+  readonly cwd: string;
   readonly prompter: Prompter;
   /**
    * フラグ・環境変数で渡された回答。`resolveAnswer` 経由で使う。

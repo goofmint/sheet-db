@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
-  hasAccountId,
+  findAccountId,
   readDatabaseId,
   rateLimitNamespaceId,
   readWranglerConfig,
@@ -121,14 +121,28 @@ describe("readDatabaseId", () => {
   });
 });
 
-describe("hasAccountId", () => {
+describe("findAccountId", () => {
   it.each([
-    ['name = "a"\naccount_id = "x"\n[vars]\n', true],
-    ['"account_id" = "x"', true],
-    ['# account_id = "x"', false],
-    ['name = "a"\n[vars]\naccount_id = "x"', false],
+    ['name = "a"\naccount_id = "x"\n[vars]\n', "x"],
+    ['"account_id" = "x"', "x"],
+    ["account_id='y' # 本番", "y"],
+    ['account_id = ""', undefined],
+    ['# account_id = "x"', undefined],
+    ['note = """\n[a]\n"""', undefined],
+    ['name = "a"\n[vars]\naccount_id = "x"', undefined],
   ])("%j → %s", (toml, expected) => {
-    expect(hasAccountId(toml)).toBe(expected);
+    expect(findAccountId(toml)).toBe(expected);
+  });
+
+  it.each([
+    'account_id = "\\u0030a"',
+    'account_id = """x"""',
+    "account_id = 1",
+    'account_id = "\\u0030a" # example = "other"',
+    "note = '''\n[example]\n'''\naccount_id = \"x\"",
+    "note = '''\naccount_id = \"y\"\n'''\naccount_id = \"x\"",
+  ])("%j は読み取れないエラーにする", (toml) => {
+    expect(() => findAccountId(toml)).toThrow("account_id を読み取れません");
   });
 });
 
