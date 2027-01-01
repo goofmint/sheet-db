@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createExecutionContext,
   waitOnExecutionContext,
@@ -146,20 +147,25 @@ describe("withStoredLogs", () => {
   });
 
   it("保存の失敗は console.error にだけ出し、後のログの保存は続ける", async () => {
+    let down = true;
     const t = target({
-      prepare: () => {
-        throw new TypeError("dummy-detail");
+      prepare: (query: string) => {
+        if (down) throw new TypeError("dummy-detail");
+        return env.DB.prepare(query);
       },
+      batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
     } as unknown as D1Database);
-    await withStoredLogs({ level: "info" }, t, async () => {
+    let logLater = () => {};
+    const result = await withStoredLogs({ level: "info" }, t, () => {
+      logLater = AsyncLocalStorage.bind(() => {
+        log("info", "email_send_failed");
+      });
       log("info", "internal_error", { className: "dummy-detail" });
-      await Promise.resolve();
-      return "ok";
-    }).then((result) => {
-      expect(result).toBe("ok");
+      return Promise.resolve("ok");
     });
     await t.settle();
 
+    expect(result).toBe("ok");
     expect(error).toHaveBeenCalledOnce();
     const line = String(error.mock.calls[0]?.[0]);
     expect(JSON.parse(line)).toMatchObject({
@@ -168,7 +174,11 @@ describe("withStoredLogs", () => {
       count: 1,
     });
     expect(line).not.toContain("dummy-detail");
-    expect(await stored()).toEqual([]);
+
+    down = false;
+    logLater();
+    await t.settle();
+    expect(await stored()).toMatchObject([{ event: "email_send_failed" }]);
   });
 
   it("保存先が無ければ console にだけ出す", async () => {
