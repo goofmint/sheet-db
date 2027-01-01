@@ -102,6 +102,8 @@ role.getUsers().add(user);
 await role.save();
 ```
 
+`role.getRoles().add(child)` で子ロールを加えるには、操作する人に `child` の読み取り権限が要る。読めないロールや存在しないロールを加えると、保存は 142 になる。
+
 サーバーから取得したロールでは `getUsers()` が使えない。配列として操作する。
 
 ```js
