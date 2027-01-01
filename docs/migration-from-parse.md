@@ -123,8 +123,7 @@ await role.save();
 
 ### スキーマ
 
-- `GET /schemas` と `GET /schemas/<クラス名>` は、マスターキーで使える。`Pointer` に `targetClass` は付かず、CLP も返らない。
-- `new Parse.Schema("Todo").get()` は使えるが、`Parse.Schema.all()` は 404（コード 119）になる。SDK が末尾に `/` を付けた URL を呼ぶため。一覧は REST API で取得する。
+- `Parse.Schema.all()` と `new Parse.Schema("Todo").get()` は、マスターキーで使える。`Pointer` に `targetClass` は付かず、CLP も返らない。
 - API からの変更はできない（119）。シートの 1 行目と 2 行目を編集する。
 
 ### レート制限
@@ -141,17 +140,17 @@ await role.save();
 | Cloud Jobs | `Parse.Cloud.startJob()` | 400、コード 119 |
 | トリガー（`beforeSave` など） | | 動かす場所が無い |
 | Push 通知 | `Parse.Push.send()` | 400、コード 119 |
-| Installation | REST の `/installations` | 400、コード 119 |
-| | `new Parse.Installation().save()` | 400、コード 103 |
+| Installation | `new Parse.Installation().save()` | 400、コード 119 |
 | LiveQuery | `query.subscribe()` | 接続先が無い |
 | Relation の保存 | `object.relation("likes").add()` | 400、コード 119 |
 | Relation の検索 | `relation.query()`（`$relatedTo`） | 400、コード 102 |
 | 全文検索 | `query.fullText()`（`$text`） | 400、コード 102 |
 | その他の検索条件 | `containedBy()`、`polygonContains()` | 400、コード 102 |
-| 集計 | `query.aggregate()`、`query.distinct()` | 404、コード 119 |
+| 集計 | `query.aggregate()`、`query.distinct()` | 400、コード 119 |
 | トランザクション | `saveAll(list, { transaction: true })` | 400、コード 119 |
-| セッションの一覧 | `new Parse.Query("_Session")` | 400、コード 103 |
-| 設定、解析 | `Parse.Config.get()`、`Parse.Analytics.track()` | 404、コード 119 |
+| セッションの一覧 | `new Parse.Query("_Session")` | 400、コード 119 |
+| 設定、解析 | `Parse.Config.get()`、`Parse.Analytics.track()` | 400、コード 119 |
+| 別のユーザーとしてのログイン、パスワードの照合 | `Parse.User.loginAs()`、`Parse.User.verifyPassword()` | 400、コード 119 |
 | 匿名ユーザー | `Parse.AnonymousUtils.logIn()` | 400、コード 252 |
 | Auth0 以外の外部ログイン | `Parse.User.logInWith("facebook", …)` | 400、コード 252 |
 
