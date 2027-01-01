@@ -73,7 +73,7 @@ API からの書き込みは、すぐに読み取りに反映される。シー�
 
 ### ACL
 
-- **既定では誰でも読み書きできる。** `ACL` を指定しないオブジェクトは、Parse Server と同じく public read / write になる。設定 `default_acl` で変えられる。
+- **既定では誰でも読み書きできる。** `ACL` を指定しないオブジェクトは、Parse Server と同じく public read / write になる。設定 `default_acl` で変えられる。ユーザー、ロール、ファイルの記録（`_File`）は例外で、`default_acl` は使われない。それぞれの既定は下の節を参照。
 - **CLP（クラス単位の権限）は無い。** CLP で守っていたクラスは、オブジェクトごとの ACL か `default_acl` で守る。オブジェクトの作成そのものは、ACL では制限できない。
 - 権限が無いオブジェクトは、単体の取得・更新・削除で 101 になる。
 - SheetDB の権限は read / update / delete の 3 種類で、Parse の `write` は update と delete の両方になる。シートで片方だけを許可すると、`write` は `false` になり、`update` と `delete` が別に返る。
@@ -90,6 +90,7 @@ API からの書き込みは、すぐに読み取りに反映される。シー�
 - `users` と `roles` は、Relation ではなく文字列の配列で返る。`users` は objectId、`roles` は子ロールの名前。
 - 継承は 1 段だけ解決する。3 段以上の階層は、必要なロールに直接ユーザーを加えて平らにする。
 - ロール名は重複できず、重複は 142 になる。
+- 作成には `ACL` が必須で、無ければ 142 になる。マスターキーなら省略でき、誰でも読めて、マスターキーだけが変更できるロールになる。
 - ロール名を変えても、ACL に書かれた以前の名前は変わらない。
 
 新しく作るロールでは、これまでと同じコードが動く。
@@ -143,7 +144,7 @@ await role.save();
 | Push 通知 | `Parse.Push.send()` | 400、コード 119 |
 | Installation | `new Parse.Installation().save()` | 400、コード 119 |
 | LiveQuery | `query.subscribe()` | 接続先が無い |
-| Relation の保存 | `object.relation("likes").add()` | 400、コード 119 |
+| Relation の保存（ロールの `getUsers()` と `getRoles()` は例外。§4） | `object.relation("likes").add()` | 400、コード 119 |
 | Relation の検索 | `relation.query()`（`$relatedTo`） | 400、コード 102 |
 | 全文検索 | `query.fullText()`（`$text`） | 400、コード 102 |
 | その他の検索条件 | `containedBy()`、`polygonContains()` | 400、コード 102 |
@@ -222,7 +223,9 @@ ACL のカラムが空の行は、マスターキー以外では読み書きで�
 
 - **パスワードは引き継げない。** Parse Server のハッシュ（bcrypt）は、SheetDB の形式と違う。
 - ユーザーを `_Users` に移し、`_password_hash` は空のままにする。ユーザーには、パスワードリセットで新しいパスワードを設定してもらう。メールアドレスの無いユーザーは、本人を確認してから、マスターキーでパスワードを設定する。
-- **本人のものと確認できないメールアドレスは移さない。** リセットのメールは `emailVerified` の値に関係なく届くので、そのアドレスの持ち主がアカウントに入れてしまう。公開の前に `email` を空欄にし、別の方法で本人を確認した後に、マスターキーで正しいアドレスかパスワードを設定する。
+- **本人のものと確認できないメールアドレスは移さない。** リセットのメールは `emailVerified` の値に関係なく届くので、そのアドレスの持ち主がアカウントに入れてしまう。公開の前に `email` を空欄にし、別の方法で本人を確認した後に、マスターキーで正しいアドレスかパスワードを設定する。`verify_user_emails` が true なら、あわせて `emailVerified` も変える。`FALSE` のままだと、パスワードを設定してもログインは 205 になる。
+  - 確認済みのアドレスがある場合: `email` と `emailVerified: true` を一緒に送る。
+  - メールを使わない場合: `emailVerified` を空欄（API では `null`）にする。
 - `verify_user_emails` を true にする場合は、`emailVerified` も移す。`FALSE` のユーザーは、確認するまでパスワードでログインできない。Auth0 に対応付けたユーザーは、`FALSE` でも Auth0 でログインできる。空欄のままだと、確認なしでログインできる。確認メールは自動では届かないので、`requestEmailVerification()` で送る。
 - 外部ログインのユーザーは、次の「外部ログインのユーザー」の方法で Auth0 に対応付ける。
 - `_Role` は `_Groups` に移す。`users` には objectId、`groups` には子ロールの**名前**を、JSON 配列で入れる。
