@@ -202,24 +202,6 @@ describe.skipIf(!target)(
       await expect(client.getSheetValues(variant)).rejects.toMatchObject({
         reason: "invalid_request",
       });
-      const { spreadsheetId, ...credentials } = target!;
-      const token =
-        await createGoogleTokenProvider(credentials).getAccessToken();
-      const raw = await fetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            requests: [{ addSheet: { properties: { title: variant } } }],
-          }),
-        },
-      );
-      const { error } = await raw.json<{ error?: { message?: string } }>();
-      console.log(`PROBE ${String(raw.status)} ${String(error?.message)}`);
       await expect(client.addSheet(variant)).rejects.toMatchObject({
         reason: "invalid_request",
         status: 400,
