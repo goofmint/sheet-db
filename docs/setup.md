@@ -172,9 +172,10 @@ node packages/cli/dist/index.js init --yes \
 
 ```bash
 read -rs MASTER_KEY
-printf 'header = "X-Parse-Master-Key: %s"\n' "$MASTER_KEY" |
-  curl -K - -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
-    -H "X-Parse-Application-Id: <Application ID>"
+printf 'X-Parse-Master-Key: %s\n' "$MASTER_KEY" |
+  curl -X POST "https://<ホスト名>/parse/_sheetdb/setup/token" \
+    -H "X-Parse-Application-Id: <Application ID>" \
+    -H @-
 unset MASTER_KEY
 ```
 
@@ -196,6 +197,8 @@ curl -X POST "https://<ホスト名>/parse/classes/Todo" \
 ```
 
 1 つ目が `{"status":"ok"}` を返せば、Worker は動いている。`/health` は D1 や Google への接続を確認しない。2 つ目が `objectId` と `createdAt` を返し、スプレッドシートに `Todo` シートができれば、連携も動いている。
+
+API からのシート作成を禁止した場合、`Todo` シートが無ければ 2 つ目はコード 141 で失敗する。既にあるシートの名前とカラムに置き換えて試す。シートが無ければ、スプレッドシートに `Todo` シートを手で作り、1 行目に `title` と書いてから実行する。
 
 シートを直接編集した内容は、キャッシュの期限が切れるまで API に反映されない。すぐに反映するには、マスターキーを付けて `POST /parse/_sheetdb/cache/invalidate` を呼ぶ。
 
@@ -235,7 +238,7 @@ API の仕様は `https://<ホスト名>/docs` で見られる。
 | `利用できる Cloudflare アカウントが複数あります` | 表示された ID を環境変数 `CLOUDFLARE_ACCOUNT_ID` に設定する |
 | D1 データベースを作成できない（同名のものがある） | 既存の D1 を使うなら、`sheetdb.config.json` に `d1DatabaseId` として ID を書く。使わないなら Worker 名を変える |
 | `/setup` が 410 を返す | トークンが違うか、30 分の期限が切れているか、セットアップが完了している。やり直すには §4.2 で発行し直す |
-| `/setup` や API が 429 を返す | 1 分あたり 600 リクエストの上限を超えた。`/setup` は同じ IP アドレスからの API のリクエストと合わせて数える。1 分ほど待つ |
+| `/setup` や API が 429 を返す | 1 分あたり 600 リクエストの上限を超えた。API は、有効なセッションがあればセッションごと、無ければ IP アドレスごとに数える。`/setup` は、同じ IP アドレスごとの枠を共有する。マスターキー付きのリクエストは数えない。1 分ほど待つ |
 | Google の画面で `redirect_uri_mismatch` になる | OAuth クライアントのリダイレクト URI が、開いているホスト名の `https://<ホスト名>/setup/oauth/callback` と一致していない |
 | 「Google Picker の設定が不足しています」 | 表示されたキーが D1 に無い。`sheetdb init` を再実行して値を入力する |
 | 「既定シートを準備できませんでした」 | 理由が表示されたら、スプレッドシートの内容を直す。見出しの無い `_Users` などのシートにデータがある場合や、同じ名前のカラムが 2 つある場合に起きる。直したら選択からやり直す |
