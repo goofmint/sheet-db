@@ -261,6 +261,7 @@ ACL カラムは 3 主体 × 3 操作の 9 列で、名前は `_<主体>_<操作
 - `name`: ハッシュ化したファイル名（`storageKey` と同じ。API の `:fileName` に対応）。
 - `originalName`: アップロード時のファイル名。
 - `url`: ストレージ直結の配信 URL。
+- 既定 ACL: アップロードしたユーザーの read のみ（`_users_read` にその objectId）。マスターキーでアップロードした行は、どの主体にも権限を付けない。`default_acl` は使わない（§3.3）。
 
 ## 3. ACL
 
@@ -326,7 +327,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 3.3 新規オブジェクトの既定 ACL
 
-リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users` の新規行のみ §2.3 のとおり本人に update / delete、public read とする。
+リクエストに `ACL` が無い場合、設定 `default_acl` を適用する。既定値は Parse Server 準拠の `{"*":{"read":true,"write":true}}`（`_public_read` / `_public_update` / `_public_delete` がすべて TRUE。要件 §12 #13）。`_Users`、`_Groups`、`_Files` の新規行には使わず、以下の細則のとおりとする。
 
 適用の細則:
 
@@ -336,6 +337,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_Users` の既定は `{"*":{"read":true},"<本人の objectId>":{"read":true,"write":true}}` とし、`default_acl` は使わない。本人の `read` も付けるので、後から public read を外しても本人は読み取れる。
 - `_Users` の作成で `ACL` が送られた場合は、`{}` や本人の権限を外す指定であっても、本人の `read` / `write` を必ず加える（Parse Server 準拠）。本人以外は送られた内容だけを使い、public read は補わない。
 - `_Groups` にも `default_acl` を使わない。`POST /roles` は `ACL` を必須とし（Parse 準拠）、マスターキーで省略した場合だけ `{"*":{"read":true}}`（変更と削除はマスターキーのみ）とする。誰でも `users` を書き換えられるグループがあると、そのグループに与えた権限を誰でも得られるため。
+- `_Files` にも `default_acl` を使わない。public read にすると、`GET /classes/_File` で誰でも配信 URL の一覧を取得でき、ハッシュ名で URL を推測不能にした意味が無くなるため。update と delete は、API から更新・削除できない（§4.2）ので誰にも付けない。
 - `default_acl` の値が不正な場合は、既定値で代用せず内部エラー（コード 1）にする。ログにはキー名だけを残し、値は出さない。
 
 ## 4. Parse 互換 API
@@ -419,7 +421,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 単体取得 `GET /classes/:className/:objectId` は次のように処理する。
 
 - クラス名、`objectId` の形式、セッション、行の有無、ACL の順に調べる。使えないクラス名は 103、無効なセッションは 209、それ以外で返せないもの（形式の誤った `objectId`、存在しないクラスや行、読み取り権限の不足）はすべて 101 とする。
-- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
+- `_` 始まりのクラス名は `_User` と `_Role` だけを受け付け、後述のとおり `/users` と `/roles` で処理する。`_File` は、後述のとおり取得と検索だけを受け付ける。それ以外は、`_Users` や `_Files` のようなシート名での指定も含めて、どのメソッドでも 103 とする。
 - `keys` と `excludeKeys` はカンマ区切りで指定する。空文字列は指定なしとして扱う。
 - `include` で Pointer を展開する（§4.3）。不正なパスは、対象のオブジェクトを返せるときに 102 とする。
 
@@ -432,6 +434,13 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - `_User` の検索（`/users`）では、マスターキー以外が `where` か `order` に `email` や `authData` を使うと 102 とする。本人以外には返さない値で、結果の有無や並び順から推測できてしまうため。応答の `email` と `authData` は、行ごとに本人かどうかを判定して除く。
 - SDK が送る `_method: "GET"` の POST も、§4.1 の変換により同じ処理になる。
 - `include` で、結果の各オブジェクトの Pointer を展開する（§4.3）。展開の上限は、結果全体で 1 つとして数える。不正なパスは、シートや結果の有無にかかわらず 102 とする。
+
+ファイルのメタ情報は、`_File` クラスとして `_Files` シート（§2.5）から読み取る。
+
+- `GET /classes/_File` と `GET /classes/_File/:objectId` は、一般のクラスの検索・単体取得と同じクエリと ACL で処理する。マスターキーは ACL をバイパスする。応答のフィールドは `_Files` のカラムと同じで、`storageKey` と `provider` も含む。
+- POST、PUT、DELETE は、マスターキー付きでも本文を検証せずに 119（HTTP 400）とする。アップロードと削除には `/files` を使う。
+- `include` とサブクエリの対象にはできない。
+- ファイルの本文は返さない。`url` はストレージ直結の配信 URL で、`GET /files/:fileName` は未定義のルート（119、HTTP 404）とする。
 
 サインアップ `POST /users` は次のように処理する。照合と保存の手順は §6.1 を参照。
 
@@ -480,14 +489,14 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - MIME タイプは `Content-Type`（SDK の形式では `_ContentType`）を使い、無ければ `application/octet-stream` とする。
 - `max_file_size_bytes` を超えれば、保存せずに 129（HTTP 413）。`Content-Length` があればその値で判定する。無ければ、ストレージへの保存に長さが必要なため、上限までメモリに読み込んで判定する。
 - 空のファイルは 130。`:fileName` から使えない文字（§7）を除いて何も残らなければ 142。
-- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
+- ストレージへの保存か `_Files` への記録に失敗したら 130 とし、原因はログにだけ残す（`file_upload_failed`、後始末の失敗は `file_cleanup_failed`。§10）。設定の不足は、保存を始める前に内部エラー（コード 1）とする。
 
 削除 `DELETE /files/:fileName` は次のように処理する。処理の順序は §7 を参照。
 
 - 成功すると 200 で `{}` を返す。
-- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。`_Files` の行の ACL は使わない。
+- マスターキーを必須とする（Parse Server 準拠）。無ければ 119（HTTP 403）。マスターキーは ACL をバイパスするため、`_Files` の行の ACL は関与しない。
 - `:fileName` は `_Files` の `name` と完全に一致するものだけを対象とする。該当する行が無ければ、101 ではなく 153（HTTP 400、`File not found.`）とする。Parse Server がファイルの削除の失敗をすべて 153 で返すのに合わせる。削除済みのファイルの再削除も同じ。
-- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
+- ストレージからの削除か `_Files` の行の空欄化に失敗したら 153 とし、原因はログにだけ残す（`file_delete_failed`、§10）。行の `provider` が未知か、`storageKey` がハッシュ名の形式でない場合も 153 とし、何も削除しない。保存先の設定と `spreadsheet_id` の不足は、削除を始める前に内部エラー（コード 1）とする。
 - JavaScript SDK の形式（`POST` + 本文の `_method: "DELETE"`、§4.1）も受け付ける。`X-Parse-Application-Id` ヘッダーを付けた POST は、本文がファイルの内容になるためアップロードとして扱う。
 
 ログインと、現在のセッションに関するエンドポイントは次のように応答する（成功時はすべて 200）。
@@ -540,7 +549,7 @@ Parse に無い SheetDB 独自の管理用エンドポイントは、Parse の�
   - 本文は `{"className"?: string, "refresh"?: boolean}`。`className` を省略するか、本文を送らなければ、キャッシュ済みの全シートを対象にする。誤って全シートを対象にしないよう、未知の項目（HTTP 400）と JSON 以外の本文（HTTP 415）は 142 で拒否する。`Content-Type: application/json` を付けて本文を空にした場合も、不正な JSON として 142（HTTP 400）になる。
   - `className` には `_User` / `_Role` のほか、状態の応答に含まれるシート名（`_Users` など）も指定できる。使えない名前は 103。シートやキャッシュが無い場合はエラーにせず、`invalidated` に含めない。
   - 行を削除し、`cache_sheets` は「未取得」（`fetched_at` が 0、§5.3）に戻す。期限切れにするのとは異なり、次の読み取りは古い内容を返さずにシートからの取得を待つ。
-  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類だけをログに出す。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
+  - `refresh` が true なら、応答後に対象のシートを 1 枚ずつ取得し直す。`className` で指定したシートは、キャッシュが無かった場合も取得する。失敗しても応答には影響せず、エラーの種類とシート名だけをログに出す（`cache_refresh_failed`、§10）。Workers は応答後の処理を約 30 秒で打ち切るため、間に合わなかったシートは次の読み取りで取得する。
   - 無効化の前に始まっていた取得は、行単位の更新と競合した場合（§5.3）と同じく期限切れとして保存し、次の読み取りで再取得する。判定のため `last_write_at` を無効化の 1 秒前まで進める。無効化の時刻としないのは、同じ秒に始まる取り直しまで期限切れにしないため。
   - 既知の制約: 無効化と同じ秒に始まっていた取得と、初めてのシートの取得は、期限内として保存されることがある。同時に処理中の読み取りは、対象が見つからない応答や内部エラー（1）になることがある。いずれも、もう一度実行すれば解消する。
 - `GET /_sheetdb/cache/status`: `{"results": [{"sheetName", "fetchedAt", "expiresAt", "rowCount", "refreshing"}]}` をシート名の順に返す。期限切れのシートも含む。日時は ISO 8601 文字列、`rowCount` は最終行番号（§5.1 の `row_count`）、`refreshing` は再取得中か（開始から 2 分を過ぎたものは中断とみなし false）。
@@ -597,7 +606,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - 位置情報: `$nearSphere`（`$maxDistance` / `$maxDistanceInRadians` / `$maxDistanceInMiles` / `$maxDistanceInKilometers`）、`$within.$box`、`$geoWithin.$polygon` / `$geoWithin.$centerSphere`。D1 には地理関数が無いため、`$box` は `data` 内の緯度・経度を `json_extract` で取り出す SQL の範囲条件で、それ以外は SQL で候補を絞った後に Worker 内で判定・並べ替えを行う。
 - `order`、`limit`（既定 100、上限は設定 `query_limit_max`）、`skip`、`keys`、`excludeKeys`、`count`、`include`（Pointer の展開。キャッシュ内で解決）。
 - 対応しない演算子は 102（InvalidQuery）を返す。一覧とメッセージは `UNSUPPORTED_WHERE_OPERATORS` に置く。
-  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§10）。
+  - `$relatedTo`（`Relation` 型）、`$text`（全文検索）: 今後の拡張候補（§11）。
   - `$containedBy`: 対応しない。
   - `$geoIntersects`: `Polygon` 型のカラムが無いため対応しない。
   - `$eq`: 対応しない。値を直接指定する。
@@ -725,7 +734,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 - 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
-- 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する。
+- 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する（§10.3）。
 
 ### 4.6 レート制限
 
@@ -818,7 +827,7 @@ TTL は設定 `cache_ttl_seconds`（既定 1800、範囲は §8.3）。取り込
 
 - **期限の判定**: 現在時刻が `expires_at` 以上なら期限切れとする。
 - **再取得の権利**: 応答する前に、条件付きの UPDATE で `refresh_started_at` に開始時刻を入れる。入れられた 1 つの要求だけが再取得する。判定に使った `fetched_at` から変わっていれば、他の要求の再取得が既に終わっているので開始しない。
-- **再取得の失敗**: 期限切れの内容を残し、エラーの種類だけをログに出す。`refresh_started_at` を更新できない場合も含め、応答には影響しない。取得に失敗しても `refresh_started_at` は消さず、開始から 2 分たつまで次の再取得を始めない。失敗のたびに Sheets API を呼び直してクォータを消費しないためで、Worker が途中で終了した場合も同じ仕組みで回復する。
+- **再取得の失敗**: 期限切れの内容を残し、エラーの種類とシート名だけをログに出す（`cache_refresh_failed`、§10）。`refresh_started_at` を更新できない場合も含め、応答には影響しない。取得に失敗しても `refresh_started_at` は消さず、開始から 2 分たつまで次の再取得を始めない。失敗のたびに Sheets API を呼び直してクォータを消費しないためで、Worker が途中で終了した場合も同じ仕組みで回復する。
 - **キャッシュが無いときの同時要求**: まとめずに、それぞれが取得する。置き換えはトランザクションなので内容は壊れない。取得の失敗は呼び出し元に伝える。
 - **存在しないシート**: 読み込みが `invalid_request` で失敗したときだけ `getSpreadsheetMeta()` で有無を確かめる。無ければエラーにせず `undefined` を返し、応答はルートが決める（Parse と同じく、クエリは空の `results`、1 件取得は 101）。「無い」という結果はキャッシュしない。再取得でシートが無くなったと分かれば、そのキャッシュを削除する。
 - **シート全体の読み取り**: カラム名と行を 1 つの D1 バッチで読み、再取得と重なっても食い違わないようにする。
@@ -833,7 +842,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
 - **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。期限の 300 秒前から対象になるため、1 枚あたりの読み取りの間隔は、おおむね TTL から 300 秒を引いた時間を Cron の間隔の倍数に切り上げたものになる。5 分間隔の Cron なら、TTL 1800 秒で 25〜30 分に 1 回、TTL 600 秒で 5〜10 分に 1 回（TTL ごとに最大で約 2 回）。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
 - **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
-- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す。
+- **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す（`scheduled_job_failed`、§10）。
 
 ### 5.3 書き込みフロー
 
@@ -846,7 +855,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 
 行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。
 
-- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。
+- **呼び出し**: `getSheetWriter(env)` を使う。インスタンス名はスプレッドシート ID で、書き込み先もこの名前から決める（設定を読み直すと、変更の前後で別のインスタンスが同じシートに書きうるため）。RPC では例外の型とコードが失われるため、`SheetWriter` は失敗を値で返し、`getSheetWriter()` が `ParseError` に戻す。内部エラーの原因は Durable Object のログにだけ残す。呼び出し元の要求と対応付けられるよう、要求 ID とログレベルも RPC で渡す（§10.1）。
 - **直列化の単位**: シート名（大文字小文字を区別しない）。別のシートへの書き込みは並行する。失敗した書き込みは後続を妨げない。
 - **最新の内容の読み込み**: 書き込みごとにシート全体を 1 リクエストで読み、見出し・最終行・対象行・`unique`・原子操作のすべてに使う。見出しや列を個別に読むとリクエストが増えてクォータを圧迫し、キャッシュやメモリ上の行番号に頼ると、手作業での行の追加・並べ替えに気付かず他の行を上書きするため。行番号は保持しない。
 - **処理の順序**: 原子操作の解決 → メタデータの検証と既定値 → セルへの変換 → `unique` の判定 → カラムの追加 → 行の書き込み。入力が不正なら何も書かない。`objectId`（既存と衝突すれば再生成）と日時もここで決める。作成では呼び出し側が `objectId` を指定することもでき、使用済みなら 142 とする（サインアップで、本人の ACL を行と同時に書くため）。
@@ -856,7 +865,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **カラムの追加**: 追加位置は §2.1 に従う。読み込みと書き込みを 1 回ずつで済ませるため、新しいフィールドと不足している予約カラムはまとめて追加する。
 - **予約カラム**: 手作業で作られたシートに書き込む予約カラムが無ければ、`allow_add_column_via_api` にかかわらず追加する。
 - **グリッドの拡張**: 作成が範囲外として拒否されたときだけ、グリッドの大きさを確認して 1000 行広げ、書き直す。セル数の上限などで 1000 行を足せなければ、必要な行だけを足す。
-- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す。
+- **キャッシュの反映**: 同じシートの次の書き込みより前に、`afterWrite` で行う。反映に失敗しても、シートには書き込み済みなので成功として応答し、ログに残す（`cache_write_failed`、§10）。
 - **シートの作成**: 作成の書き込みでシートの読み込みが拒否されたときだけ、シートの有無を確認し、無ければ作成してから行を書く。書けない値が含まれていれば、シートも作らない。見出しもデータも無いシートは作成の途中で失敗したものとみなし、同じように見出しから作る。作成時のフィールドはカラムとして同時に追加し、`allow_add_column_via_api` は適用しない（§2.1）。
 - ACL の評価は行わない。
 
@@ -981,8 +990,8 @@ CREATE INDEX sessions_user ON sessions (user_object_id);
   - `text` と `html` はどちらも必須。Worker 内で RFC 5322 の MIME メッセージ（`multipart/alternative`、本文は UTF-8 の Base64、非 ASCII の件名・表示名は RFC 2047）を組み立て、`cloudflare:email` の `EmailMessage` としてバインディング `EMAIL` に渡す。送信元の表示名は `app_name`。
   - アドレスの形式が不正な場合や、件名・表示名が改行などの制御文字を含む場合は送信しない（ヘッダーインジェクション対策）。
   - `email_from` は表示名なしのアドレスとし、そのドメインを Cloudflare Email Service の Email Sending に登録しておく。アカウントのプランによっては、検証済みの宛先にしか送信できない。
-  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
-  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す。宛先とトークンはログにも例外にも出さない。
+  - `EMAIL` バインディングを外した環境やテストでは、配送しない `NoopEmailProvider` を使い、警告（`email_delivery_disabled`、§10）をログに出す。バインディングがあって `email_from` が未設定または不正なら `EmailDisabledError` とする。
+  - 送信の失敗は `EmailSendError` とし、送信基盤のエラーコードだけを残す（`email_send_failed`、§10）。宛先とトークンはログにも例外にも出さない。
 - `POST /requestPasswordReset`: `email` に一致する `_Users` 行を探し、ランダム 32 バイトのトークンを D1 `email_tokens`（`token`, `user_object_id`, `kind`(`reset` / `verify`), `expires_at`）に保存して、`<public_url>/apps/:appId/request_password_reset?token=…` をメールで送る。ユーザーが見つからなくても 200 を返す（存在の露出を避ける）。有効期限は 1 時間。
 - `GET /apps/:appId/request_password_reset`: トークンを検証して新パスワード入力フォームを返す。`POST` で新パスワードを受け取り、再ハッシュして `_Users` を更新、トークンと当該ユーザーの全セッションを失効させる。
 - サインアップ時と `email` 変更時に `emailVerified` を FALSE にして確認メールを送る。`GET /apps/:appId/verify_email?token=…` で `emailVerified` を TRUE にする。`POST /verificationEmailRequest` で再送できる。
@@ -1071,10 +1080,11 @@ R2 の設定:
 共通の流れ:
 
 - `POST /files/:fileName`: 本文をストリームでストレージに保存。ストレージ上のキー（Drive ではファイル名）は元のファイル名を使わず、`SHA-256(objectId + 元のファイル名 + ランダム 16 バイト)` を 16 進 64 文字にしたものに元の拡張子（小文字）を付けたハッシュ名にする（例: `3f9a…c2.png`）。拡張子は最後のドットより後ろが英数字 1〜10 文字のときだけ付け、`.png` のようなドットで始まるだけの名前には付けない。`_Files` に行を追加し、`name` = ハッシュ名、`originalName` = 元のファイル名（パス区切りと制御文字を除き、255 文字で切り詰める）、`provider` にどちらへ保存したかを記録する（要件 §12 #16）。
-  - 行の ACL は `default_acl`（§3.3）とする。アップロードしたユーザーは記録しない。
+  - 行の ACL は、アップロードしたユーザーの read のみとする。マスターキーでのアップロードでは権限を付けず、マスターキーでのみ読める（§2.5、§3.3）。以前の版が `default_acl` で書いた行は変更しないので、一覧に出したくなければシートで `_public_read` を FALSE にする。
+  - 他のユーザーに URL を渡すには、`File` 型の値（`{"__type":"File","name","url"}`）をオブジェクトのフィールドに保存する。値は親オブジェクトの一部として返すため、親オブジェクトの ACL で守られ、`_Files` の ACL は関与しない。
   - ストレージ、`_Files` の順に書く。ストレージへの保存に失敗したら行を追加せず、途中まで保存されたファイルが残らないよう削除を試みる。
   - 行の追加に失敗したら、保存したファイルを削除する。Sheets の応答だけが失われて行が書かれている場合があるため、結果の分からない失敗では先に行の空欄化を試みる。空欄化もできなければ、行だけが残って配信 URL が切れるのを避けるため、ファイルを残す。
-- 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得と削除にのみ効く。
+- 配信 URL はストレージ直結のみ。Worker 経由の配信エンドポイントは持たない。`s3` は設定 `s3_public_base_url`（R2 カスタムドメインや公開バケットの URL）+ キー、`google_drive` はアップロード後に「リンクを知る全員が閲覧可」の権限を付与して `https://drive.google.com/uc?id=<fileId>` を返す。ハッシュ名により URL は推測不能だが、URL を知る者は誰でも取得できる。`_Files` の ACL はメタ情報の取得（`GET /classes/_File`、§4.2）にのみ効く。削除はマスターキー必須のため、ACL は関与しない。
 - `DELETE /files/:fileName`: マスターキー必須。`:fileName` はハッシュ名。ストレージから削除し、`_Files` の行を空欄化。
   - 保存先は現在の `storage_provider` ではなく、行の `provider` で選び、`storageKey` のファイルを削除する。保存先を切り替えた後も、以前のファイルを削除するには元の保存先の設定と Secret を残しておく。
   - ストレージ、`_Files` の順に消す。ストレージからの削除に失敗したら行を変更しない。行の空欄化に失敗したら、ファイルは消えて行だけが残る。`delete` は既に無いファイルも成功とするため、同じリクエストを再送すれば行を消せる。
@@ -1107,7 +1117,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 5. Application ID とマスターキーを自動生成して表示（再表示不可である旨を明示）。
 6. 任意: Auth0 ドメイン / クライアント ID。
 7. キャッシュ TTL、API からのシート作成可否などの既定設定。
-8. `wrangler secret put` と D1 マイグレーション、`wrangler deploy` を実行。
+8. D1 マイグレーション、`settings` の D1 `configs` への書き込み、`wrangler secret put`、`wrangler deploy` を実行（§8.1.3）。
 9. ワンタイムのセットアップトークンを発行し、ブラウザで `https://<worker>/setup?token=...` を開く。
 10. 完了を CLI 側でポーリングし、エンドポイント URL / Application ID / マスターキーをまとめて表示。設定を `sheetdb.config.json`（秘匿情報を含まない）に保存。
 
@@ -1169,13 +1179,30 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
    2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。
    3. `wrangler d1 migrations apply DB --remote`。
-   4. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
-   5. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
-   6. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
+   4. `settings` を D1 `configs` に反映する。SQL を一時ファイルに書き、`wrangler d1 execute DB --remote --yes --file <一時ファイル>` で実行して、成否によらず削除する。サーバー側に書き込み API は設けない。
+      - 値は §8.3 の保存形式の文字列にして upsert する。`created_at` は維持し、`updated_at` は現在時刻にする。
+      - 設定ファイルを正とし、`settings` に書けるキー（§8.1.1）のうちファイルに無いものは削除する。それ以外のキー（`spreadsheet_id`、`google_refresh_token`、`google_drive_folder_id`、`setup_*` など）には触れない。
+      - 再実行時も毎回書き込む。セットアップ画面が Picker 用の値を使うため、ブラウザを開く前に済ませる。
+   5. 未登録の `APPLICATION_ID`（16 バイトの乱数の 16 進表記）、`MASTER_KEY`（32 バイトの乱数の 16 進表記）、`CONFIG_ENCRYPTION_KEY`（32 バイトの乱数の Base64）を生成する。登録に失敗しても値を失わないよう、Application ID とマスターキーは登録前に 1 回だけ表示する。`CONFIG_ENCRYPTION_KEY` は利用者が使わないため表示しない。`--yes` では出力が CI のログに残るため、マスターキーを生成せず環境変数 `SHEETDB_MASTER_KEY` で受け取る。未登録で指定も無ければ、D1 を作る前に止まる。
+   6. `ctx.answers` に値のある Secret を `wrangler secret put <名前> --name <workerName>` で登録する。値は標準入力で渡し、登録した名前を `secrets` に加える。Worker が無ければ最初の登録時に wrangler が作る。アカウントに `workers.dev` のサブドメインが無いとここで失敗するため、登録方法を案内して止まる（自動では登録しない）。
+   7. `wrangler deploy --name <workerName>`（カスタムドメインがあれば `--domain` を付ける）。`WRANGLER_OUTPUT_FILE_PATH` の構造化出力で完了を確認し、公開 URL を取得して `endpoint` に保存する。
 
 - D1 の作成、Secret の登録、デプロイのたびに設定ファイルを保存し、再実行時は済んだ作成を繰り返さない。
 - Worker 名を変えて再実行すると別の Worker になるため、`d1DatabaseId`・`endpoint`・`secrets` を引き継がない。前の Worker と D1 は削除しない。
 - 対話モードの `wrangler deploy` は端末を直接使い、`workers.dev` サブドメインの登録や、カスタムドメインの既存レコードの置き換えを wrangler が確認する。`--yes` では確認できず、既存の DNS レコードや他の Worker の割り当ては置き換えられる。
+
+#### 8.1.4 ブラウザでの Google 連携
+
+デプロイ後の `setup-browser` ステップが、§8.2 の画面を開いて完了を待つ。
+
+1. `POST <endpoint>/parse/_sheetdb/setup/token` を Application ID とマスターキーのヘッダー付きで呼ぶ。デプロイ直後は DNS や証明書が反映されていないことがあるため、通信エラー・5xx・429・Parse 形式でない応答は 3 秒間隔で最大 5 分再試行する。
+2. `<endpoint>/setup?token=...` を既定のブラウザ（`open` / `xdg-open` / `start`）で開く。開けなければ URL を表示する。
+3. `GET <endpoint>/parse/_sheetdb/setup/status` を 3 秒間隔で最大 30 分呼び、`state` が `completed` になるのを待つ。
+4. エンドポイント URL（`<endpoint>/parse`）、Application ID、マスターキーを表示する。
+
+- マスターキーがほかのホストに渡らないよう、リダイレクトには従わない。
+- 登録済みの Secret は読み出せないため、再実行時は Google 連携を行うかを確認し、行う場合だけ Application ID とマスターキーを入力してもらう。
+- `--yes` では画面を操作する人がいないため、このステップはトークンを発行せず、エンドポイント URL と、対話モードで実行する案内だけを表示する。
 
 ### 8.2 Google の Web 画面
 
@@ -1215,6 +1242,13 @@ CLI は次の 2 つのエンドポイントを使う。どちらもベースパ�
 - `POST /setup/select` はフォーム形式で `token` と、`spreadsheetId` か `folderId` のどちらか一方を受け取る。リフレッシュトークンで実際に開けること（フォルダはファイルを追加できること）を確かめてから保存する。スプレッドシートを保存したら、以前の内容を返さないよう D1 のキャッシュをすべて破棄する。
 - CSP で、スクリプトは nonce 付きのものと Google の配信元に、画面の埋め込みは Google に限る。`Referrer-Policy` はこの画面だけ `strict-origin` とする。
 
+#### 完了処理
+
+- 最後の選択を保存したら、続けて既定シートを用意する（`ensureDefaultSheets`）。カラムの追加位置が競合しないよう、書き込みと同じ Durable Object（§5.3）で、既定シートへの書き込みと直列化して実行する。書くものが無かった場合は、`_Users` の `objectId` の見出しに同じ値を書き、閲覧専用でないことを確かめる。この見出しを数式で入力していた場合、数式は残らず、同じ表示値の文字列に置き換わる。
+- 用意できたら D1 のキャッシュを破棄し、`setup_completed_at` の保存と、`setup_token_hash` / `setup_token_expires_at` / `setup_oauth_state_hash` の削除を不可分に行う。処理中にトークンが再発行されるか、別のスプレッドシートが選ばれた場合は完了とせず、トークンも消さない。
+- 途中で失敗したらトークンを残し、期限内なら選択からやり直せるようにする。用意済みのシートとカラムは変更しない。
+- 完了後にやり直すには、トークンを再発行する。完了するまで `state` は `pending` に戻る。
+
 ### 8.3 設定（D1 `configs`）
 
 ```sql
@@ -1247,6 +1281,7 @@ CREATE TABLE configs (
 | `google_project_number` | - | Google Picker に渡す Google Cloud のプロジェクト番号。数字列（必須、§8.2） |
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
+| `log_level` | `info` | 出力するログの最低レベル。`debug` / `info` / `warn` / `error`（§10）。CLI では尋ねず、D1 を直接書き換えて変更する |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
 | `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
@@ -1293,12 +1328,209 @@ v1:<IV の Base64>:<暗号文の Base64>
   - `packages/server` のテストはすべて Workers ランタイム上で動く。`test/apply-migrations.ts` が `drizzle/` のマイグレーションをテスト用 D1 に適用し、テストからは `cloudflare:workers` の `env.DB` で参照する。D1 の状態はテストファイル間では分離され、同じファイル内では共有される。
   - Workers ランタイムでは v8 カバレッジを使えないため、`packages/server` のカバレッジは Istanbul で計測する。
   - `@cloudflare/vitest-pool-workers` 0.23.0 同梱の workerd は `wrangler.toml` の `compatibility_date` に対応していないため、テストだけ `vitest.config.ts` で 2026-08-22 に下げている。
-  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。CI では実行しない。
+  - S3 互換ストレージの結合テスト（`src/storage/s3.integration.test.ts`）は、環境変数 `S3_TEST_ENDPOINT` を指定したときだけ動く。ほかに `S3_TEST_BUCKET` / `S3_TEST_REGION` / `S3_TEST_ACCESS_KEY_ID` / `S3_TEST_SECRET_ACCESS_KEY` と、必要なら `S3_TEST_PUBLIC_BASE_URL` を渡す。匿名で読めるテスト専用のバケットを使い、鍵には一覧（`s3:ListBucket`）も許可する。push / PR の CI では実行しない。実行方法は §9.1。
+  - Google Sheets の結合テスト（`src/sheets/sheets.integration.test.ts`）は、環境変数 `TEST_SPREADSHEET_ID` / `TEST_GOOGLE_CLIENT_ID` / `TEST_GOOGLE_CLIENT_SECRET` / `TEST_GOOGLE_REFRESH_TOKEN` がすべて揃ったときだけ動く。
+    - 準備: Google Cloud で Google Sheets API を有効にし、OAuth クライアント（ウェブ アプリケーション）のリダイレクト URI に `http://localhost:8765/callback` を登録する。環境変数 `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` を設定し、`packages/server` で `node scripts/get-test-credentials.mjs` を実行する。ブラウザで許可すると、スコープ `drive.file` のトークンでスプレッドシート `sheetdb-test` を作り、上の 4 つの値を端末に 1 回だけ表示する。`drive.file` ではアプリが作ったファイルしか扱えないため、スプレッドシートは手作業で用意しない。OAuth 同意画面の公開ステータスが「テスト」だと、リフレッシュトークンは 7 日で失効する。失効したら実行し直し、4 つとも登録し直す。
+    - ローカルでの実行: 4 つの環境変数を設定し、`pnpm --filter @sheetdb/server run test:integration:sheets` を実行する。
+    - CI での実行: 同じ名前で GitHub Actions のシークレットに登録すると、`.github/workflows/integration.yml` が main への push と手動実行で動かす。プルリクエストでは動かさない。4 つとも未登録なら省略し、一部だけなら失敗させる。
+    - テストは名前の末尾が `_it_<乱数>` のシートを作り、終了時に削除する。強制終了で残ったものは手で削除してよい。
 - 互換性: Parse JavaScript SDK を実際に接続して CRUD / ログイン / ファイルのシナリオを通す E2E。
+  - `pnpm --filter @sheetdb/server run test:e2e` で単独に実行する。`pnpm test` にも含まれる（`packages/server/src/parse-sdk.e2e.test.ts`）。サーバーは起動せず、npm の `parse`（Node.js 用）が使う `fetch` を、同じプロセスのアプリに渡す（`packages/server/test/parse-sdk.ts`）。D1 と Durable Object はテスト用の実物、スプレッドシートとファイルストレージはメモリ上の代役を使うため、Google やストレージの資格情報は要らない。実際のスプレッドシートとの接続は、上の統合テストの範囲とする。
 
-## 10. 今後の拡張候補
+### 9.1 S3 互換ストレージの結合テスト
 
-- `Relation` 型（`$relatedTo`）、全文検索（`$text`）。対応するまでは 102 を返す（§4.3）
-- Cloud Functions 相当（Workers 上のフック）
-- LiveQuery 相当（Durable Objects + WebSocket）
-- `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離）
+**MinIO（ローカル）**: コミュニティ版の MinIO はソースだけの配布になり、Docker Hub の `minio/minio` と `minio/mc` は取得できない（2026-12-31 時点）。公式のソースからイメージを作る。
+
+```bash
+docker build -t sheetdb-minio - <<'EOF'
+FROM golang:1.26 AS build
+ENV CGO_ENABLED=0
+RUN go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+RUN go install github.com/minio/mc@RELEASE.2025-08-13T08-35-41Z
+FROM alpine
+COPY --from=build /go/bin/ /usr/local/bin/
+EOF
+
+export S3_TEST_ENDPOINT=http://127.0.0.1:9000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
+
+docker run -d --rm --name sheetdb-minio -p 127.0.0.1:9000:9000 \
+  -e MINIO_ROOT_USER="$S3_TEST_ACCESS_KEY_ID" \
+  -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET_ACCESS_KEY" \
+  sheetdb-minio minio server /data
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec sheetdb-minio sh -c '
+  until mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"; do sleep 1; done
+  mc mb local/sheetdb-test && mc anonymous set download local/sheetdb-test'
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-minio
+```
+
+- `S3_TEST_PUBLIC_BASE_URL` は指定しない。配信 URL はパス形式の `{endpoint}/{bucket}/{key}` になる。
+- 長さの不一致を確かめるテストでは、成功しても workerd が `uncaught exception` を標準エラーに出す。
+- `S3_TEST_ENDPOINT` を外すとテストはスキップされる。通常のテストに戻るときは `unset S3_TEST_ENDPOINT` を実行する。
+
+**AWS S3（ローカルのエミュレーター）**: 実際の AWS アカウントは使わず、S3 API を実装した [CloudServer](https://github.com/scality/cloudserver) で確かめる。
+
+```bash
+export S3_TEST_ENDPOINT=http://127.0.0.1:8000
+export S3_TEST_BUCKET=sheetdb-test
+export S3_TEST_REGION=us-east-1
+export S3_TEST_ACCESS_KEY_ID=sheetdb-test
+export S3_TEST_SECRET_ACCESS_KEY="$(openssl rand -hex 16)"
+unset S3_TEST_PUBLIC_BASE_URL
+
+docker run -d --rm --name sheetdb-cloudserver --platform linux/amd64 \
+  -p 127.0.0.1:8000:8000 -e S3BACKEND=mem \
+  -e SCALITY_ACCESS_KEY_ID="$S3_TEST_ACCESS_KEY_ID" \
+  -e SCALITY_SECRET_ACCESS_KEY="$S3_TEST_SECRET_ACCESS_KEY" \
+  ghcr.io/scality/cloudserver:9.6.13
+
+# 起動を待ち、匿名で読めるバケットを作る
+docker exec -i sheetdb-cloudserver node - <<'EOF'
+const { S3Client, CreateBucketCommand, PutBucketPolicyCommand } = require("@aws-sdk/client-s3");
+const s3 = new S3Client({
+  endpoint: "http://127.0.0.1:8000",
+  region: "us-east-1",
+  forcePathStyle: true,
+  maxAttempts: 10,
+  credentials: {
+    accessKeyId: process.env.SCALITY_ACCESS_KEY_ID,
+    secretAccessKey: process.env.SCALITY_SECRET_ACCESS_KEY,
+  },
+});
+const Bucket = "sheetdb-test";
+const Policy = JSON.stringify({
+  Version: "2012-10-17",
+  Statement: [
+    { Effect: "Allow", Principal: "*", Action: "s3:GetObject", Resource: `arn:aws:s3:::${Bucket}/*` },
+  ],
+});
+(async () => {
+  while (!(await fetch("http://127.0.0.1:8000").catch(() => null))) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await s3.send(new CreateBucketCommand({ Bucket }));
+  await s3.send(new PutBucketPolicyCommand({ Bucket, Policy }));
+})();
+EOF
+
+pnpm --filter @sheetdb/server exec vitest run \
+  src/storage/s3.integration.test.ts --coverage.enabled=false
+
+docker stop sheetdb-cloudserver
+```
+
+- イメージは amd64 だけで配布されている。arm64 では Docker の amd64 エミュレーションを有効にするか、公式リポジトリの `Dockerfile` からビルドしたイメージを使い、`--platform` を外す。
+- CloudServer を選んだのは、署名の検証と、バケットポリシーによる匿名の読み取りの両方に対応しているため。ほかの候補では 5 件すべてを通せなかった（2026-12-31 に確認）。
+  - LocalStack: `2026.12.2` は認証トークンが無いと起動しない。トークンの要らない `4.14.0` は署名を検証せず、誤った鍵でも保存できてしまう。
+  - moto `5.2.7`: 署名の検証を有効にすると、匿名の GET が 500 になる。
+- エミュレーターでの成功は、実際の AWS S3 での動作を保証しない。
+
+**R2**: リポジトリのシークレットを登録し、ワークフロー `.github/workflows/s3-integration.yml` を手動で実行する。Actions の画面から実行するか、`gh workflow run s3-integration.yml -f target=r2` を使う。
+
+| シークレット | 値 |
+|---|---|
+| `R2_TEST_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com`（バケット名は含めない） |
+| `R2_TEST_BUCKET` | 匿名で読めるテスト専用のバケット |
+| `R2_TEST_REGION` | `auto` |
+| `R2_TEST_ACCESS_KEY_ID` | テスト専用バケットだけに「オブジェクトの読み取りと書き込み」を許可した R2 API トークンの値 |
+| `R2_TEST_SECRET_ACCESS_KEY` | 同上 |
+| `R2_TEST_PUBLIC_BASE_URL` | 配信 URL のベース（カスタムドメインか `r2.dev` の URL） |
+
+シークレットが 1 つでも空なら、テストの前に、足りない名前を表示して失敗する。
+
+## 10. ログ
+
+サーバーのログは `packages/server/src/log/` のロガーだけで出力し、`console` を直接使わない。1 件を 1 行の JSON とし、レベルに応じて `console.log`（`debug` / `info`）、`console.warn`、`console.error` に出す。Workers Logs は JSON の各項目を検索できる形で取り込む。保存して検索するには、`wrangler.toml` に `[observability]` の `enabled = true` を加える（既定では有効にしていない。無効でも `wrangler tail` では見られる）。
+
+### 10.1 項目
+
+| 項目 | 必須 | 内容 |
+|---|---|---|
+| `level` | ○ | `debug` / `info` / `warn` / `error` |
+| `event` | ○ | イベント名（§10.2） |
+| `ts` | ○ | 出力した日時（ISO 8601） |
+| `requestId` | | 要求 ID。定期処理のログには無い |
+| `className` / `sheetName` | | 対象のクラス名 / シート名 |
+| `job` | | 定期処理の名前（`prefetch_caches` / `purge_sessions` / `purge_email_tokens`） |
+| `durationMs` | | 処理時間（ミリ秒） |
+| `errorName` | | 例外のコンストラクター名。`Error` 以外が投げられた場合は型名 |
+| `errorKind` | | 外部サービスの呼び出しに失敗した原因の分類（§10.4） |
+| `errorCode` | | `SheetsApiError` などの自前の例外が持つ固定の分類（例: `permission_denied`）、またはメール送信基盤のエラーコード |
+| `status` | | 外部サービスが返した HTTP ステータス |
+| `reason` | | Google が返したエラーコード（例: `rateLimitExceeded`、`invalid_grant`） |
+| `code` / `message` | | `ParseError` のコードと、秘匿情報を含めないと定めた例外のメッセージ（§10.3） |
+
+- 要求 ID は `cf-ray` ヘッダーの値とし、無いか形式が不正なら UUID を生成する。すべての応答に `X-Request-Id` ヘッダーとして付け、応答の本文は変えない。応答後の処理（`waitUntil`）、バッチの各要素、`SheetWriter`（§5.3）のログにも、元の要求と同じ値が付く。
+- 出力するのは設定 `log_level`（§8.3）以上のレベルだけとする。値は isolate ごとに 60 秒使い回すため、変更の反映には最長 60 秒かかる。D1 を読めない場合と値が不正な場合は、要求を失敗させずに `info` とする（§8.3 の「不正な値はエラーにする」の例外）。
+
+### 10.2 イベント
+
+| `event` | レベル | 内容 |
+|---|---|---|
+| `internal_error` | error | 内部エラー（コード 1）として応答した例外のうち、次の 3 つ以外 |
+| `sheets_api_error` | error | 同上。Sheets API の失敗 |
+| `google_auth_error` | error | 同上。アクセストークンの取得の失敗 |
+| `storage_error` | error | 同上。ファイルストレージの失敗（設定の不足を含む） |
+| `cache_refresh_failed` | error | キャッシュの再取得の失敗（§5.2） |
+| `cache_write_failed` | error | 書き込んだ行をキャッシュに反映できない（§5.3） |
+| `email_send_failed` | error | 応答後のメール送信の失敗。設定の不足を含む（§6.3） |
+| `email_delivery_disabled` | warn | `EMAIL` バインディングが無く、メールを配送しない（§6.3） |
+| `file_upload_failed` | error | ファイルの保存か `_Files` への記録の失敗（130） |
+| `file_cleanup_failed` | error | 保存に失敗したファイルや行の後始末の失敗。不要なファイルか行が残りうる |
+| `file_delete_failed` | error | ファイルの削除の失敗（153） |
+| `batch_element_failed` | error | バッチの要素の応答を解釈できない（§4.2） |
+| `scheduled_job_failed` | error | 定期処理の失敗（§5.2） |
+
+`SheetWriter` の内部エラーは、原因が Durable Object のログに、応答したことが Worker の `internal_error` に、同じ `requestId` で残る。
+
+### 10.3 秘匿情報のマスク
+
+- キー名から大文字小文字と記号の違いを除き、`token` `secret` `password` `authorization` を含むか、`key` か `keyid` で終わる項目の値を `"[REDACTED]"` にする。`accessToken` や `X-Parse-Master-Key` のように語が付いたものと、入れ子の中も対象とする。
+- 文字列の中の URL は、クエリ文字列とフラグメントを落とす。
+- 例外の `name`、`message`、`stack`、`cause` は出さず、コンストラクター名だけを出す。`message` を出すのは、秘匿情報を含めないと定めた `ParseError`（コード 1 を除く）、`ConfigError`、`EmailDisabledError`、`GoogleAuthError`、`SheetsApiError`、`StorageError` に限る。
+- 外部サービスの応答本文は出さない。Google のエラーコードは、英字と `_` だけの 64 文字以内のものに限って `reason` に出す。
+
+### 10.4 外部サービスのエラーの分類
+
+`packages/server/src/google/error-kind.ts` で分類し、`errorKind` に出す。応答は分類によらずコード 1（ファイルの保存と削除は 130 / 153）のまま変えない。
+
+| `errorKind` | 条件 | 主な原因 |
+|---|---|---|
+| `auth` | 401、クォータ以外の 403、リフレッシュトークン・認可コード・クライアント情報の拒否（`invalid_grant` など） | 認可の失効、権限の不足 |
+| `not_found` | 404、一覧に指定した名前のシートが無い | スプレッドシートやシートの削除 |
+| `quota` | 429、`rateLimitExceeded` / `userRateLimitExceeded` / `quotaExceeded` などを理由とする 403 | クォータの超過 |
+| `invalid_request` | 400 とその他の 3xx / 4xx | 範囲の誤り。値の読み取りでは、シートが無い場合も Google が 400 を返すためここに入る |
+| `unavailable` | 5xx | Google や保存先の障害 |
+| `network` | 応答を受け取れない | 通信エラー、タイムアウト |
+| `unknown` | 上のどれでもない | 成功応答を解釈できないなど |
+
+S3 互換ストレージの失敗も、HTTP ステータスにより同じ表で分類する。Google Drive への保存で、アクセストークンを取得できない場合も同じように分類する。ただし、Drive とトークンエンドポイントの成功応答を解釈できない場合は `unavailable` とする。
+
+## 11. 今後の拡張候補
+
+初期リリースには含めず、第 2 フェーズ以降で扱う。設計の論点と完了条件は各 Issue（ラベル `phase-2`）に記載し、着手するときに本書へ仕様を定める。
+
+| 候補 | 現在の挙動 | Issue |
+|---|---|---|
+| Cloud Code 相当（Workers 上の保存・削除のフックと Cloud Functions） | `/functions/*` と `/jobs/*` は 119（§4.2） | [#190](https://github.com/goofmint/sheet-db/issues/190) |
+| LiveQuery 相当（Durable Objects + WebSocket） | エンドポイントなし | [#191](https://github.com/goofmint/sheet-db/issues/191) |
+| `Relation` 型と `$relatedTo` | `$relatedTo` は 102（§4.3）、`AddRelation` / `RemoveRelation` は `/roles` を除き 119（§4.4） | [#192](https://github.com/goofmint/sheet-db/issues/192) |
+| 全文検索（`$text`） | 102（§4.3） | [#193](https://github.com/goofmint/sheet-db/issues/193) |
+| Push 通知と Installations | `/push` と `/installations` は 119（§4.2） | [#194](https://github.com/goofmint/sheet-db/issues/194) |
+| Auth0 以外の `authData` プロバイダー（Google / Apple / 匿名など） | `auth0` 以外は 252（§6.2） | [#199](https://github.com/goofmint/sheet-db/issues/199) |
+| `sheetdb.dev` でのホステッド提供（マルチテナント化。Application ID ごとに設定を分離） | セルフホストの単一テナントのみ（§1、要件 §12 #12） | [#195](https://github.com/goofmint/sheet-db/issues/195) |
+
+初期リリースに残る次の制約も、第 2 フェーズで扱う。
+
+- スプレッドシートの切り替え前に始まった取得が、切り替え後に古い内容をキャッシュへ保存することがある: [#196](https://github.com/goofmint/sheet-db/issues/196)
+- `/batch` の D1 クエリ数の合計が、Workers の 1 回の呼び出しあたりの上限に達する可能性がある（未検証）: [#197](https://github.com/goofmint/sheet-db/issues/197)
