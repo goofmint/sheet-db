@@ -16,14 +16,16 @@ export async function readWranglerConfig(path: string): Promise<string> {
  * 別のアカウントと取り違えないよう、確実に読み取れない書き方なら `CliError` を投げる。
  */
 export function findAccountId(toml: string): string | undefined {
-  const [root = ""] = toml.split(/^\s*\[/m);
-  const line = /^\s*(["']?)account_id\1\s*=.*$/m.exec(root)?.[0];
-  if (line === undefined) {
+  const assignment = /^\s*(["']?)account_id\1\s*=(.*)$/m;
+  // 複数行の文字列があると、その中の記述をテーブルや設定と区別できない
+  const ambiguous = /"""|'''/.test(toml);
+  const [root = ""] = ambiguous ? [toml] : toml.split(/^\s*\[/m);
+  const assigned = assignment.exec(root)?.[2];
+  if (assigned === undefined) {
     return undefined;
   }
-  const value = /=\s*(["'])([\w-]*)\1\s*(?:#.*)?$/.exec(line)?.[2];
-  // 複数行の文字列があると、その中の記述を設定と区別できない
-  if (value === undefined || /"""|'''/.test(root)) {
+  const value = /^\s*(["'])([\w-]*)\1\s*(?:#.*)?$/.exec(assigned)?.[2];
+  if (ambiguous || value === undefined) {
     throw new CliError(
       'wrangler.toml の account_id を読み取れません。account_id = "..." の形で 1 行に書いてください。',
     );
