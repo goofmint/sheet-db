@@ -44,9 +44,10 @@ describe("readDeployTarget", () => {
   });
 
   it("カスタムドメインは無くてもよく、ID の大文字と小文字は区別しない", async () => {
+    const d1DatabaseId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
     const paths = await setup(
-      { ...base, d1DatabaseId: DATABASE_ID },
-      DATABASE_ID.toUpperCase(),
+      { ...base, d1DatabaseId },
+      d1DatabaseId.toUpperCase(),
     );
     const target = await readDeployTarget(...paths);
     expect(target.workerName).toBe("my-app");

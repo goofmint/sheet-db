@@ -38,8 +38,8 @@ const RATE_LIMIT_NAMESPACE: TableEntry = {
   key: "namespace_id",
 };
 
-/** 1 行の単純な文字列の値。 */
-const STRING_VALUE = /=\s*(?:"([^"]*)"|'([^']*)')(?=\s*(?:#[^\n]*)?$)/;
+/** 1 行の単純な文字列の値。コメント内の代入を拾わないよう、行の最初の `=` に固定する。 */
+const STRING_VALUE = /^([^=]*=\s*)(?:"([^"]*)"|'([^']*)')(?=\s*(?:#[^\n]*)?$)/;
 
 /**
  * `[[table]]` のうち `match` に一致する要素の `key` の行番号を返す。
@@ -94,7 +94,7 @@ function replaceEntry(
   }
   lines[index] = (lines[index] ?? "").replace(
     STRING_VALUE,
-    `= "${replacement}"`,
+    `$1"${replacement}"`,
   );
   return lines.join("\n");
 }
@@ -107,7 +107,7 @@ export function readDatabaseId(toml: string): string | undefined {
     return undefined;
   }
   const value = STRING_VALUE.exec(lines[index] ?? "");
-  return value?.[1] ?? value?.[2];
+  return value?.[2] ?? value?.[3];
 }
 
 /** `binding = "DB"` の D1 の `database_id` を置き換える。 */

@@ -58,6 +58,7 @@ describe("書き換えられない形式の値", () => {
 
   it.each([
     ["database_id", `${database}"""${ZERO}"""`],
+    ["database_id", `${database}"""${ZERO}""" # database_id = "${ZERO}"`],
     ["namespace_id", `${database}"${ZERO}"\n${limiter}"""1001"""`],
     ["database_id", '[[d1_databases]]\nbinding = "DB"'],
     [
@@ -108,6 +109,11 @@ describe("readDatabaseId", () => {
       `database_id=${q}${DATABASE_ID}${q} # comment`,
     ].join("\r\n");
     expect(readDatabaseId(toml)).toBe(DATABASE_ID);
+  });
+
+  it("コメント内の代入を値として読まない", () => {
+    const toml = `[[d1_databases]]\nbinding = "DB"\ndatabase_id = """${ZERO}""" # database_id = "${DATABASE_ID}"`;
+    expect(() => readDatabaseId(toml)).toThrow("database_id");
   });
 
   it("D1 の設定が無ければ undefined を返す", () => {
