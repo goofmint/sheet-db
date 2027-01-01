@@ -864,7 +864,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 2. Durable Object（スプレッドシート単位）へ処理を委譲し、同一シートへの書き込みを直列化する。
 3. 作成: シートの最終行番号（空欄行を含む）+ 1 の行へ `values.update`（`append` は空欄行で表の検出が途切れるため使わない）。
 4. 更新: 対象 `row_number` の該当セルのみ `values.batchUpdate`。新規カラムがあればヘッダー行を先に拡張。
-5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。
+5. 削除: 対象行の全セルを `values.clear`。`cache_rows` から該当行を削除。対象行が無い（削除済みを含む）場合は 101 を返す（要件 §12 #14）。更新も同じ。キャッシュにだけ残っていてシート自体が無い場合も 101 とする。
 6. Sheets API 成功後、`cache_rows` の該当行を即時反映して応答する。全体の再取得はしない。
 
 行の書き込みは `packages/server/src/do/` の `SheetWriter` に集約し、次の取り決めに従う。

@@ -384,6 +384,34 @@ describe("シートの作成", () => {
   );
 
   it.each([
+    ["PUT", { score: 2 }],
+    ["DELETE", undefined],
+  ])(
+    "表記だけが違うクラスのキャッシュが残っていても、%s は 101",
+    async (method, body) => {
+      const before = structuredClone(fake.cells("Todo"));
+      const source = {
+        getSheetValues: () => fake.client.getSheetValues("Todo"),
+      };
+      await ingestSheet(source, db, "todo", { ttlSeconds: 1800 });
+
+      expect(
+        await send(`/parse/classes/todo/${EXISTING}`, {
+          method,
+          headers: {
+            "X-Parse-Application-Id": APP_ID,
+            "Content-Type": "application/json",
+            ...master,
+          },
+          ...(body && { body: JSON.stringify(body) }),
+        }),
+      ).toMatchObject({ status: 404, body: { code: 101 } });
+      expect(fake.cells("Todo")).toEqual(before);
+      await dropSheetCache(db, "todo");
+    },
+  );
+
+  it.each([
     [105, { "bad-name": 1 }],
     [111, { at: { __type: "Date", iso: 1 } }],
     [119, { a: { __op: "AddRelation", objects: [] } }],
