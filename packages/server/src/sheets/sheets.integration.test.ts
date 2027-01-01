@@ -12,6 +12,7 @@ import {
   ensureDefaultSheets,
   readHeader,
   readSheet,
+  SheetsApiError,
 } from "./index.ts";
 
 /**
@@ -186,6 +187,38 @@ describe.skipIf(!target)(
 
       const again = await ensureDefaultSheets(suffixed);
       expect(again.flatMap(({ addedColumns }) => addedColumns)).toEqual([]);
+    });
+
+    it("表記だけが違う名前の扱いを記録する", async () => {
+      const variant = sheetName.toLowerCase();
+      const settle = async (run: () => Promise<unknown>) => {
+        try {
+          return { ok: await run() };
+        } catch (error) {
+          return {
+            failed: String(error),
+            ...(error instanceof SheetsApiError && {
+              reason: error.reason,
+              status: error.status,
+              googleReason: error.googleReason,
+            }),
+          };
+        }
+      };
+      const results = {
+        add: await settle(() => client.addSheet(variant)),
+        read: await settle(() => client.getSheetValues(variant)),
+        header: await settle(() => client.getValues(`'${variant}'!1:1`)),
+        write: await settle(() =>
+          client.updateValues(`'${variant}'!A900`, [["probe"]]),
+        ),
+        after: await settle(() => client.getValues(`'${sheetName}'!A900`)),
+        clear: await settle(() => client.clearValues(`'${variant}'!900:900`)),
+        titles: (await client.getSpreadsheetMeta()).sheets
+          .map(({ title }) => title)
+          .filter((t) => t.toLowerCase() === variant),
+      };
+      console.log(`PROBE ${JSON.stringify(results)}`);
     });
   },
 );
