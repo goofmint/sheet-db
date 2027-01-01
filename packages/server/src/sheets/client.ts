@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { googleReasonSchema, isQuotaReason } from "../google/error-kind.ts";
 import type { GoogleTokenProvider } from "../google/index.ts";
-import { assertInteger, quoteSheetName } from "./a1.ts";
+import { assertInteger, quoteSheetName, sheetNameOfRange } from "./a1.ts";
 import { SheetsApiError } from "./errors.ts";
 import type { CellValue } from "./values.ts";
 
@@ -25,6 +25,8 @@ const errorSchema = z.object({
 });
 
 const valueRangeSchema = z.object({
+  /** 実際に読んだ範囲。シート名は、要求した表記ではなくシートの正式な表記になる。 */
+  range: z.string().optional(),
   values: z
     .array(z.array(z.union([z.string(), z.number(), z.boolean()])))
     .default([]),
@@ -98,7 +100,11 @@ export interface SheetsClient {
    * URL が長くなりすぎないよう、範囲が多ければ複数のリクエストに分ける。
    */
   batchGetValues(ranges: string[]): Promise<CellValue[][][]>;
-  /** シート全体の値を返す。`formulas` を指定すると、数式のセルは計算結果ではなく数式を返す。 */
+  /**
+   * シート全体の値を返す。`formulas` を指定すると、数式のセルは計算結果ではなく数式を返す。
+   * 大文字小文字だけが違うシートは読まず、シートが無いときと同じ `invalid_request` にする。
+   * 範囲で指定する他の操作は、Google の仕様どおり大文字小文字を区別しない。
+   */
   getSheetValues(
     sheetName: string,
     options?: { formulas?: boolean },
@@ -267,7 +273,7 @@ export function createSheetsClient({
     range: string,
     valueRenderOption: "UNFORMATTED_VALUE" | "FORMULA",
   ) {
-    const { values } = await requestParsed(valueRangeSchema, {
+    return requestParsed(valueRangeSchema, {
       method: "GET",
       path: valuesPath(range),
       query: {
@@ -275,7 +281,6 @@ export function createSheetsClient({
         valueRenderOption,
       },
     });
-    return values;
   }
 
   function getSpreadsheetMeta() {
@@ -297,7 +302,8 @@ export function createSheetsClient({
   }
 
   return {
-    getValues: (range) => readValues(range, "UNFORMATTED_VALUE"),
+    getValues: async (range) =>
+      (await readValues(range, "UNFORMATTED_VALUE")).values,
     async batchGetValues(ranges) {
       const results: CellValue[][][] = [];
       for (let i = 0; i < ranges.length; i += BATCH_GET_RANGES) {
@@ -320,11 +326,18 @@ export function createSheetsClient({
       return results;
     },
     // 囲まないと、同名の名前付き範囲があったときにそちらが優先される
-    getSheetValues: (sheetName, { formulas = false } = {}) =>
-      readValues(
+    async getSheetValues(sheetName, { formulas = false } = {}) {
+      const { range, values } = await readValues(
         quoteSheetName(sheetName),
         formulas ? "FORMULA" : "UNFORMATTED_VALUE",
-      ),
+      );
+      // Google は表記だけが違うシートを読んで成功するため、そのままでは別のクラスと取り違える
+      const title = range === undefined ? undefined : sheetNameOfRange(range);
+      if (title !== undefined && title !== sheetName) {
+        throw new SheetsApiError("invalid_request");
+      }
+      return values;
+    },
     async updateValues(range, values) {
       await request({
         method: "PUT",

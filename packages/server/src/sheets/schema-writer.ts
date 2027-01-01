@@ -8,6 +8,7 @@ import {
   invalidClassName,
   invalidKeyName,
   operationForbidden,
+  type ParseError,
   sheetCreationDisabled,
   validationError,
 } from "../errors/index.ts";
@@ -63,6 +64,13 @@ export function isValidSheetName(
 /** 新しく作るシートの名前を検証する。使えなければ 103。 */
 export function assertSheetName(name: string, options?: NameOptions): void {
   if (!isValidSheetName(name, options)) throw invalidClassName();
+}
+
+/** 大文字小文字だけが違うシートが既にあることを表す 103。 */
+export function classNameConflict(): ParseError {
+  return invalidClassName(
+    "A class whose name differs only in case already exists.",
+  );
 }
 
 /** 新しく追加するカラムの名前を検証する。使えなければ 105。 */
@@ -212,9 +220,7 @@ async function assertSheetExists(
   if (titles.includes(sheetName)) return;
   const lowerName = sheetName.toLowerCase();
   if (titles.some((title) => title.toLowerCase() === lowerName)) {
-    throw invalidClassName(
-      "A class whose name differs only in case already exists.",
-    );
+    throw classNameConflict();
   }
   throw cause;
 }

@@ -18,6 +18,7 @@ import {
 import {
   addColumns,
   cellRef,
+  classNameConflict,
   createSheet,
   inferColumnsFromValues,
   quoteSheetName,
@@ -226,7 +227,10 @@ export async function clearRow(
   };
 }
 
-/** シートが無ければ undefined。通常の書き込みでは、存在の確認にリクエストを使わない。 */
+/**
+ * シートが無ければ undefined、表記だけが違うシートがあれば 103。
+ * 通常の書き込みでは、存在の確認にリクエストを使わない。
+ */
 async function readSheetIfExists(
   client: SheetsClient,
   sheetName: string,
@@ -241,9 +245,14 @@ async function readSheetIfExists(
     ) {
       throw error;
     }
-    const { sheets } = await client.getSpreadsheetMeta();
+    const titles = (await client.getSpreadsheetMeta()).sheets.map(
+      ({ title }) => title,
+    );
+    if (titles.includes(sheetName)) throw error;
     const name = sheetName.toLowerCase();
-    if (sheets.some(({ title }) => title.toLowerCase() === name)) throw error;
+    if (titles.some((title) => title.toLowerCase() === name)) {
+      throw classNameConflict();
+    }
     return undefined;
   }
 }

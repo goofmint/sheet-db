@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { PARSE_ERROR_CODES } from "@sheetdb/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { suffixedSheetsClient } from "../../test/suffixed-sheets-client.ts";
 import { clearRow, insertRow, updateRow } from "../do/rows.ts";
@@ -10,9 +11,9 @@ import {
   createSheetsClient,
   DEFAULT_SHEETS,
   ensureDefaultSheets,
+  quoteSheetName,
   readHeader,
   readSheet,
-  SheetsApiError,
 } from "./index.ts";
 
 /**
@@ -189,36 +190,35 @@ describe.skipIf(!target)(
       expect(again.flatMap(({ addedColumns }) => addedColumns)).toEqual([]);
     });
 
-    it("表記だけが違う名前の扱いを記録する", async () => {
-      const variant = sheetName.toLowerCase();
-      const settle = async (run: () => Promise<unknown>) => {
-        try {
-          return { ok: await run() };
-        } catch (error) {
-          return {
-            failed: String(error),
-            ...(error instanceof SheetsApiError && {
-              reason: error.reason,
-              status: error.status,
-              googleReason: error.googleReason,
-            }),
-          };
-        }
-      };
-      const results = {
-        add: await settle(() => client.addSheet(variant)),
-        read: await settle(() => client.getSheetValues(variant)),
-        header: await settle(() => client.getValues(`'${variant}'!1:1`)),
-        write: await settle(() =>
-          client.updateValues(`'${variant}'!A900`, [["probe"]]),
+    it("表記だけが違うシートを別のシートとして扱い、作成は 103 にする", async () => {
+      // 後片付けの対象から外れないよう、末尾は変えない
+      const variant = `post${suffix}`;
+      const before = await client.getSheetValues(sheetName);
+
+      // Google は範囲のシート名の大文字小文字を区別せず、別の表記でも読める
+      expect(await client.getValues(`${quoteSheetName(variant)}!1:2`)).toEqual(
+        before.slice(0, 2),
+      );
+      await expect(client.getSheetValues(variant)).rejects.toMatchObject({
+        reason: "invalid_request",
+      });
+      await expect(client.addSheet(variant)).rejects.toMatchObject({
+        reason: "invalid_request",
+        status: 400,
+        googleReason: "INVALID_ARGUMENT",
+      });
+      await expect(
+        insertRow(
+          client,
+          variant,
+          { title: "a" },
+          { allowAddColumn: true, allowCreateSheet: true },
         ),
-        after: await settle(() => client.getValues(`'${sheetName}'!A900`)),
-        clear: await settle(() => client.clearValues(`'${variant}'!900:900`)),
-        titles: (await client.getSpreadsheetMeta()).sheets
-          .map(({ title }) => title)
-          .filter((t) => t.toLowerCase() === variant),
-      };
-      console.log(`PROBE ${JSON.stringify(results)}`);
+      ).rejects.toMatchObject({ code: PARSE_ERROR_CODES.InvalidClassName });
+
+      expect(await client.getSheetValues(sheetName)).toEqual(before);
+      const { sheets } = await client.getSpreadsheetMeta();
+      expect(sheets.map(({ title }) => title)).not.toContain(variant);
     });
   },
 );

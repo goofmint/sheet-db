@@ -368,6 +368,21 @@ describe("シートの作成", () => {
     expectNothingWritten();
   });
 
+  it.each([true, false])(
+    "表記だけが違うシートがあれば、作成の許可が %s でも 103",
+    async (allowed) => {
+      await setConfig(db, env, "allow_create_sheet_via_api", allowed);
+      const before = structuredClone(fake.cells("Todo"));
+
+      expect(await post("todo", { title: "a" })).toMatchObject({
+        status: 400,
+        body: { code: 103 },
+      });
+      expectNothingWritten();
+      expect(fake.cells("Todo")).toEqual(before);
+    },
+  );
+
   it.each([
     [105, { "bad-name": 1 }],
     [111, { at: { __type: "Date", iso: 1 } }],
