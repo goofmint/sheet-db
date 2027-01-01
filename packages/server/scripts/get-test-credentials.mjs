@@ -2,11 +2,15 @@
  * Google Sheets の結合テスト（設計 §9）に使う認証情報を取得し、
  * テスト用のスプレッドシートを作る。
  *
- *   GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... node scripts/get-test-credentials.mjs
+ *   GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... node scripts/get-test-credentials.mjs --register
+ *
+ *   --register  取得した値を表示せず、gh で GitHub Actions のシークレットに登録する
+ *   --run       登録後に結合テストのワークフローを実行する（--register が必要）
  *
  * OAuth クライアントには、リダイレクト URI として下の REDIRECT_URI を登録しておく。
- * 取得した値は端末に 1 回表示するだけで、ファイルには保存しない。
+ * --register が無ければ、取得した値を端末に 1 回だけ表示する。ファイルには保存しない。
  */
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import process from "node:process";
 import {
@@ -18,15 +22,22 @@ import {
   codeChallengeOf,
   createTestSpreadsheet,
   parseCallback,
+  parseOptions,
   randomToken,
   readClientCredentials,
+  registerSecrets,
+  resolveRepository,
+  startIntegrationRun,
+  testSecrets,
 } from "./test-credentials.ts";
 
 const PORT = 8765;
 const REDIRECT_URI = `http://localhost:${PORT}/callback`;
 
-/** 途中経過は標準エラーに出し、標準出力には結果の 4 行だけを出す。 */
+/** 途中経過は標準エラーに出し、標準出力には（--register が無いときの）結果の 4 行だけを出す。 */
 const log = (message) => process.stderr.write(`${message}\n`);
+
+const gh = (args, input) => spawnSync("gh", args, { input, encoding: "utf8" });
 
 /** 認可の応答を 1 回だけ待ち、認可コードを返す。`onListening` は待ち受けの開始後に呼ぶ。 */
 function waitForCode(state, onListening) {
@@ -60,12 +71,16 @@ function waitForCode(state, onListening) {
 }
 
 async function main() {
+  const options = parseOptions(process.argv.slice(2));
   const { clientId, clientSecret } = readClientCredentials(process.env);
-  if (!process.stdout.isTTY) {
+  if (!options.register && !process.stdout.isTTY) {
     throw new Error(
-      "秘匿情報をファイルやログに残さないため、端末で直接実行してください",
+      "秘匿情報をファイルやログに残さないため、端末で直接実行するか、--register を指定してください",
     );
   }
+  // 登録できない環境なら、認可やスプレッドシートの作成の前に止める
+  const repository = options.register ? resolveRepository(gh) : undefined;
+  if (repository) log(`シークレットの登録先: ${repository}`);
 
   const state = randomToken();
   const codeVerifier = randomToken();
@@ -95,16 +110,34 @@ async function main() {
   }).getAccessToken();
   const spreadsheetId = await createTestSpreadsheet(accessToken);
 
-  log("次の 4 つを GitHub Actions のシークレットに登録してください:\n");
-  process.stdout.write(
-    [
-      `TEST_SPREADSHEET_ID=${spreadsheetId}`,
-      `TEST_GOOGLE_CLIENT_ID=${clientId}`,
-      `TEST_GOOGLE_CLIENT_SECRET=${clientSecret}`,
-      `TEST_GOOGLE_REFRESH_TOKEN=${refreshToken}`,
-      "",
-    ].join("\n"),
+  const secrets = testSecrets({
+    spreadsheetId,
+    clientId,
+    clientSecret,
+    refreshToken,
+  });
+
+  if (!repository) {
+    log("次の 4 つを GitHub Actions のシークレットに登録してください:\n");
+    for (const [name, value] of Object.entries(secrets)) {
+      process.stdout.write(`${name}=${value}\n`);
+    }
+    return;
+  }
+
+  registerSecrets(gh, repository, secrets, log);
+  log(
+    "スコープが drive.file のため、TEST_SPREADSHEET_ID に使えるのはこのスクリプトが作成したスプレッドシートだけです。" +
+      "別のスプレッドシートの ID に変えると 404 になります。",
   );
+  if (options.run) {
+    const url = await startIntegrationRun(gh, repository);
+    log(
+      url
+        ? `結合テストを開始しました: ${url}`
+        : "結合テストを開始しましたが、実行の URL を取得できません。GitHub の Actions の画面で確認してください",
+    );
+  }
 }
 
 try {
