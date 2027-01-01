@@ -4,6 +4,7 @@ import { cryptoRandomBytes } from "../src/parse/index.ts";
 
 /**
  * `get-test-credentials.mjs` の処理のうち、入出力を伴わない部分。
+ * `gh` の起動は引数で受け取り、ここでは結果の解釈だけを行う。
  * Node が型を取り除いて直接読み込むため、消去できない構文（enum など）は使わない。
  */
 
@@ -112,4 +113,155 @@ export async function createTestSpreadsheet(
     throw new Error("スプレッドシートの作成の応答を解釈できません");
   }
   return created.data.spreadsheetId;
+}
+
+/** コマンドラインの指定を読む。 */
+export function parseOptions(args: readonly string[]): {
+  register: boolean;
+  run: boolean;
+} {
+  const unknown = args.find((arg) => arg !== "--register" && arg !== "--run");
+  if (unknown !== undefined) {
+    throw new Error("使えるオプションは --register と --run だけです");
+  }
+  const register = args.includes("--register");
+  const run = args.includes("--run");
+  if (run && !register) {
+    throw new Error("--run は --register と一緒に指定してください");
+  }
+  return { register, run };
+}
+
+/** 結合テストに使うシークレットの名前と値。 */
+export const testSecrets = (values: {
+  spreadsheetId: string;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}) => ({
+  TEST_SPREADSHEET_ID: values.spreadsheetId,
+  TEST_GOOGLE_CLIENT_ID: values.clientId,
+  TEST_GOOGLE_CLIENT_SECRET: values.clientSecret,
+  TEST_GOOGLE_REFRESH_TOKEN: values.refreshToken,
+});
+
+/** `gh` の実行結果。`spawnSync` の戻り値のうち使うものだけ。起動できなければ `error` が入る */
+export interface GhResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: Error | undefined;
+}
+
+/** `gh` を実行する。`input` は標準入力に渡す。 */
+export type Gh = (args: readonly string[], input?: string) => GhResult;
+
+type Log = (message: string) => void;
+
+const WORKFLOW = "integration.yml";
+const RUN_LOOKUP_ATTEMPTS = 10;
+const RUN_LOOKUP_INTERVAL_MS = 2_000;
+
+/** `gh` を実行して標準出力を返す。失敗したら `failure` に `gh` の説明を添えたエラーにする。 */
+function runGh(
+  gh: Gh,
+  args: readonly string[],
+  failure: string,
+  input?: string,
+): string {
+  const { status, stdout, stderr, error } = gh(args, input);
+  if (error) {
+    throw new Error(
+      "gh を実行できません。GitHub CLI（https://cli.github.com）がインストールされているか確認してください",
+    );
+  }
+  if (status !== 0) {
+    // gh は受け取った値を表示しないが、念のため伏せる
+    const detail = (input ? stderr.replaceAll(input, "***") : stderr).trim();
+    throw new Error(detail ? `${failure}\n${detail}` : failure);
+  }
+  return stdout;
+}
+
+function parseJson<T>(schema: z.ZodType<T>, text: string): T {
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch {
+    throw new Error("gh の出力を解釈できません");
+  }
+}
+
+const repositorySchema = z.object({ url: z.url() });
+
+/** `gh` にログイン済みかを確かめ、カレントリポジトリの GitHub 上の URL を返す。 */
+export function resolveRepository(gh: Gh): string {
+  runGh(
+    gh,
+    ["auth", "status"],
+    "gh にログインしていません。gh auth login を実行してください",
+  );
+  const output = runGh(
+    gh,
+    ["repo", "view", "--json", "url"],
+    "GitHub のリポジトリを特定できません。GitHub の remote があるリポジトリの中で実行してください",
+  );
+  return parseJson(repositorySchema, output).url;
+}
+
+/** GitHub Actions のシークレットに登録する。値は標準入力で渡し、引数にも出力にも含めない。 */
+export function registerSecrets(
+  gh: Gh,
+  repository: string,
+  secrets: Readonly<Record<string, string>>,
+  log: Log,
+): void {
+  for (const [name, value] of Object.entries(secrets)) {
+    runGh(
+      gh,
+      ["secret", "set", name, "--repo", repository],
+      `${name} を登録できません。原因を取り除き、もう一度実行して 4 つとも登録し直してください`,
+      value,
+    );
+    log(`登録しました: ${name}`);
+  }
+}
+
+const runsSchema = z.array(z.object({ databaseId: z.number(), url: z.url() }));
+
+/**
+ * 結合テストのワークフローを開始し、その実行の URL を返す。
+ * 実行は少し遅れて一覧に現れるため、開始前に無かったものが出るまで待つ。現れなければ undefined。
+ */
+export async function startIntegrationRun(
+  gh: Gh,
+  repository: string,
+  sleep: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<string | undefined> {
+  const target = [WORKFLOW, "--repo", repository];
+  const listRuns = () =>
+    parseJson(
+      runsSchema,
+      runGh(
+        gh,
+        [
+          ...["run", "list", "--workflow", ...target],
+          ...["--event", "workflow_dispatch", "--json", "databaseId,url"],
+        ],
+        `${WORKFLOW} の実行の一覧を取得できません`,
+      ),
+    );
+
+  const known = new Set(listRuns().map((run) => run.databaseId));
+  runGh(
+    gh,
+    ["workflow", "run", ...target],
+    `${WORKFLOW} の実行を開始できません`,
+  );
+  for (let attempt = 0; attempt < RUN_LOOKUP_ATTEMPTS; attempt++) {
+    await sleep(RUN_LOOKUP_INTERVAL_MS);
+    const started = listRuns().find((run) => !known.has(run.databaseId));
+    if (started) return started.url;
+  }
+  return undefined;
 }
