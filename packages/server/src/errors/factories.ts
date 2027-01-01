@@ -17,7 +17,7 @@ export const invalidQuery = factory(PARSE_ERROR_CODES.InvalidQuery);
 export const invalidClassName = factory(PARSE_ERROR_CODES.InvalidClassName);
 /** 105 */
 export const invalidKeyName = factory(PARSE_ERROR_CODES.InvalidKeyName);
-/** 107: バッチの件数やパスの誤り。 */
+/** 107: バッチの件数やパスの誤り、`/scriptlog` のクエリの誤り。 */
 export const invalidJson = factory(PARSE_ERROR_CODES.InvalidJson);
 /** 111 */
 export const incorrectType = factory(PARSE_ERROR_CODES.IncorrectType);

@@ -13,14 +13,14 @@ Google スプレッドシートをバックエンドにした、Parse SDK 互換
 ## 技術スタック
 
 - Cloudflare Workers + Hono（TypeScript）
-- D1: 設定・セッション・キャッシュ（Drizzle ORM）
+- D1: 設定・セッション・キャッシュ・ログ（Drizzle ORM）
 - ファイル: S3 互換 API（R2 も S3 互換 API で接続、専用バインディングは使わない）または Google Drive
 - Google Sheets API v4（OAuth リフレッシュトークン）
 - セットアップは CLI ウィザード + Google の Web 画面（OAuth / Picker）
 
 ## 設計上の要点
 
-- 正本は常に Google スプレッドシート。D1 はキャッシュと設定のみ。
+- 正本は常に Google スプレッドシート。D1 はキャッシュ・設定・ログのみ。
 - 読み取りは D1 キャッシュ（TTL 既定 30 分、バックグラウンド更新）。作成・更新はリアルタイムにシートへ反映。
 - 削除は行を物理削除せず、セルを空欄にする（行番号を安定させるため）。
 - シートは 1 行目カラム名、2 行目に型・制約の JSON メタデータ、3 行目以降データ。

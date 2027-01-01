@@ -45,6 +45,7 @@ const TAGS: Readonly<Record<string, string>> = {
   files: "Files",
   batch: "Batch",
   _sheetdb: "System",
+  scriptlog: "System",
   health: "System",
 };
 

@@ -248,7 +248,7 @@ API の仕様は `https://<ホスト名>/docs` で見られる。
 | しばらくして API がコード 1 のエラーを返すようになった | OAuth 同意画面が「テスト」のままだと 7 日で連携が切れる。「本番環境」に公開し、§4.2 で連携をやり直す |
 | API が 403（コード 119、`unauthorized`）を返す | Application ID かマスターキーが違う。設定 `require_rest_api_key` を true にした場合は、REST API キーも確認する |
 
-原因がわからないときは、Worker のログを見る。
+原因がわからないときは、Worker のログを見る。過去のログを読む方法は `docs/deploy.md` §8 を参照。
 
 ```bash
 pnpm --filter @sheetdb/server exec wrangler tail my-app

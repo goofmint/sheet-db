@@ -43,6 +43,7 @@ export const CONFIG_KEYS = [
   "require_rest_api_key",
   "rate_limit_enabled",
   "log_level",
+  "log_retention_days",
   "auth0_domain",
   "auth0_client_id",
   "setup_token_hash",
@@ -66,11 +67,15 @@ export const CONFIG_DEFAULTS = {
   require_rest_api_key: false,
   rate_limit_enabled: true,
   log_level: "info",
+  log_retention_days: 7,
 } as const satisfies Partial<ConfigValueTypes>;
 export type ConfigKeyWithDefault = keyof typeof CONFIG_DEFAULTS;
 
 /** `cache_ttl_seconds` に設定できる範囲（設計 §8.3）。 */
 export const CACHE_TTL_SECONDS_RANGE = { min: 60, max: 86_400 } as const;
+
+/** `log_retention_days` に設定できる範囲（設計 §8.3）。 */
+export const LOG_RETENTION_DAYS_RANGE = { min: 1, max: 90 } as const;
 
 /** 文字列以外の値を取る設定の型。 */
 interface NonStringConfigValues {
@@ -88,6 +93,7 @@ interface NonStringConfigValues {
   setup_completed_at: number;
   rate_limit_enabled: boolean;
   log_level: LogLevel;
+  log_retention_days: number;
 }
 
 /** 設定キーごとの（復号・デコード後の）値の型。 */

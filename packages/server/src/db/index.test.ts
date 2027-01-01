@@ -46,6 +46,7 @@ describe("createDb", () => {
       "cacheSheets",
       "configs",
       "emailTokens",
+      "logs",
       "sessions",
     ]);
   });

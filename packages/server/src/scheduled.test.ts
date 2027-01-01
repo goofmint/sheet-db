@@ -15,6 +15,7 @@ import {
   cacheSheets,
   configs,
   emailTokens,
+  logs,
   sessions,
 } from "./db/schema.ts";
 import { createEmailToken } from "./email/index.ts";
@@ -79,6 +80,7 @@ beforeEach(async () => {
     configs,
     sessions,
     emailTokens,
+    logs,
   ]) {
     await db.delete(table);
   }
@@ -87,7 +89,51 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const seedLog = (event: string, daysAgo: number) =>
+  db.insert(logs).values({
+    ts: Date.now() - daysAgo * 86_400_000,
+    level: "info",
+    event,
+    fields: {},
+  });
+const storedEvents = async () =>
+  (await db.select().from(logs)).map(({ event }) => event);
+
 describe("scheduled", () => {
+  it("保持期間を過ぎたログを削除する", async () => {
+    await seedLog("old", 7.1);
+    await seedLog("recent", 6.9);
+    await runScheduled();
+    expect(await storedEvents()).toEqual(["recent"]);
+
+    await setConfig(db, env, "log_retention_days", 1);
+    await runScheduled();
+    expect(await storedEvents()).toEqual([]);
+  });
+
+  it("保持期間の設定が不正なら、ログを消さずに失敗を保存する", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await db.insert(configs).values({
+      key: "log_retention_days",
+      value: "0",
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    await seedLog("old", 100);
+
+    await runScheduled();
+
+    expect(await db.select().from(logs)).toMatchObject([
+      { event: "old" },
+      {
+        event: "scheduled_job_failed",
+        level: "error",
+        requestId: null,
+        fields: { job: "purge_logs", errorName: "ConfigError" },
+      },
+    ]);
+  });
+
   it("期限間近のシートを更新し、期限切れのトークンを削除する", async () => {
     await setConfig(db, env, "spreadsheet_id", "dummy-spreadsheet");
     await setConfig(db, env, "google_refresh_token", "dummy-refresh-token");

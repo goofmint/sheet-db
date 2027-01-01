@@ -10,6 +10,7 @@ import {
   cacheSheets,
   configs,
   emailTokens,
+  logs,
   sessions,
 } from "./schema.ts";
 
@@ -69,25 +70,32 @@ describe("DB スキーマ", () => {
         "updated_at",
       ],
     ],
+    ["logs", logs, ["id", "ts", "level", "event", "request_id", "fields"]],
   ])("%s のカラムが設計と一致する", (name, table, columns) => {
     expect(getTableConfig(table).name).toBe(name);
     expect(columnNames(table)).toEqual(columns);
   });
 
-  it("NULL を許すのはメールトークンの宛先と、cache_sheets の再取得と書き込みの時刻だけ", () => {
+  it("NULL を許すのはメールトークンの宛先、cache_sheets の再取得と書き込みの時刻、ログの要求 ID だけ", () => {
     const tables: SQLiteTable[] = [
       configs,
       sessions,
       emailTokens,
       cacheSheets,
       cacheRows,
+      logs,
     ];
     const nullable = tables
       .flatMap((table) => getTableConfig(table).columns)
       .filter((c) => !c.notNull)
       .map((c) => c.name);
 
-    expect(nullable).toEqual(["email", "refresh_started_at", "last_write_at"]);
+    expect(nullable).toEqual([
+      "email",
+      "refresh_started_at",
+      "last_write_at",
+      "request_id",
+    ]);
   });
 
   it("cache_rows の主キーは sheet_name と object_id の複合キー", () => {
@@ -106,6 +114,10 @@ describe("DB スキーマ", () => {
     ]);
     expect(indexes(sessions)).toEqual([
       { name: "sessions_user", columns: ["user_object_id"] },
+    ]);
+    expect(indexes(logs)).toEqual([
+      { name: "logs_ts", columns: ["ts"] },
+      { name: "logs_level_ts", columns: ["level", "ts"] },
     ]);
   });
 

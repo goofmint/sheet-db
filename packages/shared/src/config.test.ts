@@ -38,6 +38,7 @@ describe("設定の定数", () => {
       "require_rest_api_key",
       "rate_limit_enabled",
       "log_level",
+      "log_retention_days",
       "auth0_domain",
       "auth0_client_id",
       "setup_token_hash",
@@ -61,6 +62,7 @@ describe("設定の定数", () => {
       require_rest_api_key: false,
       rate_limit_enabled: true,
       log_level: "info",
+      log_retention_days: 7,
     });
   });
 

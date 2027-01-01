@@ -11,7 +11,7 @@ import {
   type LogContext,
   type LogFields,
   logError,
-  withLogContext,
+  withStoredLogs,
 } from "../log/index.ts";
 import {
   cellRef,
@@ -195,7 +195,10 @@ export class SheetWriter extends DurableObject<Bindings> {
     const previous = keys.flatMap((key) => this.#tails.get(key) ?? []);
     const current = (async () => {
       await Promise.all(previous);
-      return withLogContext(logContext, task);
+      const waitUntil = (promise: Promise<unknown>) => {
+        this.ctx.waitUntil(promise);
+      };
+      return withStoredLogs(logContext, { d1: this.env.DB, waitUntil }, task);
     })();
     for (const key of keys) this.#tails.set(key, current);
     try {

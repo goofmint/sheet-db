@@ -1,3 +1,4 @@
+import { LOG_LEVELS } from "@sheetdb/shared";
 import { sql } from "drizzle-orm";
 import {
   check,
@@ -8,8 +9,8 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 
-// INTEGER の時刻はすべて Unix 秒。cache_rows の created_at / updated_at だけは
-// シート上の createdAt / updatedAt（ISO 8601 文字列）をそのまま保持する。
+// INTEGER の時刻は Unix 秒。例外は 2 つで、logs の ts は Unix ミリ秒、cache_rows の
+// created_at / updated_at はシート上の createdAt / updatedAt（ISO 8601 文字列）とする。
 
 /** `email_tokens.kind` に入る値。 */
 export const EMAIL_TOKEN_KINDS = ["reset", "verify"] as const;
@@ -97,4 +98,22 @@ export const cacheRows = sqliteTable(
     index("cache_rows_sheet_row").on(t.sheetName, t.rowNumber),
     index("cache_rows_sheet_updated").on(t.sheetName, t.updatedAt),
   ],
+);
+
+/** 構造化ログ（設計 §10.5）。マスク済みの内容だけを入れる。 */
+export const logs = sqliteTable(
+  "logs",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** 出力した日時（Unix ミリ秒） */
+    ts: integer("ts").notNull(),
+    level: text("level", { enum: LOG_LEVELS }).notNull(),
+    event: text("event").notNull(),
+    requestId: text("request_id"),
+    /** 上のカラムに無い項目 */
+    fields: text("fields", { mode: "json" })
+      .$type<Record<string, unknown>>()
+      .notNull(),
+  },
+  (t) => [index("logs_ts").on(t.ts), index("logs_level_ts").on(t.level, t.ts)],
 );
