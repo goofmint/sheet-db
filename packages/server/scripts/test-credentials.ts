@@ -115,17 +115,19 @@ export async function createTestSpreadsheet(
   return created.data.spreadsheetId;
 }
 
-/** コマンドラインの指定を読む。 */
+const optionsSchema = z.array(z.enum(["--register", "--run"]));
+
+/** コマンドラインの指定を読む。エラーには入力値を含めない。 */
 export function parseOptions(args: readonly string[]): {
   register: boolean;
   run: boolean;
 } {
-  const unknown = args.find((arg) => arg !== "--register" && arg !== "--run");
-  if (unknown !== undefined) {
+  const { data } = optionsSchema.safeParse(args);
+  if (!data) {
     throw new Error("使えるオプションは --register と --run だけです");
   }
-  const register = args.includes("--register");
-  const run = args.includes("--run");
+  const register = data.includes("--register");
+  const run = data.includes("--run");
   if (run && !register) {
     throw new Error("--run は --register と一緒に指定してください");
   }
