@@ -1191,7 +1191,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
 
-1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。使うアカウントは `wrangler.toml` の `account_id`、環境変数 `CLOUDFLARE_ACCOUNT_ID`、ログイン中の唯一のアカウントの順に決める。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
+1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。使うアカウントは `wrangler.toml` の `account_id`、環境変数 `CLOUDFLARE_ACCOUNT_ID`、ログイン中の唯一のアカウントの順に決める。`account_id` が 1 行の単純な文字列でなければ、ほかの値を使わずエラーにする。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
 2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。
    1. `wrangler d1 create <workerName>-db`。`d1DatabaseId` があれば省略する。同名のデータベースがあっても流用せずエラーにする（使う場合は利用者が `d1DatabaseId` に書く）。
    2. `packages/server/wrangler.toml` の `binding = "DB"` のブロックの `database_id` と、`RATE_LIMITER` の `namespace_id`（§4.6）を書き換える。ほかの内容は変えない。`namespace_id` は Worker 名の SHA-256 から決めた 31 ビットの正の整数で、同じアカウントのほかの Worker とカウンターを共有しないようにする。手で変えた値も再実行時に上書きする。`[[ratelimits]]` が無ければ何もしない。どちらの値も、1 行の単純な文字列でなければエラーにする。

@@ -23,5 +23,9 @@ describe("resolveAccountId", () => {
     expect(await resolveAccountId(wrangler, [one])).toBe("env-id");
     await writeFile(configPath, `account_id = "toml-id"\n${WRANGLER_TOML}`);
     expect(await resolveAccountId(wrangler, [one])).toBe("toml-id");
+    await writeFile(configPath, `account_id = """x"""\n${WRANGLER_TOML}`);
+    await expect(resolveAccountId(wrangler, [one])).rejects.toThrow(
+      "account_id",
+    );
   });
 });

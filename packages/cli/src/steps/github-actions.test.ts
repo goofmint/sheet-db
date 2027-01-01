@@ -164,7 +164,7 @@ describe("githubActionsStep", () => {
 
   it("GitHub の remote が複数あれば選んでもらう", async () => {
     const t = await setup({
-      inputs: [true, "me/app", TOKEN],
+      inputs: [true, "org/app", TOKEN],
       remotes: `upstream\thttps://github.com/org/app (push)\n${ORIGIN}`,
     });
     await githubActionsStep.run(t.ctx);
@@ -176,7 +176,10 @@ describe("githubActionsStep", () => {
         { value: "org/app", label: "org/app（upstream）" },
       ],
     });
-    expect(t.executed().at(-1)).toBe(SET_TOKEN);
+    expect(t.executed().slice(-2)).toEqual([
+      "gh secret set CLOUDFLARE_ACCOUNT_ID --repo github.com/org/app",
+      "gh secret set CLOUDFLARE_API_TOKEN --repo github.com/org/app",
+    ]);
   });
 
   it.each([

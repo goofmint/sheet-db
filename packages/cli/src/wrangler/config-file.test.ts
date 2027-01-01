@@ -127,11 +127,19 @@ describe("findAccountId", () => {
     ['"account_id" = "x"', "x"],
     ["account_id='y' # 本番", "y"],
     ['account_id = ""', undefined],
-    ['account_id = "\\u0030a"', undefined],
     ['# account_id = "x"', undefined],
     ['name = "a"\n[vars]\naccount_id = "x"', undefined],
   ])("%j → %s", (toml, expected) => {
     expect(findAccountId(toml)).toBe(expected);
+  });
+
+  it.each([
+    'account_id = "\\u0030a"',
+    'account_id = """x"""',
+    "account_id = 1",
+    "note = '''\naccount_id = \"y\"\n'''\naccount_id = \"x\"",
+  ])("%j は読み取れないエラーにする", (toml) => {
+    expect(() => findAccountId(toml)).toThrow("account_id を読み取れません");
   });
 });
 

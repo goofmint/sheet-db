@@ -11,10 +11,24 @@ export async function readWranglerConfig(path: string): Promise<string> {
   }
 }
 
-/** 最初のテーブルより前（ルート）にある `account_id` の値を返す。 */
+/**
+ * 最初のテーブルより前（ルート）にある `account_id` の値を返す。無いか空なら `undefined`。
+ * 別のアカウントと取り違えないよう、確実に読み取れない書き方なら `CliError` を投げる。
+ */
 export function findAccountId(toml: string): string | undefined {
   const [root = ""] = toml.split(/^\s*\[/m);
-  return /^\s*(["']?)account_id\1\s*=\s*(["'])([\w-]+)\2/m.exec(root)?.[3];
+  const line = /^\s*(["']?)account_id\1\s*=.*$/m.exec(root)?.[0];
+  if (line === undefined) {
+    return undefined;
+  }
+  const value = /=\s*(["'])([\w-]*)\1\s*(?:#.*)?$/.exec(line)?.[2];
+  // 複数行の文字列があると、その中の記述を設定と区別できない
+  if (value === undefined || /"""|'''/.test(root)) {
+    throw new CliError(
+      'wrangler.toml の account_id を読み取れません。account_id = "..." の形で 1 行に書いてください。',
+    );
+  }
+  return value || undefined;
 }
 
 interface TableEntry {
