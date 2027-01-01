@@ -6,11 +6,7 @@ SheetDB は、Google スプレッドシートをデータの保存先にする�
 
 ## 開発状況
 
-正式リリース前です。Parse 互換 API は実装済みですが、セットアップには次の未実装の部分があります。進み具合は [docs/tasks.md](docs/tasks.md) で確認できます。
-
-- CLI が集めた設定（保存先、Google Picker 用の値など）は、まだ D1 に書き込まれません。
-- Google 連携の画面は、手動で開く必要があります。
-- 既定シート（`_Users`、`_Groups`、`_Files`）は、まだ自動では作られません。
+正式リリース前です。Parse 互換 API とセットアップは実装済みですが、CLI はまだ npm に公開していません。進み具合は [docs/tasks.md](docs/tasks.md) で確認できます。
 
 ## 仕組み
 
@@ -77,7 +73,7 @@ node packages/cli/dist/index.js init
 
 最後の行は `npx sheetdb init` に相当します。CLI はまだ npm に公開していないため、リポジトリ内でビルドして実行します。
 
-`init` は質問に答えると、D1 の作成、Secret の登録、Worker のデプロイまでを行います。続けて、ブラウザで Google 連携を行います。
+`init` は質問に答えると、D1 の作成、Secret の登録、Worker のデプロイを行い、ブラウザで Google 連携の画面を開きます。画面でスプレッドシートを選ぶと、既定のシート（`_Users`、`_Groups`、`_Files`）が作られます。
 
 - 準備から Google 連携までの手順: [セットアップガイド](docs/setup.md)
 - 手動デプロイ、カスタムドメイン、更新、ロールバック: [デプロイガイド](docs/deploy.md)
