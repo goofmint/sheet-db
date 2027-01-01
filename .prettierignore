@@ -6,6 +6,9 @@ dist/
 # drizzle-kit の生成物
 packages/server/drizzle/
 
+# `sheetdb init` の生成物
+sheetdb.config.json
+
 # 既存ドキュメント・外部ツール設定は整形対象外
 docs/
 CLAUDE.md
