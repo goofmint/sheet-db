@@ -72,7 +72,7 @@ curl https://<ホスト名>/health
 
 ### Google 連携
 
-API を使うには、続けてブラウザで Google 連携を行う（設計 §8.2）。対話モードの CLI は、デプロイの後にワンタイムのセットアップトークンを発行し、`https://<ホスト名>/setup?token=...` をブラウザで開いて完了を待つ。ブラウザを開けないときは URL を表示する。`--yes` では開かないため、対話モードで `init` をもう一度実行するか、§3.5 の `curl` でトークンを発行して自分で開く。
+API を使うには、続けてブラウザで Google 連携を行う（設計 §8.2）。対話モードの CLI は、デプロイの後にワンタイムのセットアップトークンを発行し、`https://<ホスト名>/setup?token=...` をブラウザで開いて完了を待つ。ブラウザを開けないときは URL を表示する。`--yes` では開かないため、対話モードで `init` をもう一度実行するか、§3.5 の `curl` でトークンを発行して自分で開く。設定 `require_rest_api_key` を true にしている場合、CLI は REST API キーを送らないためトークンを発行できない（403 になる）。§3.5 の REST API キーを含む `curl` を使う。
 
 画面では次の順に進む。
 
@@ -381,20 +381,29 @@ Time Travel で、無料プランは 7 日、有料プランは 30 日以内の�
    pnpm --filter @sheetdb/server exec wrangler d1 time-travel restore DB --timestamp "<日時>"
    ```
 
+   続けて、すぐにセットアップトークンを消す。`/setup` は `APPLICATION_ID` を確認しないため、手順 1 では止まらない。発行から 30 分以内のトークンが復活すると、それを知る人が Google 連携を変更できる。
+
+   ```bash
+   pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
+     "DELETE FROM configs WHERE key IN ('setup_token_hash', 'setup_token_expires_at', 'setup_oauth_state_hash')"
+   ```
+
 3. その時点より後に追加されたマイグレーションを適用し直す。
 
    ```bash
    pnpm --filter @sheetdb/server exec wrangler d1 migrations apply DB --remote
    ```
 
-4. セッション、メールトークン、古いキャッシュ、セットアップトークンを消す。全員がログインし直すことになる。キャッシュは次の読み取りで取得し直される。
+4. セッションとメールトークンを消し、キャッシュを破棄する。全員がログインし直すことになる。キャッシュは次の読み取りで取得し直される。`cache_sheets` は行を消さずに未取得の状態へ戻す。消すと、進行中の再取得が古い内容かどうかを判定できなくなるため。
 
    ```bash
    pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
-     "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; DELETE FROM cache_sheets; DELETE FROM configs WHERE key IN ('setup_token_hash', 'setup_token_expires_at', 'setup_oauth_state_hash')"
+     "DELETE FROM sessions; DELETE FROM email_tokens; DELETE FROM cache_rows; UPDATE cache_sheets SET columns = '[]', row_count = 0, fetched_at = 0, expires_at = 0, refresh_started_at = NULL, last_write_at = max(coalesce(last_write_at, 0), unixepoch() - 1)"
    ```
 
-5. API を止めたまま、設定を直す。復元した時点より後に変えた設定（`require_rest_api_key` など）は古い値に戻っているため、SQL でもう一度変える（§3 の「設定値を変更する」）。Google 連携をやり直していた場合は、`<Application ID>` に手順 1 の一時的な値を使ってトークンを発行し、連携も行う（§3.5）。
+   それでも、破棄の前に始まった再取得が古い行と ACL を書き戻すことは、完全には防げない。多くは期限切れとして保存され、次の読み取りをきっかけに取得し直されるが、復元した時点のキャッシュに無かったシートでは、キャッシュの期限（既定 30 分）まで残ることがある。
+
+5. API を止めたまま、設定を直す。復元した時点より後に変えた設定（`require_rest_api_key` など）は古い値に戻っているため、SQL でもう一度変える（§3 の「設定値を変更する」）。Google 連携をやり直していた場合は、§3.5 の `curl` でトークンを発行し、連携も行う。Application ID には手順 1 の一時的な値を入力する。
 6. `APPLICATION_ID` を元の値に戻し、API を再開する。
 
    ```bash
