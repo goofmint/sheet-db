@@ -6,7 +6,7 @@ SheetDB は、Google スプレッドシートをデータの保存先にする�
 
 ## 開発状況
 
-正式リリース前です。Parse 互換 API とセットアップは実装済みですが、CLI はまだ npm に公開していません。進み具合は [docs/tasks.md](docs/tasks.md) で確認できます。
+正式リリース前です。Parse 互換 API とセットアップは実装済みです。進み具合は [docs/tasks.md](docs/tasks.md) で確認できます。
 
 ## 仕組み
 
@@ -67,13 +67,19 @@ cd sheet-db
 pnpm install --frozen-lockfile
 pnpm --filter @sheetdb/server exec wrangler login
 
-pnpm --filter @sheetdb/cli run build
-node packages/cli/dist/index.js init
+npx sheetdb@latest init
 ```
 
-最後の行は `npx sheetdb init` に相当します。CLI はまだ npm に公開していないため、リポジトリ内でビルドして実行します。
+CLI は npm パッケージ [`sheetdb`](https://www.npmjs.com/package/sheetdb) です。Worker 本体は含まないため、取得したリポジトリの中で実行します。
 
 `init` は質問に答えると、D1 の作成、Secret の登録、Worker のデプロイを行い、ブラウザで Google 連携の画面を開きます。画面でスプレッドシートを選ぶと、既定のシート（`_Users`、`_Groups`、`_Files`）が作られます。
+
+リポジトリのソースから動かす場合（未公開の変更を試すときなど）は、`npx sheetdb@latest` の代わりにビルドした CLI を使います。
+
+```bash
+pnpm --filter sheetdb run build
+node packages/cli/dist/index.js init
+```
 
 - 準備から Google 連携までの手順: [セットアップガイド](docs/setup.md)
 - 手動デプロイ、カスタムドメイン、更新、ロールバック: [デプロイガイド](docs/deploy.md)
@@ -96,11 +102,11 @@ ACL を指定しないオブジェクトは、Parse Server と同じく誰でも
 
 pnpm のワークスペースです。
 
-| パッケージ        | 内容                             |
-| ----------------- | -------------------------------- |
-| `packages/server` | Worker 本体（Hono）              |
-| `packages/cli`    | セットアップ用の CLI             |
-| `packages/shared` | 共通の型と定数（エラーコード等） |
+| パッケージ        | 内容                              |
+| ----------------- | --------------------------------- |
+| `packages/server` | Worker 本体（Hono）               |
+| `packages/cli`    | セットアップ用の CLI（`sheetdb`） |
+| `packages/shared` | 共通の型と定数（エラーコード等）  |
 
 リポジトリのルートで実行します。
 
@@ -136,4 +142,4 @@ pnpm --filter @sheetdb/server run dev
 
 ## ライセンス
 
-ライセンスは未定です。
+[MIT](LICENSE)

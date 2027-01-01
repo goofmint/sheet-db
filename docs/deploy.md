@@ -31,10 +31,16 @@ pnpm --filter @sheetdb/server exec wrangler whoami
 
 ## 2. CLI でデプロイする（推奨）
 
-`npx sheetdb init` に相当する CLI はまだ npm に公開していないため、リポジトリ内でビルドして実行する。
+§1 で取得したリポジトリの中で、npm パッケージ `sheetdb` を実行する。Worker 本体はパッケージに含まれないため、リポジトリの外では動かない。
 
 ```bash
-pnpm --filter @sheetdb/cli run build
+npx sheetdb@latest init
+```
+
+リポジトリのソースから動かす場合（未公開の変更を試すときなど）は、`npx sheetdb@latest` の代わりにビルドした CLI を使う。
+
+```bash
+pnpm --filter sheetdb run build
 node packages/cli/dist/index.js init
 ```
 
@@ -51,7 +57,7 @@ node packages/cli/dist/index.js init
 
 ### 質問に答えずに実行する
 
-`--yes` を付けると、フラグと環境変数（`SHEETDB_*`）の値を使う。一覧は `node packages/cli/dist/index.js --help` で確認できる。
+`--yes` を付けると、フラグと環境変数（`SHEETDB_*`）の値を使う。一覧は `npx sheetdb@latest --help` で確認できる。
 
 - 秘匿情報はフラグでは渡せない。環境変数だけで渡す。
 - `SHEETDB_MASTER_KEY` は必須（登録済みの場合を除く）。出力が CI のログに残るため、`--yes` ではマスターキーを生成しない。`openssl rand -hex 32` などで作り、保管してから渡す。
@@ -96,7 +102,7 @@ CLI はトークンが有効なことを確かめてから登録する。権限�
 登録済みなら、次の実行からは尋ねない。トークンを交換するときなど、登録し直すには次のように実行する。
 
 ```bash
-node packages/cli/dist/index.js init --github-actions-secrets true
+npx sheetdb@latest init --github-actions-secrets true
 ```
 
 `gh` を使えない場合や手で登録する場合は、次のコマンドを実行して入力欄に値を貼り付けるか、GitHub のリポジトリの「Settings」→「Secrets and variables」→「Actions」で登録する。
@@ -338,11 +344,10 @@ pnpm install --frozen-lockfile
 
 その後、CLI か手動のどちらか、最初と同じ方法でデプロイする。
 
-- **CLI**: ビルドしてから `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。`settings` は毎回 D1 に書き込まれる。Google 連携をやり直すかは、最後に尋ねられる。
+- **CLI**: `init` を再実行し、既存の設定ファイルの更新を選ぶ。D1 は作り直さず、入力しなかった登録済みの Secret は変えない。`settings` は毎回 D1 に書き込まれる。Google 連携をやり直すかは、最後に尋ねられる。
 
   ```bash
-  pnpm --filter @sheetdb/cli run build
-  node packages/cli/dist/index.js init
+  npx sheetdb@latest init
   ```
 
 - **手動**: マイグレーション、デプロイの順に実行する。
@@ -529,3 +534,74 @@ lint、型検査、テストは CI（`ci.yml`）が別に行う。デプロイ�
 - カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあると、**確認なしで置き換えられる**（§4）。
 - 実行は 1 つずつ順に行われる。待っている間に新しい実行が加わると、待っていた古いほうは取り消される。手元での `init` や `wrangler deploy` とは順番が調整されないため、同時に実行しない。
 - フォークで使うには、フォーク側の「Actions」タブでワークフローを有効にし、Secret もフォークに登録する。
+
+## 13. npm への公開（メンテナー向け）
+
+CLI（`packages/cli`）は npm パッケージ `sheetdb` として配布する。GitHub Release を公開すると、`.github/workflows/publish.yml` が npm に公開する。SheetDB を使うだけなら、この節の作業は要らない。
+
+認証には npm の [Trusted Publishing](https://docs.npmjs.com/trusted-publishers)（OIDC）を使い、npm のトークンは GitHub に置かない。
+
+### 初回だけ行う準備
+
+Trusted Publisher は npm に**既にあるパッケージ**にしか登録できない（[`npm trust` の前提条件](https://docs.npmjs.com/cli/v11/commands/npm-trust)の「Package must exist」）。そのため、最初の 1 回だけ手動で公開する。2 要素認証を有効にした npm アカウントと、npm 11.15 以上（`npm --version` で確認）が要る。
+
+1. main を取得し、`0.0.0` のまま公開する。手元では来歴（provenance）を作れないため、`--no-provenance` を付ける。
+
+   ```bash
+   git switch main && git pull
+   pnpm install --frozen-lockfile
+   pnpm --filter sheetdb run build
+   cd packages/cli
+   npm login
+   npm publish --no-provenance
+   ```
+
+2. Trusted Publisher を登録する。続けて同じディレクトリで実行する。
+
+   ```bash
+   npm trust github sheetdb --file publish.yml --repo goofmint/sheet-db --allow-publish
+   ```
+
+   npmjs.com の画面で登録する場合は、`sheetdb` の「Settings」→「Trusted Publisher」で「GitHub Actions」を選び、次の値を入れる。大文字と小文字は区別される。
+
+   | 項目 | 値 |
+   |---|---|
+   | Organization or user | `goofmint` |
+   | Repository | `sheet-db` |
+   | Workflow filename | `publish.yml` |
+   | Environment name | 空のまま |
+   | Allowed actions | `npm publish` を許可する（既定では許可されない） |
+
+   npm は登録時に値を検証しない。誤りがあると、公開のときに認証エラー（`ENEEDAUTH`）になる。
+
+3. **2 日以内に**、次の「リリースする」の手順で最初の Release（`v0.1.0`）を公開する。登録から 2 日以内に一度も公開に成功しないと、登録は期限切れになる。その場合は登録を削除して作り直す。
+
+4. 公開に成功したら、`sheetdb` の「Settings」→「Publishing access」で「Require two-factor authentication and disallow tokens」を選ぶ（推奨）。Trusted Publishing はこの設定の影響を受けない。
+
+### リリースする
+
+main の CI が通っていることを確かめて、Release を作る。
+
+```bash
+gh release create v0.1.0 --target main --generate-notes
+```
+
+- バージョンはタグだけで決まる。`packages/cli/package.json` の `version` は `0.0.0` のままにし、手で変えない。
+- タグは `v<semver>` にする。形式が違うと、何も公開せずに失敗する。ビルドメタデータ（`v1.0.0+build`）は、npm が捨ててしまうため使えない。
+- `v0.2.0-rc.1` のようなプレリリースは、npm の dist-tag `next` で公開する。`npx sheetdb@latest` の対象にはならず、`npx sheetdb@next` で実行する。判定に使うのはタグだけで、Release の「Set as a pre-release」は見ない。
+- 下書きの Release では動かない。公開したときに動く。
+
+### ワークフローの内容
+
+1. タグからバージョンを決める。
+2. CI（`ci.yml`）と同じ検査を実行する。
+3. バージョンを `package.json` に書き込み（コミットはしない）、ビルドして `npm publish` を実行する。
+4. `npx sheetdb@<version> --help` が動くことを確認する。レジストリへの反映を最大 5 分待つ。
+
+npm CLI は 11.5.1 以上が必要で、Node.js 24 の最新版に同梱されているものを使う。Trusted Publishing では来歴が自動で付くが、付かないまま公開されないよう `--provenance` も指定している。
+
+### 失敗したとき
+
+- **公開より前で失敗した**: 一時的な失敗なら、失敗したジョブを再実行する。コードの修正が要るなら、直してから新しいバージョンで Release を作る。
+- **公開の後の確認だけが失敗した**: パッケージは公開されている。`npm view sheetdb versions` で確かめ、失敗したジョブだけを再実行する（`gh run rerun <実行 ID> --failed`）。
+- 同じバージョンは二度公開できない。公開した内容に問題があれば、新しいバージョンを公開し、古いほうは `npm deprecate` で非推奨にする。

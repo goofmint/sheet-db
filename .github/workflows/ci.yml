@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # publish.yml が公開前の検査に使う
+  workflow_call:
 
 permissions:
   contents: read
@@ -37,7 +39,7 @@ jobs:
 
       - name: CLI をビルドして起動を確認
         run: |
-          pnpm --filter @sheetdb/cli run build
+          pnpm --filter sheetdb run build
           node packages/cli/dist/index.js --version
 
       - name: マイグレーションの生成漏れを確認
