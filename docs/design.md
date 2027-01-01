@@ -40,7 +40,7 @@
 | ファイル | S3 互換ストレージ（R2 含む。`aws4fetch` で署名）/ Google Drive API |
 | メール | Cloudflare Email Service（パスワードリセット、メール確認） |
 | 暗号 | WebCrypto（PBKDF2-SHA256 によるパスワードハッシュ、AES-GCM による秘匿設定の暗号化） |
-| CLI | Node.js（`@sheetdb/cli`、`npx sheetdb init`） |
+| CLI | Node.js（npm パッケージ `sheetdb`、`npx sheetdb@latest init`） |
 | テスト | Vitest + `@cloudflare/vitest-pool-workers` |
 
 ### 1.2 リポジトリ構成（案）
@@ -1124,7 +1124,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 ## 8. セットアップ
 
-### 8.1 CLI ウィザード（`npx sheetdb init`）
+### 8.1 CLI ウィザード（`npx sheetdb@latest init`）
 
 1. Cloudflare ログイン確認（`wrangler whoami`）。未ログインなら `wrangler login` を案内。
 2. プロジェクト名 / Worker 名 / 任意のカスタムドメイン。
@@ -1176,6 +1176,8 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 #### 8.1.2 CLI の実行方法
 
+- CLI は npm パッケージ `sheetdb`（`packages/cli`）として配布し、`npx sheetdb@latest init` で実行する。`@sheetdb/shared` はビルド時に同梱する内部パッケージで、npm には公開しない。
+- npm への公開は GitHub Release を契機に `.github/workflows/publish.yml` が行う（Trusted Publishing。手順は `docs/deploy.md` §13）。リポジトリの `version` は `0.0.0` に固定し、公開時にタグ `v<semver>` から決める。プレリリースは dist-tag `next`、それ以外は `latest` で公開する。
 - `sheetdb init` は端末で対話する。`--yes`（`-y`）を付けると質問せず、フラグ → 環境変数（`SHEETDB_*`）→ 既存の設定ファイル → 既定値の順に値を決める。`projectName` には既定値が無い。対話モードでも、フラグか環境変数で渡した項目は質問しない。一覧は `sheetdb --help` に表示する。
 - 保存先は `--config <パス>` で変更できる（既定はカレントディレクトリの `sheetdb.config.json`）。
 - 設定ファイルが既にあれば、対話モードでは確認し、`--yes` では `--force` が無い限りエラーにする。更新時は現在の値を引き継ぐ。内容が不正なファイルは `--force` でも上書きしない。
@@ -1191,7 +1193,7 @@ Google Drive プロバイダー（`google_drive`）の動作:
 
 #### 8.1.3 Cloudflare の自動設定
 
-wrangler は `packages/server` が依存するものを子プロセスとして実行する。そのため、CLI はリポジトリ内にある必要がある。
+wrangler は `packages/server` が依存するものを子プロセスとして実行する。パッケージ `sheetdb` は Worker 本体を含まないため、取得したリポジトリの中で実行する必要がある。`packages/server/wrangler.toml` は、CLI の置き場所、カレントディレクトリの順に、それぞれ親ディレクトリへたどって探す。
 
 1. `cloudflare-account` ステップ: `wrangler whoami --json` でログインを確認する。使うアカウントは `wrangler.toml` の `account_id`、環境変数 `CLOUDFLARE_ACCOUNT_ID`、ログイン中の唯一のアカウントの順に決める。`account_id` が 1 行の単純な文字列でなければ、ほかの値を使わずエラーにする。アカウントが複数あり、環境変数 `CLOUDFLARE_ACCOUNT_ID` も `wrangler.toml` の `account_id` も無ければ、一覧を示して止まる。
 2. `deploy` ステップ（全回答がそろった後）: 次の順に実行する。失敗したらそこで止まる。

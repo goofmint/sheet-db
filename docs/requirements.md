@@ -172,3 +172,4 @@
 | 15 | パスワードリセット・メール確認 | 初期リリースに含める。メール送信は Cloudflare Email Service を既定とする |
 | 16 | ファイル配信 URL | ストレージ直結のみ。Worker 経由の配信は行わない。ストレージ上のファイル名はハッシュ化する |
 | 17 | ログの保存先 | D1 の `logs` テーブル。Workers Logs は使わない。`GET /scriptlog`（マスターキー）で読む |
+| 18 | CLI の配布 | npm パッケージ `sheetdb`（`npx sheetdb@latest init`）。GitHub Release から Trusted Publishing で公開 |

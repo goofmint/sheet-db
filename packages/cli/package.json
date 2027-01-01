@@ -1,10 +1,16 @@
 {
-  "name": "@sheetdb/cli",
+  "name": "sheetdb",
   "version": "0.0.0",
-  "private": true,
+  "description": "Setup CLI for SheetDB, a Parse SDK compatible backend on Cloudflare Workers and Google Sheets",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goofmint/sheet-db.git",
+    "directory": "packages/cli"
+  },
   "type": "module",
   "bin": {
-    "sheetdb": "./dist/index.js"
+    "sheetdb": "dist/index.js"
   },
   "files": [
     "dist"
@@ -28,5 +34,9 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

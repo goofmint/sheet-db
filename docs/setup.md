@@ -74,10 +74,16 @@ API キーは Google 連携の画面でブラウザに渡るため、5 の制限
 
 ## 3. `sheetdb init` でデプロイする
 
-`npx sheetdb init` に相当する CLI はまだ npm に公開していないため、ビルドして実行する。
+§2.1 で取得したリポジトリの中で、npm パッケージ `sheetdb` を実行する。Worker 本体はパッケージに含まれないため、リポジトリの外では動かない。
 
 ```bash
-pnpm --filter @sheetdb/cli run build
+npx sheetdb@latest init
+```
+
+リポジトリのソースから動かす場合（未公開の変更を試すときなど）は、`npx sheetdb@latest` の代わりにビルドした CLI を使う。
+
+```bash
+pnpm --filter sheetdb run build
 node packages/cli/dist/index.js init
 ```
 
@@ -131,7 +137,7 @@ CI などでは `--yes` を付け、フラグか環境変数で値を渡す。�
 # 秘匿情報は CI のシークレット機能から、次の環境変数に渡しておく
 #   SHEETDB_MASTER_KEY / SHEETDB_GOOGLE_CLIENT_SECRET
 #   SHEETDB_S3_ACCESS_KEY_ID / SHEETDB_S3_SECRET_ACCESS_KEY（S3 互換の場合）
-node packages/cli/dist/index.js init --yes \
+npx sheetdb@latest init --yes \
   --project-name "My App" \
   --worker-name my-app \
   --storage-provider google_drive \
@@ -147,7 +153,7 @@ node packages/cli/dist/index.js init --yes \
 - カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあると、**確認なしで置き換えられる**。
 - Google 連携は行わず、デプロイで終わる。続けて §4.2 の方法で連携する。
 
-すべてのフラグと環境変数は `node packages/cli/dist/index.js --help` で確認できる。
+すべてのフラグと環境変数は `npx sheetdb@latest --help` で確認できる。
 
 ## 4. Google と連携する
 
