@@ -344,7 +344,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 
 ### 4.1 共通
 
-- ベースパスは設定可能（既定 `/parse`）。`/classes`、`/users`、`/roles`、`/files` で始まる値は、バッチの要素のパス（§4.2）と区別できないため、起動時にエラーにする。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
+- ベースパスは `/parse`。実行時の設定（Secret、D1、環境変数）では変えられない。変えるには、`packages/server/src/index.ts` で `createApp({ parseBasePath })` に値を渡してビルドし直す。`/classes`、`/users`、`/roles`、`/files` で始まる値は、バッチの要素のパス（§4.2）と区別できないため、起動時にエラーにする。Parse SDK の `serverURL` に `https://<host>/parse` を設定する。
 - ヘッダー:
   - `X-Parse-Application-Id`: 必須。Secret `APPLICATION_ID` と一致しなければ 403（code 119）。未定義のルートでも先に検証する。
   - `X-Parse-REST-API-Key`: 任意。`require_rest_api_key` が true のときだけ Secret `REST_API_KEY` と照合し、欠落・不一致は 403（code 119）。false のときは送られてきても照合しない。マスターキーを送った場合も省略できない。JavaScript SDK は REST API キーを送らないため、必須化すると SDK 側でヘッダーを追加する設定が必要になる。
@@ -352,6 +352,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
   - `X-Parse-Session-Token`: セッション。
   - `X-Parse-Revocable-Session`: 受け付けるが常に revocable。
 - キーの比較はすべてタイミング安全に行う。
+- パスの末尾の `/` は、ルートを選ぶ前に 1 つだけ取り除く（`/schemas/` は `/schemas` と同じ）。JavaScript SDK の `Parse.Schema.all()` が `/schemas/` を呼ぶため。バッチの要素のパスも同じ。Parse Server と同じく、`GET /classes/:className/` は一覧になる。
 - JavaScript SDK が本文に `_ApplicationId` などを含めて POST する形式にも対応する。ルートを選ぶ前に、次の規則で通常のリクエストに直す。
   - 対象は `Content-Type` が `text/plain` または `application/json` の POST で、本文が次のいずれかの項目を含む JSON オブジェクトの場合。それ以外の本文は変更しない。
   - 認証前にメモリへ読み込む本文は 20 MiB まで（Parse Server の `maxUploadSize` の既定値相当）。超えた場合、`X-Parse-Application-Id` ヘッダーがあれば本文を変更せずに渡し、無ければ 413（code 142）で拒否する。そのため SDK が Base64 で送るファイルは約 15 MiB が上限になり、それより大きいファイルはヘッダー認証でバイナリのまま送る。
@@ -363,7 +364,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 - CORS はベースパス配下に適用する。認証情報は Cookie を使わずに送られるため、全オリジン（`*`）を許可し、資格情報付きのリクエストは許可しない。許可するメソッドは GET / POST / PUT / DELETE / OPTIONS、許可するヘッダーは上記の `X-Parse-*` と `X-Parse-Installation-Id`、`X-Parse-Client-Version`、`Content-Type`。プリフライトは認証なしで応答し、エラーのレスポンスにも CORS ヘッダーを付ける。
 - レスポンスの日時は `createdAt` / `updatedAt` は ISO 文字列、その他は `{"__type":"Date","iso":"..."}`。
 - エラーは `{"code": <number>, "error": "<message>"}`。
-- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）、セットアップ画面の `/setup`（§8.2、トークンで保護）を置く。いずれもヘッダーは不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。
+- 例外として、ベースパス外のルート直下に監視用の `GET /health` と、API ドキュメントの `GET /docs`、`GET /openapi.json`（§4.2）、セットアップ画面の `/setup`（§8.2、トークンで保護）を置く。いずれもヘッダーは不要。`/health` は `{"status":"ok"}` を返し、D1 や Google API の状態は確認しない。JavaScript SDK（`Parse.getServerHealth()`、`saveEventually()` の再送）のため、同じ応答をベースパス配下の `/health` でも返す。こちらは他のルートと同じくヘッダーを検証する。
 
 ### 4.2 エンドポイント
 
@@ -392,7 +393,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/_sheetdb/setup/status` | セットアップの状態（マスターキー必須、§8.2） |
 | POST | `/batch` | 最大 50 リクエストの一括実行 |
 | GET | `/sessions/me` | 現在のセッション |
-| GET | `/health` | ヘルスチェック（ベースパス外） |
+| GET | `/health` | ヘルスチェック（ベースパス外。ベースパス配下でも同じ応答を返す） |
 | GET | `/docs` | API ドキュメントの画面（ベースパス外） |
 | GET | `/openapi.json` | OpenAPI 3.1 の文書（ベースパス外） |
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
@@ -592,11 +593,23 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - **エラー**: 使えないクラス名は 103、シートの無いクラスは 101（404）。カラム名の重複やメタデータの不備は、シート名とカラム名を示して 142 とする。一覧では 1 シートでも不備があれば全体を 142 とし、部分的な結果は返さない。
 - **変更**: `/schemas/:className` への `POST` / `PUT` / `DELETE` は未対応で、119 とする。
 
-`/functions/*`、`/jobs/*`、`/push`、`/installations` は 404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。
+次のパスは、対応していない Parse の機能のもの。404 ではなく明示的に 119（OperationForbidden）相当の未対応エラーを返す。Parse JavaScript SDK 8.7.2 が呼ぶパスは、すべて上の表のエンドポイントかこの一覧のどちらかに当たる。
 
-- `/installations` は `/installations/:objectId` などの下位のパスも含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
+| パス | 機能 |
+|---|---|
+| `/functions/*`、`/jobs/*`、`/cloud_code/*`、`/hooks/*` | Cloud Code |
+| `/push`、`/classes/_PushStatus/*` | Push 通知 |
+| `/installations/*`、`/classes/_Installation/*` | Installation。SDK は後者を呼ぶ |
+| `/classes/_Session/*` | セッションの一覧と操作（現在のセッションは `/sessions/me`） |
+| `/classes/_JobStatus/*` | ジョブの状態 |
+| `/aggregate/*` | 集計。SDK の `query.aggregate()` と `query.distinct()` |
+| `/config`、`/events/*` | `Parse.Config`、`Parse.Analytics` |
+| `/purge/*` | クラスの全オブジェクトの削除（`Parse.Schema` の `purge()`） |
+| `/loginAs`、`/verifyPassword`、`/upgradeToRevocableSession` | 別のユーザーとしてのログイン、パスワードの照合、旧形式のセッションの移行 |
+
+- `/*` は、その上のパス（`/installations` など）と下位のパスをすべて含む。メソッドは問わず、マスターキー付きでも同じ応答とする。
 - HTTP ステータスは 400、メッセージは `<機能名> is not supported by SheetDB` とする。機能名は固定で、リクエストの内容は含めない。
-- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと下位のパス（`/push` を除く）も、実際には同じエラーで拒否する。
+- `/openapi.json` には、例外として代表的な操作だけを `Unsupported` タグで載せる。載せていないメソッドと、`/*` の下位のパスも、実際には同じエラーで拒否する。
 - §4.1 のヘッダーの検証を先に行う。App ID やマスターキーが一致しなければ 403。
 
 ### 4.3 クエリ
@@ -654,7 +667,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 - **`skip`**: 省略時は 0。
 - **`count`**: `1` か `true` なら、`skip` / `limit` を適用する前の件数を `count` として返す。`0` か `false` なら省略と同じ。行と件数は 1 つの D1 バッチで読み、食い違わないようにする。
 - **`keys` / `excludeKeys` / `include`**: カンマ区切りの名前の一覧。空文字列は省略と同じ。フィールドの選択は応答の変換（§4.2）で行う。
-- **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする。それ以外の知らないパラメータは無視する。
+- **エラー**: `limit` / `skip` が 0 以上の整数でない、`where` が JSON でないなど、不正な値は 102 とする。`distinct` は未対応のため 102 とする（SDK の `query.distinct()` が呼ぶ `/aggregate/*` は 119、§4.2）。それ以外の知らないパラメータは無視する。
 
 `include` による Pointer の展開は `packages/server/src/query/include.ts` に集約し、次の取り決めに従う。
 
