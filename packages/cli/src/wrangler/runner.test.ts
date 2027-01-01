@@ -72,7 +72,8 @@ describe("createWrangler", () => {
 });
 
 describe("findServerConfig", () => {
-  it("親ディレクトリをたどって見つける", async () => {
+  /** `packages/server/wrangler.toml` を持つリポジトリを作る。 */
+  async function createRepository() {
     const root = await tempDir();
     const server = join(root, "packages", "server");
     const start = join(root, "packages", "cli", "dist");
@@ -80,11 +81,28 @@ describe("findServerConfig", () => {
     await mkdir(start, { recursive: true });
     const path = join(server, "wrangler.toml");
     await writeFile(path, "");
+    return { start, path };
+  }
+
+  it("親ディレクトリをたどって見つける", async () => {
+    const { start, path } = await createRepository();
     expect(findServerConfig(start)).toBe(path);
   });
 
-  it("見つからなければ CliError にする", async () => {
-    const dir = await tempDir();
-    expect(() => findServerConfig(dir)).toThrow(CliError);
+  it("最初の場所に無ければ次の場所から探す（npx での実行）", async () => {
+    const { start, path } = await createRepository();
+    expect(findServerConfig(await tempDir(), start)).toBe(path);
+  });
+
+  it("両方にあれば最初の場所を優先する", async () => {
+    const first = await createRepository();
+    const second = await createRepository();
+    expect(findServerConfig(first.start, second.start)).toBe(first.path);
+  });
+
+  it("どこにも無ければ CliError にする", async () => {
+    const first = await tempDir();
+    const second = await tempDir();
+    expect(() => findServerConfig(first, second)).toThrow(CliError);
   });
 });

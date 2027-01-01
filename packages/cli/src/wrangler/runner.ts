@@ -33,22 +33,28 @@ export interface Wrangler {
   ): Promise<WranglerResult>;
 }
 
-/** `start` から親ディレクトリへたどり、サーバーの `wrangler.toml` を探す。 */
-export function findServerConfig(start: string): string {
-  let directory = start;
-  for (;;) {
-    const path = join(directory, "packages", "server", "wrangler.toml");
-    if (existsSync(path)) {
-      return path;
+/**
+ * `starts` のそれぞれから親ディレクトリへたどり、最初に見つけたサーバーの `wrangler.toml` を返す。
+ * npx で実行した CLI はリポジトリの外に置かれるため、CLI の場所だけでは見つからない。
+ */
+export function findServerConfig(...starts: string[]): string {
+  for (const start of starts) {
+    let directory = start;
+    for (;;) {
+      const path = join(directory, "packages", "server", "wrangler.toml");
+      if (existsSync(path)) {
+        return path;
+      }
+      const parent = dirname(directory);
+      if (parent === directory) {
+        break;
+      }
+      directory = parent;
     }
-    const parent = dirname(directory);
-    if (parent === directory) {
-      throw new CliError(
-        "packages/server/wrangler.toml が見つかりません。SheetDB のリポジトリを取得し、その中の CLI を実行してください。",
-      );
-    }
-    directory = parent;
   }
+  throw new CliError(
+    "packages/server/wrangler.toml が見つかりません。SheetDB のリポジトリを取得し、そのディレクトリで実行してください。",
+  );
 }
 
 /** `wrangler.toml` のあるパッケージが依存する wrangler の実行ファイルを返す。 */

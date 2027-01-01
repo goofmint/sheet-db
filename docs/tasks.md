@@ -147,6 +147,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 - [x] T10-4 デプロイ手順（`docs/deploy.md`）と本番用 `wrangler.toml`（カスタムドメイン、Cron）を整備する
 - [x] T10-5 第 2 フェーズ候補（Cloud Code 相当、LiveQuery 相当、Relation、全文検索、ホステッド提供）を別 issue に切り出す
 - [x] T10-6 GitHub Actions から Cloudflare Workers へ自動デプロイする（`.github/workflows/deploy.yml`、手順は `docs/deploy.md` §12）
+- [x] T10-8 CLI を npm パッケージ `sheetdb` として GitHub Release から自動公開する（`.github/workflows/publish.yml`、手順は `docs/deploy.md` §13）
 
 ## フェーズ 11（第 2 フェーズ候補）
 

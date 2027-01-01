@@ -171,3 +171,4 @@
 | 14 | 削除済みオブジェクトへの再 DELETE | Parse 準拠で 101 を返す |
 | 15 | パスワードリセット・メール確認 | 初期リリースに含める。メール送信は Cloudflare Email Service を既定とする |
 | 16 | ファイル配信 URL | ストレージ直結のみ。Worker 経由の配信は行わない。ストレージ上のファイル名はハッシュ化する |
+| 18 | CLI の配布 | npm パッケージ `sheetdb`（`npx sheetdb@latest init`）。GitHub Release から Trusted Publishing で公開 |

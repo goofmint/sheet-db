@@ -1,0 +1,127 @@
+name: Publish
+
+# GitHub Release を公開すると、CLI を npm パッケージ sheetdb として公開する（docs/deploy.md §13）。
+# npm の Trusted Publisher にはこのファイル名を登録しているため、名前を変えない
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# 公開の途中で止めないよう、実行中のものは取り消さない。
+# ci.yml の concurrency は呼び出し元の名前で作られるため、それと重ならない名前にする
+concurrency:
+  group: npm-publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      dist_tag: ${{ steps.tag.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # TypeScript は Node.js 24 がそのまま実行できる
+      - name: タグからバージョンを決める
+        id: tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # shellcheck disable=SC2016 # ${...} は JavaScript のテンプレート文字列
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            import { parseReleaseTag } from "./packages/cli/src/ci/release-version.ts";
+            try {
+              const { version, distTag } = parseReleaseTag(process.env.TAG);
+              appendFileSync(
+                process.env.GITHUB_OUTPUT,
+                `version=${version}\ndist_tag=${distTag}\n`,
+              );
+            } catch (error) {
+              console.log(`::error::${error.message.replaceAll("\n", "%0A")}`);
+              process.exitCode = 1;
+            }
+          '
+
+  check:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # npm の Trusted Publishing（OIDC）に使う。npm のトークンは使わない
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # バージョンは package.json の packageManager に従う
+      - uses: pnpm/action-setup@v6
+
+      # 公開物に他の実行の内容が混ざらないよう、キャッシュは使わない
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # リポジトリのバージョンは 0.0.0 のまま変えない。--version が正しい値になるよう、ビルドの前に書き込む
+      - name: バージョンを書き込んでビルド
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          (cd packages/cli && npm version "$VERSION" --no-git-tag-version)
+          pnpm --filter sheetdb run build
+          built="$(node packages/cli/dist/index.js --version)"
+          if [ "$built" != "$VERSION" ]; then
+            echo "::error::ビルドした CLI のバージョンが $VERSION ではなく $built です"
+            exit 1
+          fi
+
+      - name: npm に公開
+        working-directory: packages/cli
+        env:
+          DIST_TAG: ${{ needs.version.outputs.dist_tag }}
+        run: npm publish --provenance --access public --tag "$DIST_TAG"
+
+  # 公開後の確認だけをやり直せるよう、ジョブを分ける（同じバージョンは二度公開できない）
+  verify:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: npx で起動を確認（レジストリへの反映を最大 5 分待つ）
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          deadline=$((SECONDS + 300))
+          until timeout 60 npx --yes --prefer-online "sheetdb@$VERSION" --help; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::sheetdb@$VERSION を npx で起動できません"
+              exit 1
+            fi
+            sleep 15
+          done
