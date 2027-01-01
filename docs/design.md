@@ -1227,7 +1227,7 @@ wrangler は `packages/server` が依存するものを子プロセスとして�
 1. `git remote -v` の push 先から github.com のリポジトリを探し、`gh auth status --active --hostname github.com` でログインを確認する。`gh` が無い、未ログイン、GitHub の remote が無い場合は、手で登録するコマンド（値は含めない）を表示して終わる。
 2. 対象のリポジトリ名を示し、登録するかを尋ねる（既定は「いいえ」）。複数のリポジトリがあれば選んでもらう（初期値は `origin`）。
 3. API トークンの作成 URL と必要な権限を表示し、トークンを非表示で入力してもらう。空の入力なら登録をやめる。
-4. `GET https://api.cloudflare.com/client/v4/user/tokens/verify` で有効性を確認する。有効でなければ理由を表示して入力し直してもらう。確認できるのはトークンが有効なことだけで、権限が足りるかは確認しない。
+4. `GET https://api.cloudflare.com/client/v4/user/tokens/verify` で有効性を確認する。アカウント所有のトークン（接頭辞 `cfat_`）はこの API では確認できないため、`/accounts/<アカウント ID>/tokens/verify` を使う。有効でなければ理由を表示して入力し直してもらう。確認できるのはトークンが有効なことだけで、権限が足りるかは確認しない。
 5. `gh secret set <名前> --repo github.com/<owner>/<repo>` で 2 つを登録する。値は標準入力で渡し、ログ、エラーメッセージ、設定ファイルに残さない。アカウント ID は、デプロイに使ったもの（§8.1.3）を使う。
 6. 両方を登録できたら `githubActionsSecrets` を `true` にして保存する。途中で失敗したら `true` にせず、理由と手で登録するコマンドを表示する。
 

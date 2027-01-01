@@ -14,7 +14,7 @@ describe("verifyApiToken", () => {
     const { host, requests } = createFakeHost([
       json({ success: true, errors: [], result: { status: "active" } }),
     ]);
-    expect(await verifyApiToken(host, TOKEN)).toBeUndefined();
+    expect(await verifyApiToken(host, "account-1", TOKEN)).toBeUndefined();
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       url: "https://api.cloudflare.com/client/v4/user/tokens/verify",
@@ -24,6 +24,18 @@ describe("verifyApiToken", () => {
         redirect: "error",
       },
     });
+  });
+
+  it("アカウント所有のトークンは、そのアカウントの確認先に問い合わせる", async () => {
+    const { host, requests } = createFakeHost([
+      json({ success: true, result: { status: "active" } }),
+    ]);
+    expect(
+      await verifyApiToken(host, "account-1", "cfat_dummy"),
+    ).toBeUndefined();
+    expect(requests.map(({ url }) => url)).toEqual([
+      "https://api.cloudflare.com/client/v4/accounts/account-1/tokens/verify",
+    ]);
   });
 
   it.each<[string, Reply, string]>([
@@ -52,7 +64,11 @@ describe("verifyApiToken", () => {
     ["JSON でない応答", new Response("<html>"), "読み取れません"],
     ["通信エラー", NETWORK_ERROR, "接続できない"],
   ])("%s は理由を返す", async (_, reply, expected) => {
-    const reason = await verifyApiToken(createFakeHost([reply]).host, TOKEN);
+    const reason = await verifyApiToken(
+      createFakeHost([reply]).host,
+      "account-1",
+      TOKEN,
+    );
     expect(reason).toContain(expected);
     expect(reason).not.toContain(TOKEN);
   });

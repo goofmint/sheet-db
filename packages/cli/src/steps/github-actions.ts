@@ -61,10 +61,10 @@ async function chooseRepository(
 }
 
 /** 有効なトークンが入力されるまで尋ねる。空の入力なら `undefined` を返す。 */
-async function askToken({
-  host,
-  prompter,
-}: SetupContext): Promise<string | undefined> {
+async function askToken(
+  { host, prompter }: SetupContext,
+  accountId: string,
+): Promise<string | undefined> {
   for (;;) {
     const input = await prompter.password({
       message: "Cloudflare API トークン（登録をやめる場合は空のまま Enter）",
@@ -77,7 +77,7 @@ async function askToken({
     if (token === "") {
       return undefined;
     }
-    const reason = await verifyApiToken(host, token);
+    const reason = await verifyApiToken(host, accountId, token);
     if (reason === undefined) {
       return token;
     }
@@ -101,7 +101,7 @@ async function register(
     );
   }
   prompter.info(tokenGuide(config.customDomain));
-  const token = await askToken(ctx);
+  const token = await askToken(ctx, accountId);
   if (token === undefined) {
     return false;
   }

@@ -2,8 +2,9 @@ import { z } from "zod";
 import { outputTail } from "../command-output.ts";
 import type { Host } from "../host.ts";
 
-export const VERIFY_TOKEN_URL =
-  "https://api.cloudflare.com/client/v4/user/tokens/verify";
+const API_BASE_URL = "https://api.cloudflare.com/client/v4";
+/** アカウントが所有する API トークンの接頭辞。ユーザーのトークンとは確認先が違う。 */
+const ACCOUNT_TOKEN_PREFIX = "cfat_";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const responseSchema = z.object({
@@ -15,23 +16,30 @@ const responseSchema = z.object({
 });
 
 /**
- * Cloudflare のユーザー API トークンが有効かを確認する。
+ * Cloudflare の API トークン（ユーザー所有か、`accountId` のアカウント所有）が有効かを確認する。
  * 有効なら `undefined`、そうでなければ利用者に見せる理由を返す。理由にトークンは含めない。
  */
 export async function verifyApiToken(
   host: Host,
+  accountId: string,
   token: string,
 ): Promise<string | undefined> {
+  const owner = token.startsWith(ACCOUNT_TOKEN_PREFIX)
+    ? `accounts/${encodeURIComponent(accountId)}`
+    : "user";
   let status: number;
   let body: unknown;
   try {
-    const response = await host.fetch(VERIFY_TOKEN_URL, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-      // リダイレクト先にトークンを送らない
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await host.fetch(
+      `${API_BASE_URL}/${owner}/tokens/verify`,
+      {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+        // リダイレクト先にトークンを送らない
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+    );
     status = response.status;
     body = await response.json();
   } catch {

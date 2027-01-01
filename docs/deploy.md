@@ -89,7 +89,7 @@ GitHub Actions から自動でデプロイするには、リポジトリの Acti
 
 条件は、[GitHub CLI](https://cli.github.com/)（`gh` 2.57 以降）にログイン済み（`gh auth login`）で、コマンドを実行したディレクトリの git リポジトリに GitHub の remote があること。登録先は自分のリポジトリかフォークになるよう、表示される名前を確かめる。
 
-「はい」と答えたら、[API トークンの画面](https://dash.cloudflare.com/profile/api-tokens)の「Create Token」→「Create Custom Token」で、次の権限を付けたトークンを作り、入力欄に貼り付ける。対象は、デプロイ先のアカウントと、カスタムドメインのゾーンだけにする。
+「はい」と答えたら、[API トークンの画面](https://dash.cloudflare.com/profile/api-tokens)の「Create Token」→「Create Custom Token」で、次の権限を付けたトークンを作り、入力欄に貼り付ける。対象は、デプロイ先のアカウントと、カスタムドメインのゾーンだけにする。アカウント所有のトークン（Account API tokens）も使える。
 
 | 種類 | 権限 | 必要な場合 |
 |---|---|---|
