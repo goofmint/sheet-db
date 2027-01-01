@@ -137,6 +137,12 @@ const DEFINITIONS = {
     env: "SHEETDB_GOOGLE_PROJECT_NUMBER",
     description: "Google Cloud のプロジェクト番号（--yes では必須）",
   },
+  githubActionsSecrets: {
+    flag: "github-actions-secrets",
+    env: "SHEETDB_GITHUB_ACTIONS_SECRETS",
+    description:
+      "自動デプロイ用の secrets を GitHub Actions に登録する: true / false（true なら登録済みでも登録し直す。--yes では登録しない）",
+  },
 } as const satisfies Record<string, AnswerOption>;
 
 export type AnswerId = keyof typeof DEFINITIONS;

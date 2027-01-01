@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { SecretName } from "@sheetdb/shared";
 import { z } from "zod";
+import { outputTail } from "../command-output.ts";
 import { databaseIdSchema, type SheetDbConfig } from "../config/schema.ts";
 import { buildSettingsSql } from "../config/settings-sql.ts";
 import { CliError } from "../errors.ts";
@@ -12,19 +13,13 @@ import type { Wrangler, WranglerResult } from "./runner.ts";
 /** 利用者に案内するときの wrangler の呼び出し方（リポジトリのルートで実行する）。 */
 export const WRANGLER_COMMAND = "pnpm --filter @sheetdb/server exec wrangler";
 
-const MAX_DETAIL_LINES = 20;
-
 /** 失敗した wrangler の出力の末尾を付けたエラーを作る。`secret` は伏せ字にする。 */
 function commandError(
   summary: string,
   { exitCode, stderr }: WranglerResult,
   secret?: string,
 ): CliError {
-  let detail = stripVTControlCharacters(stderr).trim();
-  if (secret) {
-    detail = detail.replaceAll(secret, "***");
-  }
-  detail = detail.split("\n").slice(-MAX_DETAIL_LINES).join("\n");
+  const detail = outputTail(stderr, secret);
   return new CliError(
     `${summary}（wrangler の終了コード ${exitCode}）${detail && `\n${detail}`}`,
   );

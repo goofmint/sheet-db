@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
-  hasAccountId,
+  findAccountId,
   rateLimitNamespaceId,
   readWranglerConfig,
   replaceDatabaseId,
@@ -96,14 +96,16 @@ describe("引用符付きのキー", () => {
   });
 });
 
-describe("hasAccountId", () => {
+describe("findAccountId", () => {
   it.each([
-    ['name = "a"\naccount_id = "x"\n[vars]\n', true],
-    ['"account_id" = "x"', true],
-    ['# account_id = "x"', false],
-    ['name = "a"\n[vars]\naccount_id = "x"', false],
+    ['name = "a"\naccount_id = "x"\n[vars]\n', "x"],
+    ['"account_id" = "x"', "x"],
+    ["account_id='y' # 本番", "y"],
+    ['account_id = ""', undefined],
+    ['# account_id = "x"', undefined],
+    ['name = "a"\n[vars]\naccount_id = "x"', undefined],
   ])("%j → %s", (toml, expected) => {
-    expect(hasAccountId(toml)).toBe(expected);
+    expect(findAccountId(toml)).toBe(expected);
   });
 });
 

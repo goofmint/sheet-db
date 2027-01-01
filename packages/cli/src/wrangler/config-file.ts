@@ -11,10 +11,10 @@ export async function readWranglerConfig(path: string): Promise<string> {
   }
 }
 
-/** 最初のテーブルより前（ルート）に `account_id` があるかを返す。 */
-export function hasAccountId(toml: string): boolean {
+/** 最初のテーブルより前（ルート）にある `account_id` の値を返す。 */
+export function findAccountId(toml: string): string | undefined {
   const [root = ""] = toml.split(/^\s*\[/m);
-  return /^\s*(["']?)account_id\1\s*=/m.test(root);
+  return /^\s*(["']?)account_id\1\s*=\s*(["'])([^"'\n]+)\2/m.exec(root)?.[3];
 }
 
 interface TableEntry {

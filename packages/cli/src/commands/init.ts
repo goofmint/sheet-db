@@ -56,6 +56,7 @@ export async function init(options: InitOptions): Promise<void> {
 
   await runSteps(options.steps ?? SETUP_STEPS, {
     interactive,
+    cwd: options.cwd,
     prompter,
     // ステップが Secret の値を書き込むため、呼び出し元のオブジェクトとは分ける
     answers: { ...answers },
