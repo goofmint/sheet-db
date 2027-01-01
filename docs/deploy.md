@@ -304,6 +304,8 @@ pnpm --filter @sheetdb/server exec wrangler tail my-app
 
 ## 9. 更新（再デプロイ）
 
+main への push で自動的に再デプロイするには、§12 の GitHub Actions を使う。手元で行う場合は次のとおり。
+
 ```bash
 git pull
 pnpm install --frozen-lockfile
@@ -429,3 +431,78 @@ Time Travel で、無料プランは 7 日、有料プランは 30 日以内の�
 - `sheetdb.config.json`。Secret は名前だけが入る。`google_api_key` はブラウザに公開される値だが、HTTP リファラーと API の制限を必ず設定しておく
 
 誤ってコミットしたら、履歴から消すだけで済ませず、必ずその鍵を無効にして新しい値に交換する。
+
+## 12. GitHub Actions で自動デプロイする
+
+`.github/workflows/deploy.yml` は、main への push のうち次のどれかが変わったものと、手動実行で動く。D1 のマイグレーションを適用してから、Worker をデプロイする。
+
+- `packages/server`（`wrangler.toml` を含む）、`packages/shared`、`pnpm-lock.yaml`
+- `sheetdb.config.json`
+- ワークフロー自身
+
+### 役割分担
+
+このワークフローは再デプロイ専用で、初回の構築は行わない。**先に `sheetdb init`（§2）で、デプロイと Google 連携を済ませておく。**
+
+| 作業 | 方法 |
+|---|---|
+| D1 の作成、初回の Secret の登録、Google 連携 | `sheetdb init` |
+| `settings` の変更 | `sheetdb init` の再実行（§3 の「設定値を変更する」）。`sheetdb.config.json` をコミットしても、`settings` は D1 に書き込まれない |
+| Secret の変更 | `wrangler secret put`（§9） |
+| マイグレーションとコードの反映 | このワークフロー |
+
+lint、型検査、テストは CI（`ci.yml`）が別に行う。デプロイは CI の完了を待たないため、プルリクエストで CI が通ったことを確かめてから main にマージする。
+
+### 手順
+
+1. `init` が更新した 2 つのファイルをコミットし、main に入れる。どちらにも秘匿情報は入らないが、公開リポジトリでは載せてよい内容かを確かめる（§11）。
+
+   ```bash
+   git add sheetdb.config.json packages/server/wrangler.toml
+   git commit -m "デプロイ先の設定を追加"
+   ```
+
+   ワークフローは、`sheetdb.config.json` から `workerName`、`customDomain`、`d1DatabaseId` を読む。`wrangler.toml` は書き換えず、コミットされた内容のまま使う。`d1DatabaseId` と `wrangler.toml` の `database_id` が違えば、何も変更せずに失敗する。`init` を再実行して値が変わったら、両方をコミットし直す。
+
+2. 次の「API トークンを作る」に従って、API トークンを作る。
+
+3. GitHub リポジトリの「Settings」→「Secrets and variables」→「Actions」→「Secrets」で、次の 2 つを登録する。ほかに登録する値は無い。
+
+   | 名前 | 値 |
+   |---|---|
+   | `CLOUDFLARE_API_TOKEN` | 手順 2 で作った API トークン |
+   | `CLOUDFLARE_ACCOUNT_ID` | デプロイ先のアカウント ID（`wrangler whoami` で確認できる） |
+
+4. 「Actions」→「Deploy」→「Run workflow」か、次のコマンドで実行する。選んだブランチの内容がデプロイされるため、通常は main を選ぶ。
+
+   ```bash
+   gh workflow run deploy.yml --ref main
+   ```
+
+5. 終わったら `https://<ホスト名>/health` を確認する（§2 の「デプロイ後」）。
+
+### API トークンを作る
+
+1. Cloudflare ダッシュボードの [Account API tokens](https://dash.cloudflare.com/?to=/:account/api-tokens) を開き、「Create Token」を選ぶ。
+2. テンプレート「Edit Cloudflare Workers」を選ぶ。
+3. テンプレートに無い権限を追加し、次の権限がそろうようにする。表に無いもの（Workers KV Storage、Workers R2 Storage など）は外してよい。
+
+   | 範囲 | 権限 | テンプレート | 用途 |
+   |---|---|---|---|
+   | Account | Workers Scripts: Edit | 含まれる | Worker のデプロイ |
+   | Account | Account Settings: Read | 含まれる | アカウントの確認 |
+   | Account | D1: Edit | **追加する** | マイグレーションの適用 |
+   | Zone | Workers Routes: Edit | 含まれる | カスタムドメインを使う場合だけ |
+   | Zone | DNS: Edit | **追加する** | カスタムドメインを使う場合だけ |
+
+   画面によっては、Edit が Write と表示される。
+
+4. 対象を、デプロイ先のアカウントと、使うドメインのゾーンだけに絞って作成する。トークンは一度しか表示されない。
+
+### 動作の詳細
+
+- `sheetdb.config.json` が無いか、Secret が 2 つとも未登録なら、その旨を通知し、何もせずに成功で終わる。Secret が片方だけのときは、足りない名前を表示して失敗する。
+- D1 を変更する前に `wrangler whoami` でトークンを確かめ、使えなければ失敗する。このとき確かめるのはトークンが有効かどうかだけで、権限の不足は後の手順で失敗して分かる。
+- カスタムドメインに既存の DNS レコードや他の Worker の割り当てがあると、**確認なしで置き換えられる**（§4）。
+- 実行は 1 つずつ順に行われる。待っている間に新しい実行が加わると、待っていた古いほうは取り消される。手元での `init` や `wrangler deploy` とは順番が調整されないため、同時に実行しない。
+- フォークで使うには、フォーク側の「Actions」タブでワークフローを有効にし、Secret もフォークに登録する。

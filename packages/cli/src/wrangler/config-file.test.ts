@@ -5,6 +5,7 @@ import { DATABASE_ID } from "../../test/fake-wrangler.ts";
 import { tempDir } from "../../test/temp-dir.ts";
 import {
   hasAccountId,
+  readDatabaseId,
   rateLimitNamespaceId,
   readWranglerConfig,
   replaceDatabaseId,
@@ -96,6 +97,24 @@ describe("引用符付きのキー", () => {
   });
 });
 
+describe("readDatabaseId", () => {
+  it.each(['"', "'"])("%s で囲まれた DB の database_id を返す", (q) => {
+    const toml = [
+      "[[d1_databases]]",
+      'binding = "OTHER"',
+      `database_id = "${ZERO}"`,
+      "[[d1_databases]]",
+      'binding = "DB"',
+      `database_id=${q}${DATABASE_ID}${q} # comment`,
+    ].join("\r\n");
+    expect(readDatabaseId(toml)).toBe(DATABASE_ID);
+  });
+
+  it("D1 の設定が無ければ undefined を返す", () => {
+    expect(readDatabaseId("")).toBeUndefined();
+  });
+});
+
 describe("hasAccountId", () => {
   it.each([
     ['name = "a"\naccount_id = "x"\n[vars]\n', true],
@@ -140,10 +159,12 @@ describe("updateWranglerConfig", () => {
     );
     const path = join(await tempDir(), "wrangler.toml");
     await writeFile(path, original);
-    await updateWranglerConfig(path, options);
+    // init 済みの wrangler.toml とも値が重ならない Worker 名にする
+    const workerName = "config-file-test";
+    await updateWranglerConfig(path, { ...options, workerName });
     const updated = await readFile(path, "utf8");
     expect(updated).toContain(
-      `name = "RATE_LIMITER"\nnamespace_id = "${rateLimitNamespaceId("my-app")}"\n`,
+      `name = "RATE_LIMITER"\nnamespace_id = "${rateLimitNamespaceId(workerName)}"\n`,
     );
     const changed = updated
       .split("\n")

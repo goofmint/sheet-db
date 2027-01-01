@@ -38,16 +38,18 @@ const RATE_LIMIT_NAMESPACE: TableEntry = {
   key: "namespace_id",
 };
 
+/** 1 行の単純な文字列の値。 */
+const STRING_VALUE = /=\s*(?:"([^"]*)"|'([^']*)')(?=\s*(?:#[^\n]*)?$)/;
+
 /**
- * `[[table]]` のうち `match` に一致する要素の `key` の値だけを置き換える。
- * コメントや書式は変えない。一致する要素が無ければ `undefined` を返し、
- * `key` が無いか、値が 1 行の単純な文字列でなければ `CliError` を投げる。
+ * `[[table]]` のうち `match` に一致する要素の `key` の行番号を返す。
+ * 一致する要素が無ければ `undefined` を返し、`key` が無いか、
+ * 値が 1 行の単純な文字列でなければ `CliError` を投げる。
  */
-function replaceEntry(
-  toml: string,
+function findEntry(
+  lines: readonly string[],
   { table, match: [matchKey, matchValue], key }: TableEntry,
-  replacement: string,
-): string | undefined {
+): number | undefined {
   // TOML のキーは引用符で囲んでもよい
   const quoted = (name: string) => `["']?${name}["']?`;
   const header = new RegExp(`^\\s*\\[\\[\\s*${quoted(table)}\\s*\\]\\]`);
@@ -55,9 +57,7 @@ function replaceEntry(
     `^\\s*${quoted(matchKey)}\\s*=\\s*["']${matchValue}["']`,
   );
   const target = new RegExp(`^\\s*${quoted(key)}\\s*=`);
-  const value = /=\s*(?:"[^"]*"|'[^']*')(?=\s*(?:#[^\n]*)?$)/;
 
-  const lines = toml.split("\n");
   let start = -1;
   for (let index = 0; index <= lines.length; index++) {
     const line = lines[index];
@@ -68,19 +68,46 @@ function replaceEntry(
       const block = lines.slice(start, index);
       if (block.some((entry) => selector.test(entry))) {
         const offset = block.findIndex((entry) => target.test(entry));
-        const current = block[offset] ?? "";
-        if (!value.test(current)) {
+        if (!STRING_VALUE.test(block[offset] ?? "")) {
           throw new CliError(
-            `wrangler.toml の [[${table}]] の ${key} を書き換えられません。${key} = "..." の形で 1 行に書いてください。`,
+            `wrangler.toml の [[${table}]] の ${key} を読み取れません。${key} = "..." の形で 1 行に書いてください。`,
           );
         }
-        lines[start + offset] = current.replace(value, `= "${replacement}"`);
-        return lines.join("\n");
+        return start + offset;
       }
     }
     start = header.test(line ?? "") ? index : -1;
   }
   return undefined;
+}
+
+/** `entry` の値だけを置き換える。コメントや書式は変えない。無ければ `undefined` を返す。 */
+function replaceEntry(
+  toml: string,
+  entry: TableEntry,
+  replacement: string,
+): string | undefined {
+  const lines = toml.split("\n");
+  const index = findEntry(lines, entry);
+  if (index === undefined) {
+    return undefined;
+  }
+  lines[index] = (lines[index] ?? "").replace(
+    STRING_VALUE,
+    `= "${replacement}"`,
+  );
+  return lines.join("\n");
+}
+
+/** `binding = "DB"` の D1 の `database_id` を読む。D1 の設定が無ければ `undefined` を返す。 */
+export function readDatabaseId(toml: string): string | undefined {
+  const lines = toml.split("\n");
+  const index = findEntry(lines, DATABASE_ID);
+  if (index === undefined) {
+    return undefined;
+  }
+  const value = STRING_VALUE.exec(lines[index] ?? "");
+  return value?.[1] ?? value?.[2];
 }
 
 /** `binding = "DB"` の D1 の `database_id` を置き換える。 */
