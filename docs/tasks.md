@@ -115,6 +115,7 @@
 - [x] T8-3 `/functions/*` / `/jobs/*` / `/push` / `/installations` に未対応エラーを返す
 - [x] T8-4 Hono OpenAPI による API ドキュメントを生成し、`/docs` で参照できるようにする
 - [x] T8-5 Parse JavaScript SDK を接続した E2E テスト（サインアップ → オブジェクト作成 → クエリ → ファイル → ACL 拒否 → 削除）を作成する
+- [x] T8-6 Parse JavaScript SDK が実際に呼ぶ経路との互換性を補う（末尾の `/`、`/health`、`/aggregate`、`/classes/_Installation` など）
 
 ## フェーズ 9: セットアップ
 
@@ -145,7 +146,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 
 ## フェーズ 11（第 2 フェーズ候補）
 
-初期リリースには含めない（要件 §9、設計 §10）。論点と完了条件は各 Issue に記載する。
+初期リリースには含めない（要件 §9、設計 §11）。論点と完了条件は各 Issue に記載する。
 
 - [ ] Cloud Code 相当（保存・削除のフックと Cloud Functions）: [#190](https://github.com/goofmint/sheet-db/issues/190)
 - [ ] LiveQuery 相当（Durable Objects + WebSocket）: [#191](https://github.com/goofmint/sheet-db/issues/191)

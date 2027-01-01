@@ -106,6 +106,14 @@ describe("GET /schemas", () => {
     });
   });
 
+  it("SDK の Parse.Schema.all() が呼ぶ、末尾に / の付いたパスでも同じ結果を返す", async () => {
+    expect(await send("/schemas/")).toEqual(await send("/schemas"));
+    expect(await send("/schemas/", {})).toMatchObject({
+      status: 403,
+      body: { code: 119 },
+    });
+  });
+
   it("スプレッドシートが未設定なら、詳細を出さずに内部エラーにする", async () => {
     await db.delete(configs);
     expect(await send("/schemas")).toEqual({
