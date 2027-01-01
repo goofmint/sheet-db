@@ -61,6 +61,7 @@
 - [x] T3-8 原子操作 `Increment` / `Add` / `AddUnique` / `Remove` / `Delete` を実装する（設計 §4.4）
 - [x] T3-9 `DELETE /classes/:className/:objectId`（行の空欄化）を実装する。削除済み・存在しないオブジェクトへの DELETE は 101 を返す
 - [x] T3-10 `/classes/_User` / `/classes/_Role` を `/users` / `/roles` の処理へルーティングし、`_` 始まりのその他クラス名は 103 を返す
+- [x] T3-13 表記だけが違うクラス名への保存が 103 を返すことを保証する（設計 §2.1）
 
 ## フェーズ 4: ACL
 

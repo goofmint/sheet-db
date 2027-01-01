@@ -27,7 +27,11 @@ function trimmed(cells: CellValue[][]): CellValue[][] {
   return rows.slice(0, rows.findLastIndex((row) => row.length > 0) + 1);
 }
 
-/** 書き込みをグリッドの大きさまで検査しながら反映する、メモリ上のスプレッドシート。 */
+/**
+ * 書き込みをグリッドの大きさまで検査しながら反映する、メモリ上のスプレッドシート。
+ * シート名は大文字小文字を区別する。区別しない実際の API との違いは、`createSheetsClient` が
+ * `getSheetValues` で吸収する。
+ */
 export function fakeClient(sheets: Record<string, FakeSheet> = {}) {
   const store = new Map(Object.entries(sheets));
   const get = (name: string) => {

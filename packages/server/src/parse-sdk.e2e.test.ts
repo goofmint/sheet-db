@@ -150,6 +150,16 @@ describe("Parse JavaScript SDK", () => {
       expect(saved.get("tags")).toEqual(["x", "y"]);
     });
 
+    it("大文字小文字だけが違うクラスには保存できず、元のクラスも読めない", async () => {
+      await create("Todo", { title: "a" });
+
+      await expect(create("todo", { title: "b" })).rejects.toMatchObject({
+        code: Parse.Error.INVALID_CLASS_NAME,
+      });
+      expect(await new Parse.Query("todo").find()).toEqual([]);
+      expect(titles(await new Parse.Query("Todo").find())).toEqual(["a"]);
+    });
+
     it("saveAll と destroyAll は、バッチでまとめて処理する", async () => {
       const todos = ["a", "b"].map(
         (title) => new Parse.Object("Todo", { title }),

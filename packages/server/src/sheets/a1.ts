@@ -40,6 +40,13 @@ export function quoteSheetName(sheetName: string): string {
   return `'${sheetName.replaceAll("'", "''")}'`;
 }
 
+/** A1 表記の範囲からシート名を取り出す。囲みと二重の `'` は元に戻す。シート名が無ければ undefined。 */
+export function sheetNameOfRange(range: string): string | undefined {
+  const quoted = /^'((?:[^']|'')*)'(?:!|$)/.exec(range)?.[1];
+  if (quoted !== undefined) return quoted.replaceAll("''", "'");
+  return /^([^'!]+)!/.exec(range)?.[1];
+}
+
 /** 数字を含む名前はセル番地（`A1`、`R1C1`）と紛れうるため、英字と `_` だけの名前以外は囲む。 */
 function sheetPrefix(sheetName: string): string {
   return /^[A-Za-z_]+$/.test(sheetName) ? sheetName : quoteSheetName(sheetName);
