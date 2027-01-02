@@ -346,11 +346,11 @@ pnpm --filter @sheetdb/server exec wrangler tail my-app
     "SELECT datetime(ts / 1000, 'unixepoch') AS time, level, event, request_id, fields FROM logs ORDER BY ts DESC LIMIT 50"
   ```
 
-保持期間は設定 `log_retention_days`（既定 7 日、1〜90）で、SQL で変える（§3 の「設定値を変更する」）。古いログを削除するのは Cron Trigger（§5）なので、有効にしていなければ次のように手動で削除する。保持日数は設定から読み、未設定なら 7 日とする。
+保持期間は設定 `log_retention_days`（既定 7 日、1〜90）で、SQL で変える（§3 の「設定値を変更する」）。古いログを削除するのは Cron Trigger（§5）なので、有効にしていなければ次のように手動で削除する。`<日数>` は、残す日数（`log_retention_days` と同じ値。変えていなければ 7）に置き換える。
 
 ```bash
 pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
-  "DELETE FROM logs WHERE ts < (unixepoch() - coalesce(nullif((SELECT CAST(value AS INTEGER) FROM configs WHERE key = 'log_retention_days'), 0), 7) * 86400) * 1000"
+  "DELETE FROM logs WHERE ts < (unixepoch() - <日数> * 86400) * 1000"
 ```
 
 ログは 1 件ごとに D1 の書き込みと容量を使う。多い場合は、設定 `log_level` を `warn` か `error` にする。
