@@ -198,7 +198,7 @@ export class SheetWriter extends DurableObject<Bindings> {
       const waitUntil = (promise: Promise<unknown>) => {
         this.ctx.waitUntil(promise);
       };
-      return withStoredLogs(logContext, { d1: this.env.DB, waitUntil }, task);
+      return withStoredLogs(logContext, { env: this.env, waitUntil }, task);
     })();
     for (const key of keys) this.#tails.set(key, current);
     try {

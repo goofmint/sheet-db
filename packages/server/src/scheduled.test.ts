@@ -20,6 +20,7 @@ import {
 } from "./db/schema.ts";
 import { createEmailToken } from "./email/index.ts";
 import type { Bindings } from "./env.ts";
+import { resetLogSettings } from "./log/settings.ts";
 import worker from "./index.ts";
 import { logsOf } from "../test/logs.ts";
 
@@ -74,6 +75,7 @@ const remainingUsers = async () => ({
 });
 
 beforeEach(async () => {
+  resetLogSettings();
   for (const table of [
     cacheRows,
     cacheSheets,
@@ -107,6 +109,7 @@ describe("scheduled", () => {
     expect(await storedEvents()).toEqual(["recent"]);
 
     await setConfig(db, env, "log_retention_days", 1);
+    resetLogSettings();
     await runScheduled();
     expect(await storedEvents()).toEqual([]);
   });

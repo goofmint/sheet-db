@@ -149,6 +149,7 @@ Web 画面（Worker 側 `/setup`、設計 §8.2）:
 - [x] T10-6 GitHub Actions から Cloudflare Workers へ自動デプロイする（`.github/workflows/deploy.yml`、手順は `docs/deploy.md` §12）
 - [x] T10-7 ログを D1 に保存し、`GET /scriptlog`（マスターキー）で読めるようにする（設計 §10.5）
 - [x] T10-8 CLI を npm パッケージ `sheetdb` として GitHub Release から自動公開する（`.github/workflows/publish.yml`、手順は `docs/deploy.md` §13）
+- [x] T10-9 Cron Trigger が無くてもログの保持期間が守られるよう、書き込み時に古いログを削除する（設計 §10.5）
 
 ## フェーズ 11（第 2 フェーズ候補）
 

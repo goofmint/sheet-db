@@ -11,7 +11,12 @@ import { GoogleAuthError } from "../google/index.ts";
 import { SheetsApiError } from "../sheets/errors.ts";
 import { StorageError } from "../storage/errors.ts";
 import { log, logError, withLogContext } from "./index.ts";
-import { LOG_LEVEL_TTL_MS, loadLogLevel, resetLogLevel } from "./level.ts";
+import {
+  LOG_SETTINGS_TTL_MS,
+  loadLogLevel,
+  loadLogRetentionDays,
+  resetLogSettings,
+} from "./settings.ts";
 import { maskSensitive } from "./mask.ts";
 
 const out = vi.spyOn(console, "log");
@@ -199,19 +204,19 @@ describe("logError", () => {
   });
 });
 
-describe("loadLogLevel", () => {
+describe("loadLogLevel / loadLogRetentionDays", () => {
   const db = createDb(env.DB);
   beforeEach(async () => {
-    resetLogLevel();
+    resetLogSettings();
     await db.delete(configs);
   });
   afterEach(() => {
-    resetLogLevel();
+    resetLogSettings();
   });
 
   it("設定が無ければ info、あればその値を返す", async () => {
     expect(await loadLogLevel(env)).toBe("info");
-    resetLogLevel();
+    resetLogSettings();
     await setConfig(db, env, "log_level", "debug");
     expect(await loadLogLevel(env)).toBe("debug");
   });
@@ -220,8 +225,8 @@ describe("loadLogLevel", () => {
     await loadLogLevel(env, 0);
     await setConfig(db, env, "log_level", "error");
 
-    expect(await loadLogLevel(env, LOG_LEVEL_TTL_MS - 1)).toBe("info");
-    expect(await loadLogLevel(env, LOG_LEVEL_TTL_MS)).toBe("error");
+    expect(await loadLogLevel(env, LOG_SETTINGS_TTL_MS - 1)).toBe("info");
+    expect(await loadLogLevel(env, LOG_SETTINGS_TTL_MS)).toBe("error");
   });
 
   it("値が不正な場合と、D1 を読めない場合は info とする", async () => {
@@ -230,12 +235,38 @@ describe("loadLogLevel", () => {
       .values({ key: "log_level", value: "loud", createdAt: 0, updatedAt: 0 });
     expect(await loadLogLevel(env)).toBe("info");
 
-    resetLogLevel();
+    resetLogSettings();
     const broken = {
       prepare: () => {
         throw new Error("down");
       },
     } as unknown as D1Database;
     expect(await loadLogLevel({ DB: broken })).toBe("info");
+  });
+  it("保持期間も同じ時間だけ使い回す", async () => {
+    expect(await loadLogRetentionDays(env, 0)).toBe(7);
+    await setConfig(db, env, "log_retention_days", 30);
+
+    const ttl = LOG_SETTINGS_TTL_MS;
+    expect(await loadLogRetentionDays(env, ttl - 1)).toBe(7);
+    expect(await loadLogRetentionDays(env, ttl)).toBe(30);
+  });
+
+  it("保持期間の値が不正なら、使い回す間も例外にする", async () => {
+    await db.insert(configs).values({
+      key: "log_retention_days",
+      value: "0",
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    await expect(loadLogRetentionDays(env, 0)).rejects.toThrow(
+      "log_retention_days",
+    );
+    await setConfig(db, env, "log_retention_days", 30);
+
+    await expect(loadLogRetentionDays(env, 1)).rejects.toThrow(
+      "log_retention_days",
+    );
+    expect(await loadLogLevel(env, 1)).toBe("info");
   });
 });

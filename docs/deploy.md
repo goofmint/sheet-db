@@ -264,7 +264,7 @@ DNS レコードと証明書は、デプロイ時に Cloudflare が作成する�
 
 ## 5. Cron Trigger（任意）
 
-有効にすると、期限が近いキャッシュを先に更新し、期限切れのセッションとメールトークン、保持期間を過ぎたログを削除する（設計 §5.2）。既定では無効で、無効でも API は正しく動く。ただし、ログは D1 にたまり続けるため、ときどき手動で削除する（§8）。
+有効にすると、期限が近いキャッシュを先に更新し、期限切れのセッションとメールトークン、保持期間を過ぎたログを削除する（設計 §5.2）。既定では無効で、無効でも API は正しく動く。保持期間を過ぎたログは、Cron が無効でもログの保存に合わせて削除される（§8）。
 
 有効にするには、`packages/server/wrangler.toml` の末尾にある次の 2 行のコメントを外してデプロイする。反映まで最長 15 分かかる。
 
@@ -346,7 +346,9 @@ pnpm --filter @sheetdb/server exec wrangler tail my-app
     "SELECT datetime(ts / 1000, 'unixepoch') AS time, level, event, request_id, fields FROM logs ORDER BY ts DESC LIMIT 50"
   ```
 
-保持期間は設定 `log_retention_days`（既定 7 日、1〜90）で、SQL で変える（§3 の「設定値を変更する」）。古いログを削除するのは Cron Trigger（§5）なので、有効にしていなければ次のように手動で削除する。`<日数>` は、残す日数（`log_retention_days` と同じ値。変えていなければ 7）に置き換える。
+保持期間は設定 `log_retention_days`（既定 7 日、1〜90）で、SQL で変える（§3 の「設定値を変更する」）。保持期間を過ぎたログは、新しいログを保存するときに自動で削除される（設計 §10.5）。Cron Trigger（§5）は要らない。
+
+自動の削除は、Worker のインスタンスごとに 60 分に 1 回、1000 行までなので、古いログが多いと消し終わるまで時間がかかる。Cron Trigger を有効にすると、実行のたびに 1000 行まで追加で削除する。すぐに消すには、次のコマンドを実行する。`<日数>` は、残す日数（`log_retention_days` と同じ値。変えていなければ 7）に置き換える。
 
 ```bash
 pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
