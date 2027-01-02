@@ -113,7 +113,7 @@ export interface LogQuery {
   limit: number;
 }
 
-/** 保存したログを日時の順に返す。同じ日時のログは保存した順とする。 */
+/** 保存したログを日時の順に返す。同じ日時なら保存した順とし、`desc` ではどちらも逆にする。 */
 export function listLogs(
   db: Db,
   { levels, from, until, order, limit }: LogQuery,

@@ -1587,7 +1587,7 @@ CREATE INDEX logs_level_ts ON logs (level, ts);
 | `order` | `desc` | 日時の順。`desc`（新しい順）/ `asc` |
 
 - 値が不正なら 107（400）とする。`size` の超過も切り詰めずに 107 とする。表に無いクエリは無視する。`from` が `until` より後なら空の配列を返す。
-- 応答は配列で、各要素は `{"timestamp": <ISO 8601>, "level", "message": <イベント名>, "requestId"?, ...fields}` とする。同じ日時のログは保存した順に並べる。
+- 応答は配列で、各要素は `{"timestamp": <ISO 8601>, "level", "message": <イベント名>, "requestId"?, ...fields}` とする。同じ日時のログも `order` に従い、`desc` では後に保存したものを先に返す。
 - `message` はイベント名に使うため、`fields` の `message`（例外のメッセージ、§10.1）は `errorMessage` として返す。
 
 ## 11. 今後の拡張候補
