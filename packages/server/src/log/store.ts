@@ -4,15 +4,37 @@ import { createDb, type Db } from "../db/index.ts";
 import { logs } from "../db/schema.ts";
 import { type LogContext, type LogEntry, withLogContext } from "./context.ts";
 import { describeError } from "./describe-error.ts";
+import { loadLogRetentionDays, type LogEnv } from "./settings.ts";
 
 /** D1 のバインド変数は 1 文あたり 100 個まで。1 行に 5 個使う。 */
 const ROWS_PER_INSERT = 20;
 const DAY_MS = 86_400_000;
+/** 1 回に削除する行数の上限。D1 の 1 回の書き込みが大きくなりすぎないようにする。 */
+export const PURGE_MAX_ROWS = 1000;
+/** ログの保存に合わせた削除の、isolate ごとの間隔（ミリ秒）。 */
+export const PURGE_INTERVAL_MS = 3_600_000;
 
 /** ログの保存に使う、処理ごとの環境。 */
 export interface LogStoreTarget {
-  d1: D1Database;
+  env: LogEnv;
   waitUntil: (promise: Promise<unknown>) => void;
+}
+
+/** 保存先の失敗を記録する。ロガーを通すと、その保存がまた失敗して繰り返す。 */
+function reportFailure(
+  event: "log_write_failed" | "log_purge_failed",
+  error: unknown,
+  fields: Record<string, unknown> = {},
+): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event,
+      ts: new Date().toISOString(),
+      ...describeError(error),
+      ...fields,
+    }),
+  );
 }
 
 /** まとめて保存する。失敗しても例外は投げず、ログを失うだけにする。 */
@@ -30,17 +52,45 @@ async function writeLogs(
     }
     await db.batch([insert(0), ...rest]);
   } catch (error) {
-    // ロガーを通すと、失敗したログの保存がまた失敗して繰り返す
-    console.error(
-      JSON.stringify({
-        level: "error",
-        event: "log_write_failed",
-        ts: new Date().toISOString(),
-        errorName: describeError(error).errorName,
-        count: entries.length,
-      }),
-    );
+    reportFailure("log_write_failed", error, { count: entries.length });
   }
+}
+
+/** この isolate で最後に削除を始めた日時（Unix ミリ秒）。 */
+let lastPurgedAt: number | undefined;
+
+/**
+ * 設定 `log_retention_days` より古いログを削除する。失敗しても次の間隔まで
+ * 繰り返さないよう、日時は始める前に記録する。
+ */
+export async function purgeStoredLogs(
+  env: LogEnv,
+  now: number = Date.now(),
+): Promise<void> {
+  lastPurgedAt = now;
+  await purgeOldLogs(
+    createDb(env.DB),
+    await loadLogRetentionDays(env, now),
+    now,
+  );
+}
+
+/** 前回の削除から間隔が空いていれば削除する。失敗しても例外は投げない。 */
+async function purgeIfDue(env: LogEnv): Promise<void> {
+  const now = Date.now();
+  if (lastPurgedAt !== undefined && now - lastPurgedAt < PURGE_INTERVAL_MS) {
+    return;
+  }
+  try {
+    await purgeStoredLogs(env, now);
+  } catch (error) {
+    reportFailure("log_purge_failed", error);
+  }
+}
+
+/** 最後に削除した日時を忘れる。テスト専用。 */
+export function resetLogPurge(): void {
+  lastPurgedAt = undefined;
 }
 
 /** 1 つの処理で出たログをため、処理が終わってから `waitUntil` で保存する。 */
@@ -76,7 +126,9 @@ class LogBuffer {
     while (this.#entries.length > 0) {
       const entries = this.#entries;
       this.#entries = [];
-      await writeLogs(this.#target.d1, entries);
+      await writeLogs(this.#target.env.DB, entries);
+      // 容量の不足で保存できないときも空きを作れるよう、保存の成否によらず行う
+      await purgeIfDue(this.#target.env);
     }
     this.#writing = false;
   }
@@ -133,14 +185,21 @@ export function listLogs(
     .limit(limit);
 }
 
-/** 保持期間（日）を過ぎたログを削除し、削除した件数を返す。 */
+/**
+ * 保持期間（日）を過ぎたログを、古い順に `PURGE_MAX_ROWS` 行まで削除し、削除した件数を
+ * 返す。残りは次の呼び出しで削除する。
+ */
 export async function purgeOldLogs(
   db: Db,
   retentionDays: number,
   now: number = Date.now(),
 ): Promise<number> {
-  const { meta } = await db
-    .delete(logs)
-    .where(lt(logs.ts, now - retentionDays * DAY_MS));
+  const expired = db
+    .select({ id: logs.id })
+    .from(logs)
+    .where(lt(logs.ts, now - retentionDays * DAY_MS))
+    .orderBy(asc(logs.ts))
+    .limit(PURGE_MAX_ROWS);
+  const { meta } = await db.delete(logs).where(inArray(logs.id, expired));
   return meta.changes;
 }

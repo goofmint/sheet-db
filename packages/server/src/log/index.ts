@@ -8,7 +8,7 @@ export {
   type LogContext,
   withLogContext,
 } from "./context.ts";
-export { loadLogLevel } from "./level.ts";
+export { loadLogLevel } from "./settings.ts";
 export { withStoredLogs } from "./store.ts";
 
 /** ログのイベント名。追加したら設計 §10.2 の一覧にも載せる。 */

@@ -8,6 +8,7 @@ import { createApp } from "../app.ts";
 import { createDb } from "../db/index.ts";
 import { logs } from "../db/schema.ts";
 import type { Bindings } from "../env.ts";
+import { resetLogPurge } from "../log/store.ts";
 import { createParseApi } from "../parse-api.ts";
 
 const APP_ID = "dummy-app-id";
@@ -198,4 +199,32 @@ it("ログを D1 に保存できなくても、API の応答は変わらない",
     "log_write_failed",
   ]);
   expect(await read()).toEqual([]);
+});
+
+it("古いログを削除できなくても、API の応答とログの保存は変わらない", async () => {
+  const error = vi.spyOn(console, "error").mockReturnValue();
+  const expected = await (await request("/fail")).json();
+  error.mockClear();
+  await db.delete(logs);
+  resetLogPurge();
+
+  const broken = {
+    prepare: (query: string) => {
+      if (/^delete/i.test(query)) throw new Error("down");
+      return env.DB.prepare(query);
+    },
+    batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+  } as unknown as D1Database;
+  const res = await request("/fail", {}, { ...env, DB: broken });
+
+  expect(res.status).toBe(500);
+  expect(await res.json()).toEqual(expected);
+  const lines = error.mock.calls.map(
+    ([line]) => JSON.parse(String(line)) as { event: string },
+  );
+  expect(lines.map(({ event }) => event)).toEqual([
+    "internal_error",
+    "log_purge_failed",
+  ]);
+  expect(await read()).toMatchObject([{ message: "internal_error" }]);
 });

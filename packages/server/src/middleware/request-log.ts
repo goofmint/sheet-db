@@ -22,7 +22,7 @@ export const requestLog = createMiddleware<AppEnv>(async (c, next) => {
   const level = await loadLogLevel(c.env);
   const executionCtx = executionContextOf(c);
   const target = executionCtx && {
-    d1: c.env.DB,
+    env: c.env,
     waitUntil: (promise: Promise<unknown>) => {
       executionCtx.waitUntil(promise);
     },

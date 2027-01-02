@@ -6,7 +6,7 @@ import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
 import { configs } from "../db/schema.ts";
 import { log } from "../log/index.ts";
-import { resetLogLevel } from "../log/level.ts";
+import { resetLogSettings } from "../log/settings.ts";
 import { createParseApi } from "../parse-api.ts";
 
 const APP_ID = "dummy-app-id";
@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(async () => {
   out.mockReset();
   error.mockReset();
-  resetLogLevel();
+  resetLogSettings();
   await createDb(env.DB).delete(configs);
 });
 
@@ -81,7 +81,7 @@ it("設定 log_level より低いログを出さない", async () => {
   await get("/parse/info");
   expect(logsOf(out)).toHaveLength(1);
 
-  resetLogLevel();
+  resetLogSettings();
   await setConfig(createDb(env.DB), env, "log_level", "warn");
   await get("/parse/info");
   expect(logsOf(out)).toHaveLength(1);
