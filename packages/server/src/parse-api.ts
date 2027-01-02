@@ -1,5 +1,4 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
-import type { Context, ExecutionContext } from "hono";
 import { getPath } from "hono/utils/url";
 import type { AppEnv } from "./env.ts";
 import {
@@ -25,7 +24,9 @@ import { emailPages } from "./routes/email-pages.ts";
 import { email } from "./routes/email.ts";
 import { files } from "./routes/files.ts";
 import { schemas } from "./routes/schemas.ts";
+import { scriptlog } from "./routes/scriptlog.ts";
 import { users } from "./routes/users.ts";
+import { executionContextOf } from "./utils/execution-context.ts";
 
 /** Parse 互換 API の既定のベースパス（設計 §4.1）。 */
 export const DEFAULT_PARSE_BASE_PATH = "/parse";
@@ -100,18 +101,8 @@ export function createParseApi() {
     ),
   );
   api.route("/", cache);
+  api.route("/", scriptlog);
   return api;
-}
-
-/** Workers 以外（テストなど）では実行コンテキストが無く、参照すると例外になる。 */
-function executionContextOf<E extends AppEnv>(
-  c: Context<E>,
-): ExecutionContext | undefined {
-  try {
-    return c.executionCtx;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

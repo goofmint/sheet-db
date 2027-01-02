@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { RESERVED_COLUMNS } from "@sheetdb/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type FakeSheet,
@@ -14,7 +15,7 @@ import {
 } from "../cache/index.ts";
 import { setConfig } from "../config/index.ts";
 import { createDb } from "../db/index.ts";
-import { configs } from "../db/schema.ts";
+import { configs, logs } from "../db/schema.ts";
 import { isValidObjectId } from "../parse/index.ts";
 import { SheetsApiError } from "../sheets/index.ts";
 import type { CellValue } from "../sheets/values.ts";
@@ -761,6 +762,16 @@ it("内部エラーの原因を、呼び出し元の要求 ID を付けてログ
       message: expect.any(String) as string,
     },
   ]);
+  // 保存は応答を待たせないため、少し遅れる
+  await vi.waitFor(async () => {
+    const rows = await createDb(env.DB)
+      .select()
+      .from(logs)
+      .where(eq(logs.requestId, "req-1"));
+    expect(rows).toMatchObject([
+      { event: "sheets_api_error", fields: { sheetName: "Posts" } },
+    ]);
+  });
 });
 
 describe("設定", () => {

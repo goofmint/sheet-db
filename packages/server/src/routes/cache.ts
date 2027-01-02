@@ -1,5 +1,4 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import type { MiddlewareHandler } from "hono";
 import {
   cacheContextFromHono,
   invalidateSheetCache,
@@ -8,7 +7,7 @@ import {
 } from "../cache/index.ts";
 import { createDb } from "../db/index.ts";
 import { errorResponse, handleValidation } from "../errors/index.ts";
-import { MASTER_KEY_SECURITY, requireMaster } from "../middleware/master.ts";
+import { MASTER_KEY_SECURITY, masterOnly } from "../middleware/master.ts";
 import type { ParseEnv } from "../middleware/parse.ts";
 import { assertSheetName } from "../sheets/index.ts";
 
@@ -110,11 +109,6 @@ export const cache = new OpenAPIHono<ParseEnv>({
   defaultHook: handleValidation,
 });
 
-// 入力の検証より先に拒否する
-const masterOnly: MiddlewareHandler<ParseEnv> = async (c, next) => {
-  requireMaster(c);
-  await next();
-};
 cache.use("/_sheetdb/cache/*", masterOnly);
 
 cache.openapi(invalidateRoute, async (c) => {

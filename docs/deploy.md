@@ -264,7 +264,7 @@ DNS レコードと証明書は、デプロイ時に Cloudflare が作成する�
 
 ## 5. Cron Trigger（任意）
 
-有効にすると、期限が近いキャッシュを先に更新し、期限切れのセッションとメールトークンを削除する（設計 §5.2）。既定では無効で、無効でも API は正しく動く。
+有効にすると、期限が近いキャッシュを先に更新し、期限切れのセッションとメールトークン、保持期間を過ぎたログを削除する（設計 §5.2）。既定では無効で、無効でも API は正しく動く。ただし、ログは D1 にたまり続けるため、ときどき手動で削除する（§8）。
 
 有効にするには、`packages/server/wrangler.toml` の末尾にある次の 2 行のコメントを外してデプロイする。反映まで最長 15 分かかる。
 
@@ -329,7 +329,31 @@ Workers の無料プランでは、アカウントで検証済みの宛先にし
 pnpm --filter @sheetdb/server exec wrangler tail my-app
 ```
 
-保存して後から検索するには、`packages/server/wrangler.toml` の `[observability]` のコメントを外してデプロイする。`redact_query_string = true` は外さない。Google OAuth の認可コードなどが URL のクエリに含まれるため。ログの量が無料枠を超えると課金されることがある。多い場合は `head_sampling_rate` を下げる。
+同じ内容が D1 の `logs` テーブルに保存される（設計 §10.5）。Workers Logs は使わない（以前に `wrangler.toml` の `[observability]` を有効にした場合は、`enabled = false` にしてデプロイする）。後から読む方法は 2 つある。
+
+- **API**: マスターキーを付けて `GET /scriptlog` を呼ぶ。`level=error` は `warn` と `error` だけを返す。`size`、`from`、`until`、`order` でも絞れる。マスターキーは入力欄に貼り付け、コマンドの履歴に残さない。
+
+  ```bash
+  read -rs MASTER_KEY
+  curl -s -H "X-Parse-Application-Id: <Application ID>" -H @- \
+    "https://api.example.com/parse/scriptlog?level=error&size=50" <<< "X-Parse-Master-Key: $MASTER_KEY"
+  ```
+
+- **SQL**: D1 を直接読む。特定の要求のログは、応答の `X-Request-Id` ヘッダーの値を `request_id` に指定して探す。
+
+  ```bash
+  pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
+    "SELECT datetime(ts / 1000, 'unixepoch') AS time, level, event, request_id, fields FROM logs ORDER BY ts DESC LIMIT 50"
+  ```
+
+保持期間は設定 `log_retention_days`（既定 7 日、1〜90）で、SQL で変える（§3 の「設定値を変更する」）。古いログを削除するのは Cron Trigger（§5）なので、有効にしていなければ次のように手動で削除する。`<日数>` は、残す日数（`log_retention_days` と同じ値。変えていなければ 7）に置き換える。
+
+```bash
+pnpm --filter @sheetdb/server exec wrangler d1 execute DB --remote --command \
+  "DELETE FROM logs WHERE ts < (unixepoch() - <日数> * 86400) * 1000"
+```
+
+ログは 1 件ごとに D1 の書き込みと容量を使う。多い場合は、設定 `log_level` を `warn` か `error` にする。
 
 ## 9. 更新（再デプロイ）
 
@@ -394,7 +418,7 @@ pnpm --filter @sheetdb/server exec wrangler rollback <バージョン ID> --name
 
 ### D1 を過去の時点に戻す
 
-Time Travel で、無料プランは 7 日、有料プランは 30 日以内の時点に戻せる。設定、セッション、メールトークン、キャッシュのすべてがその時点に戻り、それ以降の変更は失われる。ログアウトやパスワードの変更で失効したセッションと、使用済みのメールトークンも復活するため、API を止めた状態で復元し、それらを消してから再開する。
+Time Travel で、無料プランは 7 日、有料プランは 30 日以内の時点に戻せる。設定、セッション、メールトークン、キャッシュ、ログのすべてがその時点に戻り、それ以降の変更は失われる。ログアウトやパスワードの変更で失効したセッションと、使用済みのメールトークンも復活するため、API を止めた状態で復元し、それらを消してから再開する。
 
 1. API を止める。`APPLICATION_ID` を一時的な値に変えると、クライアントからの API とメール内のリンクがすべて拒否される。元の値は再開に使うため、手元にあることを先に確かめる。一時的な値は手順 5 で使うことがあるので控え、ほかの人に知らせない。
 

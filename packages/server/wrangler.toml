@@ -43,15 +43,7 @@ simple = { limit = 600, period = 60 }
 # pattern = "api.example.com"
 # custom_domain = true
 
-# 任意: ログを保存し、ダッシュボードで検索できるようにする（docs/deploy.md §8）。
-# OAuth の認可コードなどが URL のクエリに含まれるため、redact_query_string は true のままにする。
-# head_sampling_rate は記録するリクエストの割合（0〜1）
-# [observability]
-# enabled = true
-# head_sampling_rate = 1
-# redact_query_string = true
-
-# 任意: キャッシュの先回り更新と、期限切れのセッション・メールトークンの削除（設計 §5.2）。
+# 任意: キャッシュの先回り更新と、期限切れのセッション・メールトークン・ログの削除（設計 §5.2）。
 # 使うには次の 2 行のコメントを外してデプロイする。使われていないシートも更新し続けるため、
 # Sheets API の読み取りが増える。やめるときは行を消さず `crons = []` にしてデプロイする
 # [triggers]

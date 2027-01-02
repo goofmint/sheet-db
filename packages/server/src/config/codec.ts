@@ -1,6 +1,7 @@
 import {
   CACHE_TTL_SECONDS_RANGE,
   LOG_LEVELS,
+  LOG_RETENTION_DAYS_RANGE,
   STORAGE_PROVIDERS,
   type ConfigKey,
   type ConfigValueTypes,
@@ -57,6 +58,9 @@ const DECODERS: { [K in ConfigKey]: z.ZodType<ConfigValueTypes[K], string> } = {
   require_rest_api_key: boolean,
   rate_limit_enabled: boolean,
   log_level: z.enum(LOG_LEVELS),
+  log_retention_days: integer.pipe(
+    z.int().min(LOG_RETENTION_DAYS_RANGE.min).max(LOG_RETENTION_DAYS_RANGE.max),
+  ),
   auth0_domain: text,
   auth0_client_id: text,
   setup_token_hash: text,

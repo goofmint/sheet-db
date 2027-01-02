@@ -18,7 +18,7 @@
  │   ├ キャッシュ層 ──────────────▶ D1（cache_sheets / cache_rows）     │
  │   ├ シート書き込み ───▶ Durable Object（スプレッドシート単位で直列化）│
  │   └ ファイル層 ──────────────▶ S3 互換（R2 含む）/ Google Drive       │
- │  D1: configs / sessions / cache_*                                   │
+ │  D1: configs / sessions / cache_* / logs                            │
  │  Cron Trigger: 期限切れキャッシュの先回り更新（任意）                │
  └──────────────┬──────────────────────────────────────────────────────┘
                 │ Google Sheets API v4（OAuth リフレッシュトークン）
@@ -26,7 +26,7 @@
         Google スプレッドシート（正本）
 ```
 
-- 正本（source of truth）は常に Google スプレッドシート。D1 は設定・セッション・キャッシュのみを持つ。
+- 正本（source of truth）は常に Google スプレッドシート。D1 は設定・セッション・キャッシュ・ログ（§10.5）のみを持つ。
 - 1 デプロイ（Worker）= 1 スプレッドシート = 1 Parse アプリケーション（Application ID）。セルフホスト単一テナントのみを対象とし、D1 のテーブルに `app_id` は持たない（要件 §12 #12）。
 
 ### 1.1 技術スタック
@@ -400,6 +400,7 @@ Parse の ACL は `read` / `write` の 2 種類、SheetDB は `read` / `update` 
 | GET | `/schemas`, `/schemas/:className` | ヘッダー行とメタデータ行から作るスキーマ（マスターキー必須） |
 | POST | `/_sheetdb/cache/invalidate` | キャッシュの無効化（マスターキー必須） |
 | GET | `/_sheetdb/cache/status` | キャッシュの状態（マスターキー必須） |
+| GET | `/scriptlog` | D1 に保存したログ（マスターキー必須、§10.5） |
 
 `objectId`、`createdAt`、`updatedAt` はサーバーが値を決める。`createdAt` と `updatedAt` は、作成・更新のリクエストに含まれていてもエラーにはせず、取り除いて無視する。作成時の `objectId` はマスターキー付きの場合だけ指定でき、それ以外は 105 とする。更新時の `objectId` は、パスと異なる場合は 105 とし、同じなら無視する。作成時は `createdAt` と `updatedAt` に同じ時刻を設定し、更新時は `updatedAt` だけを書き換える。
 
@@ -712,7 +713,7 @@ API ドキュメントは、ルートの定義（Hono OpenAPI）からリクエ�
 | 102 | 不正なクエリ |
 | 103 | 不正なクラス名（`_` 始まりなど） |
 | 105 | 不正なキー名 |
-| 107 | バッチの件数超過、バッチの要素のパスが不正（§4.2） |
+| 107 | バッチの件数超過、バッチの要素のパスが不正（§4.2）、`/scriptlog` のクエリが不正（§10.5） |
 | 111 / 142 | 型不一致 / メタデータによる検証エラー |
 | 119 | 権限なし / 未対応操作 |
 | 125 | メールアドレスの形式が不正 |
@@ -746,7 +747,7 @@ Parse Server と同じく、次の対応を既定とする。クライアント�
 
 #### 例外の変換
 
-- 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
+- 入力検証（Zod）の失敗は、型の不一致（必須項目の欠落を含む）を 111、それ以外を 142 とする（`/scriptlog` のクエリは、どちらも 107）。複数ある場合は、先頭のエラーのコードを使い、メッセージは連結する。メタデータによる検証エラーも同様にまとめる。
 - JSON として解釈できない本文など、リクエスト形式の誤りは 142 とする。
 - 設定、Google 認証、Sheets API の失敗と想定外の例外は、すべてコード 1 の固定メッセージにする。原因はサーバーのログにのみ残し、秘匿情報を含みうる例外は例外名だけを記録する（§10.3）。
 
@@ -775,7 +776,7 @@ Cloudflare Workers の Rate Limiting バインディング（`RATE_LIMITER`）�
 
 ### 5.1 D1 テーブル
 
-D1 の INTEGER の時刻カラムは、全テーブル共通で Unix 秒とする。`cache_rows` の `created_at` / `updated_at` のみシートの値と同じ ISO 8601 文字列（TEXT）で持つ。
+D1 の INTEGER の時刻カラムは Unix 秒とする。例外は 2 つで、`cache_rows` の `created_at` / `updated_at` はシートの値と同じ ISO 8601 文字列（TEXT）、`logs` の `ts`（§10.5）は Unix ミリ秒で持つ。
 
 ```sql
 CREATE TABLE cache_sheets (
@@ -856,6 +857,7 @@ Cron Trigger による先回り更新は `packages/server/src/cache/prefetch.ts`
 - **再取得**: 権利の取得、失敗時の扱い、シートが無くなったときの削除は、読み取り時の再取得と同じ処理を使う。リクエストや別の Cron が再取得中のシートは飛ばす。1 枚の失敗は他のシートに影響しない。
 - **クォータ**: 読まれていないシートも、キャッシュがある限り更新し続ける。期限の 300 秒前から対象になるため、1 枚あたりの読み取りの間隔は、おおむね TTL から 300 秒を引いた時間を Cron の間隔の倍数に切り上げたものになる。5 分間隔の Cron なら、TTL 1800 秒で 25〜30 分に 1 回、TTL 600 秒で 5〜10 分に 1 回（TTL ごとに最大で約 2 回）。TTL が 300 秒以下なら、実行のたびに全シートが対象になる。
 - **期限切れの行の削除**: 同じ Cron で、期限切れのセッション（§6.1）とメールトークン（§6.3）も一括削除する。Cron が無効でも期限切れのトークンは検証で拒否されるため、動作には影響しない。
+- **古いログの削除**: 同じ Cron の `purge_logs` で、`logs`（§10.5）のうち設定 `log_retention_days`（§8.3）より古い行を削除する。Cron が無効なら削除されず、ログはたまり続ける。設定が不正な値なら、何も削除せずに失敗とする。
 - **エラー**: 各処理は独立して行い、1 つが失敗しても残りを続ける。ログには処理名とエラーの種類だけを残す（`scheduled_job_failed`、§10）。
 
 ### 5.3 書き込みフロー
@@ -1315,6 +1317,7 @@ CREATE TABLE configs (
 | `require_rest_api_key` | false | `X-Parse-REST-API-Key` の必須化 |
 | `rate_limit_enabled` | true | レート制限の有効化（§4.6） |
 | `log_level` | `info` | 出力するログの最低レベル。`debug` / `info` / `warn` / `error`（§10）。CLI では尋ねず、D1 を直接書き換えて変更する |
+| `log_retention_days` | 7 | D1 に保存したログの保持期間（日）。1〜90 の整数（§10.5）。CLI では尋ねない。削除は定期処理が行うため、Cron Trigger を有効にする（§5.2） |
 | `auth0_domain` / `auth0_client_id` | - | Auth0 |
 | `setup_token_hash` / `setup_token_expires_at` | - | セットアップトークンの SHA-256（base64url）と有効期限（Unix 秒）。完了時に削除（§8.2） |
 | `setup_oauth_state_hash` | - | 進行中の Google OAuth の `state` を確かめるハッシュ（§8.2） |
@@ -1483,7 +1486,7 @@ docker stop sheetdb-cloudserver
 
 ## 10. ログ
 
-サーバーのログは `packages/server/src/log/` のロガーだけで出力し、`console` を直接使わない。1 件を 1 行の JSON とし、レベルに応じて `console.log`（`debug` / `info`）、`console.warn`、`console.error` に出す。Workers Logs は JSON の各項目を検索できる形で取り込む。保存して検索するには、`wrangler.toml` に `[observability]` の `enabled = true` を加える（既定では有効にしていない。無効でも `wrangler tail` では見られる）。
+サーバーのログは `packages/server/src/log/` のロガーだけで出力し、`console` を直接使わない。1 件を 1 行の JSON とし、レベルに応じて `console.log`（`debug` / `info`）、`console.warn`、`console.error` に出す。同じ内容を D1 の `logs` に保存し、`GET /scriptlog` で読む（§10.5）。Workers Logs（`wrangler.toml` の `[observability]`）は使わない（要件 §12 #17）。動作中の `console` の出力は `wrangler tail` で見られる。
 
 ### 10.1 項目
 
@@ -1494,7 +1497,7 @@ docker stop sheetdb-cloudserver
 | `ts` | ○ | 出力した日時（ISO 8601） |
 | `requestId` | | 要求 ID。定期処理のログには無い |
 | `className` / `sheetName` | | 対象のクラス名 / シート名 |
-| `job` | | 定期処理の名前（`prefetch_caches` / `purge_sessions` / `purge_email_tokens`） |
+| `job` | | 定期処理の名前（`prefetch_caches` / `purge_sessions` / `purge_email_tokens` / `purge_logs`） |
 | `durationMs` | | 処理時間（ミリ秒） |
 | `errorName` | | 例外のコンストラクター名。`Error` 以外が投げられた場合は型名 |
 | `errorKind` | | 外部サービスの呼び出しに失敗した原因の分類（§10.4） |
@@ -1523,6 +1526,7 @@ docker stop sheetdb-cloudserver
 | `file_delete_failed` | error | ファイルの削除の失敗（153） |
 | `batch_element_failed` | error | バッチの要素の応答を解釈できない（§4.2） |
 | `scheduled_job_failed` | error | 定期処理の失敗（§5.2） |
+| `log_write_failed` | error | ログを D1 に保存できない。`console` にだけ出す（§10.5） |
 
 `SheetWriter` の内部エラーは、原因が Durable Object のログに、応答したことが Worker の `internal_error` に、同じ `requestId` で残る。
 
@@ -1548,6 +1552,43 @@ docker stop sheetdb-cloudserver
 | `unknown` | 上のどれでもない | 成功応答を解釈できないなど |
 
 S3 互換ストレージの失敗も、HTTP ステータスにより同じ表で分類する。Google Drive への保存で、アクセストークンを取得できない場合も同じように分類する。ただし、Drive とトークンエンドポイントの成功応答を解釈できない場合は `unavailable` とする。
+
+### 10.5 保存と読み取り
+
+```sql
+CREATE TABLE logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+  ts         INTEGER NOT NULL,          -- Unix ミリ秒
+  level      TEXT NOT NULL,
+  event      TEXT NOT NULL,
+  request_id TEXT,                      -- 定期処理では NULL
+  fields     TEXT NOT NULL              -- その他の項目の JSON（マスク済み）
+);
+CREATE INDEX logs_ts ON logs (ts);
+CREATE INDEX logs_level_ts ON logs (level, ts);
+```
+
+保存は `packages/server/src/log/store.ts` に集約し、次の取り決めに従う。
+
+- **対象**: `log_level` で絞り、§10.3 のマスクを済ませて `console` に出したログのすべて。`fields` には `level` / `event` / `ts` / `requestId` を含めない。IP アドレス、ヘッダー、本文など、`console` に出していない情報は加えない。
+- **書き込み**: 処理中のログはメモリにため、処理が終わってから `waitUntil` で D1 の `batch` 1 回にまとめて書く。応答は待たせない。応答後の処理（`waitUntil`）で出たログは、出た時点で追加で書く。書き込み中に増えた分は、次の 1 回にまとめる。1 文のバインド変数の上限（100 個）に収めるため、INSERT は 20 行ずつに分ける。
+- **範囲**: Worker への要求、定期処理、`SheetWriter`（§5.3）のそれぞれが、自分のログを書く。これらの処理の外で出たログと、実行コンテキストの無い環境（テストなど）のログは `console` だけに出す。
+- **失敗**: 応答には影響させず、再試行もしない。失った件数と例外の種類を `log_write_failed` として `console.error` にだけ出す。再帰を避けるため、ロガーは通さない。
+- **保持期間**: 定期処理 `purge_logs`（§5.2）が、`log_retention_days`（§8.3）より古い行を削除する。Cron Trigger は既定で無効なため、有効にしなければ手動で削除する（`docs/deploy.md` §8）。
+
+`GET /scriptlog` は、保存したログを Parse Server と同じ形で返す。Parse Dashboard の Logs 画面が使うエンドポイントで、マスターキーが無ければ、クエリを検証する前に 403（119）とする。
+
+| クエリ | 既定 | 内容 |
+|---|---|---|
+| `level` | `info` | `info` はすべて（`debug` を含む）、`error` は `warn` と `error` |
+| `size` | 100 | 返す件数。1〜1000 |
+| `n` | - | `size` の別名。Parse Dashboard はこちらを送る。両方あれば、Parse Server と同じく `n` を使う |
+| `from` / `until` | - | この日時以降 / 以前に絞る（その日時を含む）。ISO 8601 の日時で、`Z` か時差が必須。Parse Server と違い、省略すると絞らない |
+| `order` | `desc` | 日時の順。`desc`（新しい順）/ `asc` |
+
+- 値が不正なら 107（400）とする。`size` の超過も切り詰めずに 107 とする。表に無いクエリは無視する。`from` が `until` より後なら空の配列を返す。
+- 応答は配列で、各要素は `{"timestamp": <ISO 8601>, "level", "message": <イベント名>, "requestId"?, ...fields}` とする。同じ日時のログも `order` に従い、`desc` では後に保存したものを先に返す。
+- `message` はイベント名に使うため、`fields` の `message`（例外のメッセージ、§10.1）は `errorMessage` として返す。
 
 ## 11. 今後の拡張候補
 

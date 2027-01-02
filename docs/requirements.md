@@ -14,7 +14,7 @@
 
 - 基本的に Cloudflare スタックで構成する。
   - Workers: API サーバー（Hono、TypeScript）
-  - D1: 設定・セッション・キャッシュの保存先
+  - D1: 設定・セッション・キャッシュ・ログの保存先
   - ファイルストレージ: S3 互換 API 経由で接続する（Cloudflare R2 も S3 互換 API で扱い、R2 専用バインディングは使わない）。Google Drive にも対応する。
   - 必要に応じて Durable Objects（書き込みの直列化）、Cron Triggers（キャッシュの定期更新）を利用する。
 - Google Sheets API v4 を通じてスプレッドシートを読み書きする。
@@ -151,7 +151,7 @@
 
 ## 12. 確認済み事項
 
-2026-12-28 に確認した解釈。変更する場合は本節も更新する。
+2026-12-28 に確認した解釈（#17 は 2027-01-02）。変更する場合は本節も更新する。
 
 | # | 項目 | 確認結果 |
 |---|---|---|
@@ -171,4 +171,5 @@
 | 14 | 削除済みオブジェクトへの再 DELETE | Parse 準拠で 101 を返す |
 | 15 | パスワードリセット・メール確認 | 初期リリースに含める。メール送信は Cloudflare Email Service を既定とする |
 | 16 | ファイル配信 URL | ストレージ直結のみ。Worker 経由の配信は行わない。ストレージ上のファイル名はハッシュ化する |
+| 17 | ログの保存先 | D1 の `logs` テーブル。Workers Logs は使わない。`GET /scriptlog`（マスターキー）で読む |
 | 18 | CLI の配布 | npm パッケージ `sheetdb`（`npx sheetdb@latest init`）。GitHub Release から Trusted Publishing で公開 |

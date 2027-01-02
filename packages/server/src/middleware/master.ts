@@ -1,4 +1,4 @@
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { operationForbidden } from "../errors/index.ts";
 import type { ParseEnv } from "./parse.ts";
 
@@ -14,3 +14,9 @@ export function requireMaster(c: Context<ParseEnv>): void {
     throw operationForbidden("master key required", 403);
   }
 }
+
+/** 入力の検証より先に `requireMaster` で拒否するミドルウェア。 */
+export const masterOnly: MiddlewareHandler<ParseEnv> = async (c, next) => {
+  requireMaster(c);
+  await next();
+};
